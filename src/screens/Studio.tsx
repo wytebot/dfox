@@ -14,8 +14,8 @@ export default function Studio({s}:{s:StudioState}){
  const p=s.project;
  const tracks=p?.tracks||[];
  const len=useMemo(()=>{const m=Math.max(0,...tracks.map(t=>trackSpan(t).end));return Math.max(10,Math.ceil(m/5)*5)},[tracks]);
- const pxPerSecond=80;
- const timelineWidth=Math.max(800,(len+30)*pxPerSecond);
+ const pxPerSecond=52;
+ const timelineWidth=Math.max(560,(len+20)*pxPerSecond);
  const tick=len<=40?5:len<=120?15:30;
  const ticks=useMemo(()=>{const a:number[]=[];for(let t=0;t<=len;t+=tick)a.push(t);return a},[len,tick]);
 
@@ -36,7 +36,7 @@ export default function Studio({s}:{s:StudioState}){
 
  if(!p)return null;
  const cur=s.currentTrack;
- return <main className="page studio">
+ return <main className="page studio" onClick={e=>{const target=e.target as HTMLElement;if(!target.closest('button,input,textarea,select,.track-info,.clip,.track-buttons,.track-more'))s.setSelected(null)}}>
   <header className="topbar studio-top reference-top">
    <IconButton label="Back to projects" onClick={s.goLibrary}><ArrowLeft/></IconButton>
    <div className="studio-mode-switch"><button type="button" onClick={()=>s.setShowEffects(false)}><Mic2/></button><button type="button" className="mode-active" onClick={()=>s.setShowEffects(true)}><AudioWaveform/></button></div>
@@ -49,15 +49,15 @@ export default function Studio({s}:{s:StudioState}){
    {s.recording&&<span className="rec-badge">● REC</span>}
   </section>
 
-  <section className="timeline" aria-label="Timeline" style={{'--info-w':'124px','--timeline-width':`${timelineWidth}px`} as CSSProperties}>
+  <section className="timeline" aria-label="Timeline" style={{'--info-w':'104px','--timeline-width':`${timelineWidth}px`} as CSSProperties}>
    <div className="timeline-x">
    <div className="ruler" style={{width:timelineWidth+124}}><div className="ruler-spacer"/><div className="ruler-scale" style={{width:timelineWidth}}>{ticks.map(t=><span key={t} style={{left:`${t*pxPerSecond}px`}}>{fmtTime(t,false)}</span>)}</div></div>
    <div className="track-scroll"><div className="track-list" style={{width:timelineWidth+124}}>
     <button type="button" className="add-layer-row" onClick={s.pickBeat}><span>♛</span><b>Add Layer</b></button>
     {tracks.map(t=>{
      const span=trackSpan(t),start=Math.max(0,span.offset),width=Math.max(1.5,(span.end-start)*pxPerSecond);
-     return <div key={t.id} className={`track-row ${cur?.id===t.id?'selected':''} ${t.muted?'is-muted':''} ${s.mergeSelection.includes(t.id)?'merge-selected':''}`} onPointerDown={()=>{longPressed.current=false;holdTimer.current=window.setTimeout(()=>{longPressed.current=true;s.setSelected(t.id);s.trackActions(t)},520)}} onPointerUp={()=>{if(holdTimer.current)window.clearTimeout(holdTimer.current)}} onPointerLeave={()=>{if(holdTimer.current)window.clearTimeout(holdTimer.current)}} onContextMenu={e=>{e.preventDefault();s.setSelected(t.id);s.trackActions(t)}} draggable onDragStart={e=>{e.dataTransfer.setData('text/plain',t.id);e.dataTransfer.effectAllowed='move'}} onDragOver={e=>e.preventDefault()} onDrop={e=>{e.preventDefault();const from=e.dataTransfer.getData('text/plain');if(from)s.reorderTrack(from,t.id)}} onClick={()=>{s.setSelected(t.id)}}>
-      <div className="track-info">
+     return <div key={t.id} className={`track-row ${cur?.id===t.id?'selected':''} ${t.muted?'is-muted':''} ${s.mergeSelection.includes(t.id)?'merge-selected':''}`} onPointerDown={()=>{longPressed.current=false;holdTimer.current=window.setTimeout(()=>{longPressed.current=true;s.setSelected(t.id);s.trackActions(t)},520)}} onPointerUp={()=>{if(holdTimer.current)window.clearTimeout(holdTimer.current)}} onPointerLeave={()=>{if(holdTimer.current)window.clearTimeout(holdTimer.current)}} onContextMenu={e=>{e.preventDefault();s.setSelected(t.id);s.trackActions(t)}} draggable onDragStart={e=>{e.dataTransfer.setData('text/plain',t.id);e.dataTransfer.effectAllowed='move'}} onDragOver={e=>e.preventDefault()} onDrop={e=>{e.preventDefault();const from=e.dataTransfer.getData('text/plain');if(from)s.reorderTrack(from,t.id)}}>
+      <div className="track-info" onClick={()=>s.setSelected(t.id)}>
        <span className="track-icon" style={{color:t.color}}>{t.kind==='beat'?<Music2 size={17}/>:t.kind==='choir'?<Layers size={17}/>:<Mic2 size={17}/>}</span>
        <div className="track-name"><b>{t.name}</b><small>{t.kind==='beat'?'Beat':t.kind==='choir'?`Choir ${semi(t)>0?'+':''}${semi(t)} st`:'Vocal'}</small></div>
        <button type="button" className="track-more" aria-label={`Actions for ${t.name}`} onClick={e=>{e.stopPropagation();s.setSelected(t.id);s.trackActions(t)}}><MoreHorizontal size={16}/></button>

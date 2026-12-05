@@ -385,3 +385,66 @@ button,[role="button"],input[type="range"]{touch-action:manipulation}input,texta
 .add-beat-dock span{width:76px;height:76px;border-radius:50%;display:grid;place-items:center;background:#fff;color:#000}
 .add-beat-dock svg{width:42px;height:42px;stroke-width:3}
 @media(max-height:760px){.fx-dock-sheet{max-height:29dvh;min-height:150px}.reference-dock{height:132px}.reference-dock .record-btn{width:82px;height:82px}.reference-dock .record-btn span{width:66px;height:66px}.add-beat-dock span{width:60px;height:60px}}
+
+/* Compact mobile studio layout: keep the complete editor visible on phone screens. */
+.studio{height:100dvh;min-height:0;overflow:hidden}
+.reference-top{height:58px;padding:5px 12px;gap:8px}
+.reference-top .icon-btn{width:34px;height:34px}
+.reference-top .icon-btn svg{width:19px;height:19px}
+.studio-mode-switch{height:44px;width:min(42vw,210px);padding:3px}
+.studio-mode-switch button{height:38px}
+.studio-mode-switch button svg{width:21px;height:21px}
+.transport-readout{min-height:34px;padding:2px 16px 6px}
+.transport-readout .time{font-size:17px;min-width:78px}
+.timeline{min-height:120px}
+.ruler{height:30px}
+.ruler-scale span{padding:15px 0 0 4px;font-size:10px}
+.track-row{min-height:68px}
+.track-info{grid-template-columns:18px 1fr;gap:2px 6px;padding:7px 5px}
+.track-icon svg{width:15px;height:15px}
+.track-name b{font-size:11px}
+.track-name small{font-size:9px}
+.track-lane{padding:5px 0}
+.clip{top:7px;bottom:7px;border-radius:3px}
+.clip.clip-selected{top:3px;bottom:3px;border-width:2px;border-radius:7px}
+.clip-handle{width:12px;height:22px;margin-top:-11px}
+.clip-handle-left{left:-8px}.clip-handle-right{right:-8px}
+.clip-selection-line{border-top-width:1px}
+.add-layer-row{height:52px;font-size:13px;gap:8px;padding:0 8px}
+.add-layer-row span{width:25px;height:25px;font-size:14px}
+.studio-toolbar{height:48px;padding:2px 8px;justify-content:space-evenly}
+.studio-toolbar .icon-btn{width:36px;height:36px}
+.studio-toolbar .icon-btn svg{width:20px;height:20px}
+.fx-dock-sheet{min-height:0;height:clamp(128px,19dvh,168px);max-height:21dvh;padding:4px 0 2px}
+.fx-sheet-handle{height:12px}
+.fx-sheet-handle span{width:36px;height:3px}
+.preset-heading{padding:3px 14px 5px;font-size:12px}
+.fx-icon-strip{gap:10px;padding:4px 12px 6px}
+.fx-node{flex-basis:68px;gap:2px}
+.fx-node-circle{width:42px;height:42px;border-width:1.5px;font-size:19px}
+.fx-node b{font-size:9px}
+.fx-node small{font-size:8px;max-width:68px}
+.fx-inline-controls{padding:0 14px 4px;max-height:48px}
+.fx-inline-head{font-size:11px}
+.fx-inline-controls .chips{padding:4px 0}
+.fx-inline-controls .chips button{font-size:10px;padding:5px 9px}
+.reference-dock{height:clamp(82px,12dvh,104px);grid-template-columns:1fr 1fr 1fr;gap:6px;padding:4px 18px calc(5px + env(safe-area-inset-bottom))}
+.reference-dock .dock-btn{width:42px;height:42px}
+.reference-dock .dock-btn svg{width:27px;height:27px}
+.reference-dock .record-btn{width:66px;height:66px;border-width:2px}
+.reference-dock .record-btn span{width:52px;height:52px}
+.add-beat-dock{gap:4px;font-size:11px}
+.add-beat-dock span{width:44px;height:44px}
+.add-beat-dock svg{width:26px;height:26px;stroke-width:2.5}
+@media(max-height:700px){
+ .reference-top{height:50px}.studio-mode-switch{height:38px}.studio-mode-switch button{height:32px}
+ .transport-readout{min-height:28px}.timeline{min-height:100px}
+ .track-row{min-height:58px}.add-layer-row{height:42px}
+ .studio-toolbar{height:42px}.fx-dock-sheet{height:116px;max-height:18dvh}
+ .reference-dock{height:72px}.reference-dock .record-btn{width:56px;height:56px}.reference-dock .record-btn span{width:44px;height:44px}
+ .add-beat-dock span{width:38px;height:38px}
+}
+
+/* The track labels/side indicators belong to the timeline content: move them
+   horizontally together with their lanes instead of pinning them to the viewport. */
+.timeline .track-info{position:relative;left:auto;z-index:1}
