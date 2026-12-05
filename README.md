@@ -89,3 +89,9 @@ The Pro page presents one-time 7/30/365-day purchase choices and calls `POST /ap
 The requested OTP/PIN authorization UI is not yet connected to a v4 charge because the payment-method/customer setup and server OAuth credentials are not present in this source package. Do not collect bank/card PINs in the app or store them. Flutterwave's OTP/PIN authorization belongs in the provider-required authorization step; PIN data must use the documented encryption flow and stay out of logs. The local app PIN is also not implemented; it should be added with native secure storage and a recovery design, not plain localStorage.
 
 Flutterwave v4 docs: create charge (`https://developer.flutterwave.com/v4/api/charges/charges_post`), retrieve charge (`https://developer.flutterwave.com/v4/api/charges/charges_get`). Hosted checkout in current docs is a v3 endpoint, so this project does not silently substitute v3 while claiming v4.
+
+## December 2026 upgrade pass
+
+The current upgrade adds a non-destructive recording safeguard: Record always creates a fresh vocal track, and an optional ARM marker associates the new track with the armed track in its name without modifying the armed track's audio. Selecting a track never arms it. The timeline now uses a fixed 80 px/second horizontal scale, and the effect editor mounts only the selected effect panel. See `CHANGELOG.md` for the exact scope and outstanding work.
+
+Validation in this environment: source syntax parsing passed. Dependency-backed `npm run typecheck` and `npm run build` could not run because this checkout has no installed dependencies and the npm registry connection timed out. Install dependencies and rerun both commands before release. Android build, microphone capture, and performance require device testing.
