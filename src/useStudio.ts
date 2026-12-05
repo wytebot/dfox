@@ -39,6 +39,7 @@ export function useStudio(){
  const [screen,setScreen]=useState<Screen>('library');
  const [menu,setMenu]=useState(false);
  const [selected,setSelected]=useState<string|null>(null);
+ const [armedTrackId,setArmedTrackId]=useState<string|null>(null);
  const [mergeSelection,setMergeSelection]=useState<string[]>([]);
  const [trackClipboard,setTrackClipboard]=useState<Track|null>(null);
  const [recording,setRecording]=useState(false);
@@ -172,22 +173,21 @@ export function useStudio(){
  const toggleRecord=async()=>{
   if(engine.recording||recording){engine.stopRecord();engine.stop();setRecording(false);setPlaying(false);setPreviewTrackId(null);return}
   if(!project)return;
-  if(!selected&&project.tracks.length){notify('Tap a track lane first to record into it, or create a new empty project');return}
   const takeId=uid();
   setPreviewTrackId(null);
-  const armedTrackId=selected;
+  const armed=armedTrackId?tracksRef.current.find(x=>x.id===armedTrackId):null;
   try{
    await engine.record(buffer=>{
-    const target=tracksRef.current.find(x=>x.id===armedTrackId);
-    if(target){
-     const channels=Math.max(target.buffer.numberOfChannels,buffer.numberOfChannels),length=Math.max(target.buffer.length,buffer.length);
-     const mixed=engine.ctx.createBuffer(channels,length,engine.ctx.sampleRate);
-     for(let c=0;c<channels;c++){const out=mixed.getChannelData(c),a=target.buffer.getChannelData(Math.min(c,target.buffer.numberOfChannels-1)),b=buffer.getChannelData(Math.min(c,buffer.numberOfChannels-1));for(let i=0;i<length;i++)out[i]=Math.max(-1,Math.min(1,(a[i]||0)+(b[i]||0)));}
-     updateProject(p=>({...p,tracks:p.tracks.map(x=>x.id===armedTrackId?{...x,buffer:mixed}:x)}));setSelected(armedTrackId);notify(`New recording layered into ${target.name}`);
-    }else{
-     const id=takeId;const n=tracksRef.current.filter(x=>x.kind==='vocal').length+1;
-     updateProject(p=>({...p,tracks:[...p.tracks,makeTrack(`Vocal ${n}`,'vocal',buffer,TRACK_COLORS[p.tracks.length%TRACK_COLORS.length],id)]}));setSelected(id);notify('New vocal track recorded');
-    }
+    // Recording is always non-destructive: even when a track is armed, the take
+    // is committed as a separate track. This deliberately avoids buffer summing
+    // until a proper stacked-take model is available.
+    const id=takeId;
+    const n=tracksRef.current.filter(x=>x.kind==='vocal').length+1;
+    const name=armed?`Vocal ${n} (take of ${armed.name})`:`Vocal ${n}`;
+    updateProject(p=>({...p,tracks:[...p.tracks,makeTrack(name,'vocal',buffer,TRACK_COLORS[p.tracks.length%TRACK_COLORS.length],id)]}));
+    setSelected(id);
+    setArmedTrackId(null);
+    notify(armed?`New non-destructive take added for ${armed.name}`:'New vocal track recorded');
    },()=>{setRecording(false);notify('Recording failed. Check microphone access and try again.')});
    setRecording(true);
    if(tracksRef.current.length){const ok=await engine.play(tracksRef.current,()=>setPlaying(false));setPlaying(ok)}
@@ -383,7 +383,7 @@ export function useStudio(){
   ...Object.keys(LEGAL).map(n=>({type:'Page' as const,name:n,detail:'Legal',run:()=>showLegal(n)})),
  ];
 
- return{engine,user,authReady,authBusy,isPro,setIsPro,signInGoogle,signOutGoogle,previewUrl,previewBlob,premiumUsage,previewMix,exportMix,discardPreview,projects,project,screen,setScreen,menu,setMenu,selected,setSelected,recording,playing,monitorOn,modal,setModal,toast,query,setQuery,effectTab,setEffectTab,
+ return{engine,user,authReady,authBusy,isPro,setIsPro,signInGoogle,signOutGoogle,previewUrl,previewBlob,premiumUsage,previewMix,exportMix,discardPreview,projects,project,screen,setScreen,menu,setMenu,selected,setSelected,armedTrackId,setArmedTrackId,recording,playing,monitorOn,modal,setModal,toast,query,setQuery,effectTab,setEffectTab,
   showEffects,setShowEffects,previewTrackId,showChoir,setShowChoir,showSearch,setShowSearch,showTuneSettings,setShowTuneSettings,musicalKey,musicalScale,setMusicalKey,setMusicalScale,loaded,fileRef,currentTrack,notify,run,showLegal,
   newProject,openProject,goLibrary,renameProject,deleteProject,projectActions,saveTrackSettings,saveAllSettings,restoreTrackSettings,deleteSavedSettings,resetTrackSettings,resetAllTracks,
   toggleRecord,togglePlay,toggleMonitor,importFile,pickBeat,exportProject,importProject,onFilePicked,setFx,updateTrack,updateProject,removeTrack,trackActions,previewTrack,mergeSelection,trackClipboard,pasteTrack,moveTrack,reorderTrack,applyPreset,autoPolish,applyAudioEdit,makeChoir,searchItems};

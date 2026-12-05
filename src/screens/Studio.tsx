@@ -4,7 +4,7 @@ import {ArrowLeft,AudioLines,Download,Headphones,Layers,Menu,Mic2,MoreHorizontal
 import type {Studio as StudioState} from '../useStudio';
 import {IconButton,Sheet,Control,Toggle,Waveform} from '../components/ui';
 import {EffectKey,EffectState,Track,defaultEffects,trackSpan,NUDGE_MIN,NUDGE_MAX} from '../audio';
-import {EFFECT_ART,EFFECT_ORDER,EFFECT_PRESETS,EFFECT_TITLE,AMOUNT_LABEL,PRESET_AMOUNT,CHOIR_SPEC,TRACK_COLORS,fmtTime} from '../lib';
+import {EFFECT_ART,EFFECT_ORDER,EFFECT_TAB,EFFECT_PRESETS,EFFECT_TITLE,AMOUNT_LABEL,PRESET_AMOUNT,CHOIR_SPEC,TRACK_COLORS,fmtTime} from '../lib';
 
 const panFmt=(v:number)=>v===0?'Center':v<0?`L ${-v}`:`R ${v}`;
 const nudgeFmt=(v:number)=>`${v>0?'+':''}${v} ms`;
@@ -14,6 +14,8 @@ export default function Studio({s}:{s:StudioState}){
  const p=s.project;
  const tracks=p?.tracks||[];
  const len=useMemo(()=>{const m=Math.max(0,...tracks.map(t=>trackSpan(t).end));return Math.max(10,Math.ceil(m/5)*5)},[tracks]);
+ const pxPerSecond=80;
+ const timelineWidth=Math.max(800,(len+30)*pxPerSecond);
  const tick=len<=40?5:len<=120?15:30;
  const ticks=useMemo(()=>{const a:number[]=[];for(let t=0;t<=len;t+=tick)a.push(t);return a},[len,tick]);
 
@@ -25,7 +27,7 @@ export default function Studio({s}:{s:StudioState}){
    const live=e.recording||e.playing;
    const t=e.recording&&!e.playing?(performance.now()-e.recordStart)/1000:e.position();
    if(timeRef.current)timeRef.current.textContent=live?fmtTime(t):'00:00.0';
-   if(headRef.current){headRef.current.style.opacity=live?'1':'0';headRef.current.style.left=`${Math.min(100,(t/len)*100)}%`}
+   if(headRef.current){headRef.current.style.opacity=live?'1':'0';headRef.current.style.left=`${t*pxPerSecond}px`}
    if(meterRef.current)meterRef.current.style.transform=`scaleX(${live||s.monitorOn?e.level():0})`;
    raf=requestAnimationFrame(frame);
   };
@@ -48,11 +50,12 @@ export default function Studio({s}:{s:StudioState}){
    {s.recording&&<span className="rec-badge">● REC</span>}
   </section>
 
-  <section className="timeline" aria-label="Timeline" style={{'--info-w':'124px'} as CSSProperties}>
-   <div className="ruler"><div className="ruler-spacer"/><div className="ruler-scale">{ticks.map(t=><span key={t} style={{left:`${(t/len)*100}%`}}>{fmtTime(t,false)}</span>)}</div></div>
-   <div className="track-scroll"><div className="track-list">
+  <section className="timeline" aria-label="Timeline" style={{'--info-w':'124px','--timeline-width':`${timelineWidth}px`} as CSSProperties}>
+   <div className="timeline-x">
+   <div className="ruler" style={{width:timelineWidth+124}}><div className="ruler-spacer"/><div className="ruler-scale" style={{width:timelineWidth}}>{ticks.map(t=><span key={t} style={{left:`${t*pxPerSecond}px`}}>{fmtTime(t,false)}</span>)}</div></div>
+   <div className="track-scroll"><div className="track-list" style={{width:timelineWidth+124}}>
     {tracks.map(t=>{
-     const span=trackSpan(t),start=Math.max(0,span.offset),width=Math.max(1.5,((span.end-start)/len)*100);
+     const span=trackSpan(t),start=Math.max(0,span.offset),width=Math.max(1.5,(span.end-start)*pxPerSecond);
      return <div key={t.id} className={`track-row ${cur?.id===t.id?'selected':''} ${t.muted?'is-muted':''} ${s.mergeSelection.includes(t.id)?'merge-selected':''}`} onPointerDown={()=>{longPressed.current=false;holdTimer.current=window.setTimeout(()=>{longPressed.current=true;s.setSelected(t.id);s.trackActions(t)},520)}} onPointerUp={()=>{if(holdTimer.current)window.clearTimeout(holdTimer.current)}} onPointerLeave={()=>{if(holdTimer.current)window.clearTimeout(holdTimer.current)}} onContextMenu={e=>{e.preventDefault();s.setSelected(t.id);s.trackActions(t)}} draggable onDragStart={e=>{e.dataTransfer.setData('text/plain',t.id);e.dataTransfer.effectAllowed='move'}} onDragOver={e=>e.preventDefault()} onDrop={e=>{e.preventDefault();const from=e.dataTransfer.getData('text/plain');if(from)s.reorderTrack(from,t.id)}} onClick={()=>{s.setSelected(t.id);s.trackActions(t)}}>
       <div className="track-info">
        <span className="track-icon" style={{color:t.color}}>{t.kind==='beat'?<Music2 size={17}/>:t.kind==='choir'?<Layers size={17}/>:<Mic2 size={17}/>}</span>
@@ -61,15 +64,16 @@ export default function Studio({s}:{s:StudioState}){
        <div className="track-buttons">
         <button type="button" className={t.muted?'on':''} aria-pressed={t.muted} aria-label={t.muted?`Unmute ${t.name}`:`Mute ${t.name}`} onClick={e=>{e.stopPropagation();s.updateTrack(t.id,x=>({...x,muted:!x.muted}))}}>{t.muted?<VolumeX size={14}/>:<Volume2 size={14}/>}</button>
         <button type="button" className={t.solo?'on solo':''} aria-pressed={t.solo} aria-label={`Solo ${t.name}`} onClick={e=>{e.stopPropagation();s.updateTrack(t.id,x=>({...x,solo:!x.solo}))}}>S</button>
+        <button type="button" className={s.armedTrackId===t.id?'arm-on':''} aria-pressed={s.armedTrackId===t.id} aria-label={s.armedTrackId===t.id?`Disarm ${t.name}`:`Arm ${t.name} for a new take`} onClick={e=>{e.stopPropagation();s.setArmedTrackId(s.armedTrackId===t.id?null:t.id);s.setSelected(t.id)}}>{s.armedTrackId===t.id?'● ARM':'ARM'}</button>
         <button type="button" aria-label={`Open mix for ${t.name}`} onClick={e=>{e.stopPropagation();s.setSelected(t.id);s.setShowEffects(true)}}><SlidersHorizontal size={14}/></button>
        </div>
       </div>
-      <div className="track-lane"><div className="clip" style={{left:`${(start/len)*100}%`,width:`${Math.min(width,100-(start/len)*100)}%`,'--clip':t.color} as CSSProperties}><Waveform buffer={t.buffer} color={t.color}/></div></div>
+      <div className="track-lane"><div className="clip" style={{left:`${start*pxPerSecond}px`,width:`${width}px`,'--clip':t.color} as CSSProperties}><Waveform buffer={t.buffer} color={t.color}/></div></div>
      </div>;
     })}
     {!tracks.length&&<div className="timeline-empty"><AudioLines size={30}/><b>Your timeline is ready</b><span>Record a vocal or add a beat to begin.</span></div>}
     <div className="playhead-layer"><div ref={headRef} className="playhead"/></div>
-   </div></div>
+   </div></div></div>
   </section>
 
   <section className="tools" aria-label="Studio tools">
@@ -116,7 +120,8 @@ function EffectSheet({s}:{s:StudioState}){
     <div className="tuning-head"><div><b>Auto-tune key settings</b><small>Set the musical key and scale used as your tuning reference</small></div><button type="button" className="btn subtle sm" onClick={()=>s.setShowTuneSettings(v=>!v)}><Settings2 size={15}/>{s.showTuneSettings?'Hide':'Settings'}</button></div>
     {s.showTuneSettings&&<div className="tuning-selects"><label>Key<select value={s.musicalKey} onChange={e=>s.setMusicalKey(e.target.value)}>{['C','C♯','D','D♯','E','F','F♯','G','G♯','A','A♯','B'].map(x=><option key={x}>{x}</option>)}</select></label><label>Scale<select value={s.musicalScale} onChange={e=>s.setMusicalScale(e.target.value as any)}>{['Major','Minor','Harmonic Minor','Pentatonic Major','Pentatonic Minor'].map(x=><option key={x}>{x}</option>)}</select></label></div>}
    </div>
-   <div className="fx-card-list">{EFFECT_ORDER.map(k=><EffectPanel key={k} effect={k} state={t.effects[k]} onChange={patch=>s.updateTrack(t.id,x=>({...x,effects:{...x.effects,[k]:{...x.effects[k],...patch}}}))} onReset={()=>s.updateTrack(t.id,x=>({...x,effects:{...x.effects,[k]:defaultEffects()[k]}}))} onPreview={()=>s.previewTrack(t)} previewing={s.previewTrackId===t.id} />)}</div>
+   <nav className="fx-tabs" aria-label="Effects">{EFFECT_ORDER.map(k=><button type="button" key={k} className={`${s.effectTab===k?'chosen':''} ${t.effects[k].enabled?'enabled':''}`} aria-pressed={s.effectTab===k} onClick={()=>s.setEffectTab(k)}>{EFFECT_TAB[k]}</button>)}</nav>
+   <div className="fx-card-list"><EffectPanel effect={s.effectTab} state={t.effects[s.effectTab]} onChange={patch=>s.updateTrack(t.id,x=>({...x,effects:{...x.effects,[s.effectTab]:{...x.effects[s.effectTab],...patch}}}))} onReset={()=>s.updateTrack(t.id,x=>({...x,effects:{...x.effects,[s.effectTab]:defaultEffects()[s.effectTab]}}))} onPreview={()=>s.previewTrack(t)} previewing={s.previewTrackId===t.id} /></div>
    <div className="row gap-8 pad-top">
     <button type="button" className="btn subtle" onClick={()=>s.resetTrackSettings(t.id)}><RotateCcw size={14}/> Reset track</button>
     <button type="button" className="btn subtle" onClick={()=>{s.setShowEffects(false);s.setShowChoir(true)}}><Layers size={14}/> Choir Studio</button>
