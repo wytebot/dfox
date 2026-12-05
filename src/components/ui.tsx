@@ -55,7 +55,7 @@ export function Modal({modal,onClose}:{modal:ModalState;onClose:()=>void}){
    <h2>{modal.title}</h2>
    {modal.body&&<p>{modal.body}</p>}
    {modal.kind==='prompt'&&<input ref={inputRef} className="text-input" value={value} maxLength={60} placeholder={modal.placeholder} autoFocus onChange={e=>setValue(e.target.value)} onKeyDown={e=>{if(e.key==='Enter')confirm()}}/>}
-   {modal.kind==='actions'&&<div className="action-list">{modal.items?.map(it=><button type="button" key={it.label} className={it.danger?'danger':''} onClick={()=>{onClose();it.run()}}>{it.label}</button>)}</div>}
+   {modal.kind==='actions'&&<div className="action-list">{modal.items?.map(it=><button type="button" key={it.label} className={it.danger?'danger':''} disabled={it.disabled} onClick={()=>{onClose();it.run()}}>{it.label}</button>)}</div>}
    <div className="modal-actions">
     {modal.kind==='info'&&<button type="button" className="btn primary" onClick={onClose} autoFocus>Close</button>}
     {modal.kind==='actions'&&<button type="button" className="btn ghost" onClick={onClose}>Cancel</button>}

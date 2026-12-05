@@ -1,7 +1,7 @@
 import type {Track,EffectKey,EffectState} from './audio';
 
 export type TrackSettings={id:string;trackId:string;trackName:string;savedAt:number;volume:number;pan:number;muted:boolean;solo:boolean;pitchSemitones?:number;offsetMs?:number;effects:Track['effects']};
-export type Project={id:string;name:string;updated:number;tracks:Track[];savedSettings:TrackSettings[]};
+export type Project={id:string;name:string;updated:number;tracks:Track[];savedSettings:TrackSettings[];musicalKey?:string;musicalScale?:'Major'|'Minor'|'Harmonic Minor'|'Pentatonic Major'|'Pentatonic Minor'};
 export type Screen='library'|'studio'|'presets'|'beats'|'settings'|'help'|'project-settings'|'preview'|'pro';
 
 export const TRACK_COLORS=['#8b7bff','#38b6ff','#f5a742','#3ecf8e','#f2709c','#a9b4c7'];
@@ -29,16 +29,16 @@ export const tips:Record<string,string>={
  monitor:'Hear your microphone through your headphones while you record. Use headphones to avoid feedback.',
 };
 
-export const EFFECT_ORDER:EffectKey[]=['pitch','compressor','eq','echo','reverb','bass','chorus','gate','deesser','saturation','limiter','stereo','highpass'];
-export const EFFECT_NAMES:Record<EffectKey,string>={pitch:'Pitch Shift',compressor:'Compressor',eq:'Equalizer',echo:'Echo / Delay',reverb:'Reverb',bass:'Bass Boost',chorus:'Chorus / Doubler',gate:'Noise Gate',deesser:'De-esser',saturation:'Saturation',limiter:'Limiter',stereo:'Stereo Width',highpass:'High-pass Filter'};
-export const EFFECT_TAB:Record<EffectKey,string>={pitch:'Pitch',compressor:'Comp',eq:'EQ',echo:'Echo',reverb:'Reverb',bass:'Bass',chorus:'Chorus',gate:'Gate',deesser:'De-ess',saturation:'Sat',limiter:'Limit',stereo:'Width',highpass:'HPF'};
-export const EFFECT_TITLE:Record<EffectKey,string>={pitch:'Pitch shift (changes playback speed)' ,compressor:'Compressor',eq:'Equalizer',echo:'Echo / Delay',reverb:'Reverb',bass:'Bass boost',chorus:'Chorus / Doubler',gate:'Noise gate (light)',deesser:'Sibilance control',saturation:'Tape saturation',limiter:'Peak limiter',stereo:'Stereo width',highpass:'High-pass / rumble cut'};
-export const EFFECT_ART:Record<EffectKey,string>={pitch:'vocal-mic',compressor:'mix-console',eq:'mastering-room',echo:'keyboard',reverb:'choir',bass:'african-percussion',chorus:'vocal-mic-purple',gate:'studio-mic',deesser:'studio-mic',saturation:'tape-machine',limiter:'mastering-room',stereo:'beat-production',highpass:'mix-console'};
+export const EFFECT_ORDER:EffectKey[]=['pitch','compressor','eq','echo','reverb','bass','chorus','gate','deesser','saturation','limiter','stereo','highpass','flanger','phaser','tremolo'];
+export const EFFECT_NAMES:Record<EffectKey,string>={pitch:'Pitch Shift',compressor:'Compressor',eq:'Equalizer',echo:'Echo / Delay',reverb:'Reverb',bass:'Bass Boost',chorus:'Chorus / Doubler',gate:'Noise Gate',deesser:'De-esser',saturation:'Saturation',limiter:'Limiter',stereo:'Stereo Width',highpass:'High-pass Filter',flanger:'Flanger',phaser:'Phaser',tremolo:'Tremolo'};
+export const EFFECT_TAB:Record<EffectKey,string>={pitch:'Pitch',compressor:'Comp',eq:'EQ',echo:'Echo',reverb:'Reverb',bass:'Bass',chorus:'Chorus',gate:'Gate',deesser:'De-ess',saturation:'Sat',limiter:'Limit',stereo:'Width',highpass:'HPF',flanger:'Flange',phaser:'Phase',tremolo:'Tremolo'};
+export const EFFECT_TITLE:Record<EffectKey,string>={pitch:'Pitch shift (changes playback speed)' ,compressor:'Compressor',eq:'Equalizer',echo:'Echo / Delay',reverb:'Reverb',bass:'Bass boost',chorus:'Chorus / Doubler',gate:'Noise gate (light)',deesser:'Sibilance control',saturation:'Tape saturation',limiter:'Peak limiter',stereo:'Stereo width',highpass:'High-pass / rumble cut',flanger:'Modulated flanger',phaser:'Phase modulation',tremolo:'Amplitude modulation'};
+export const EFFECT_ART:Record<EffectKey,string>={pitch:'vocal-mic',compressor:'mix-console',eq:'mastering-room',echo:'keyboard',reverb:'choir',bass:'african-percussion',chorus:'vocal-mic-purple',gate:'studio-mic',deesser:'studio-mic',saturation:'tape-machine',limiter:'mastering-room',stereo:'beat-production',highpass:'mix-console',flanger:'beat-production',phaser:'tape-machine',tremolo:'keyboard'};
 export const EFFECT_PRESETS:Record<EffectKey,string[]>={
  pitch:['Natural','Down 5 semitones','Down 1 octave','Up 5 semitones','Up 1 octave'],
  compressor:['Gentle','Vocal','Rap punch','Heavy'],
  eq:['Vocal clarity','Brightness','Mid-range scoop','Low and high boost','Telephone'],
- echo:['Right to left','8th note bounce','Resonant buzz','Slinky','Coin drop'],
+ echo:['Right to left','8th note bounce','Resonant buzz','Slinky','Coin drop','Slapback','Dotted quarter','Ping-pong','Triplet bounce'],
  reverb:['Stereo width','Large hall','Small club','Long and narrow','Cathedral','Medium room'],
  bass:['Warmth','Deep bass','Bass lift'],
  chorus:['Subtle double','Wide chorus','Thick vocal'],
@@ -48,9 +48,10 @@ export const EFFECT_PRESETS:Record<EffectKey,string[]>={
  limiter:['Transparent peak','Loudness catch','Firm ceiling'],
  stereo:['Natural width','Wide vocal','Narrow centre'],
  highpass:['Vocal rumble cut','Plosive cleanup','Thin radio'],
+ flanger:['Classic sweep','Jet plane','Subtle width'], phaser:['Warm phase','Deep sweep','Vintage swirl'], tremolo:['Soft pulse','Vintage tremolo','Hard chop'],
 };
-export const PRESET_AMOUNT:Record<string,number>={'Gentle':25,'Vocal':45,'Rap punch':68,'Heavy':82,'Right to left':60,'8th note bounce':55,'Resonant buzz':72,'Slinky':38,'Coin drop':48,'Stereo width':58,'Large hall':72,'Small club':30,'Long and narrow':55,'Cathedral':90,'Medium room':42,'Warmth':32,'Deep bass':78,'Bass lift':55,'Subtle double':25,'Wide chorus':72,'Thick vocal':55,'Room noise':45,'Strong gate':80,'Down 5 semitones':29,'Down 1 octave':0,'Up 5 semitones':71,'Up 1 octave':100,'Mid-range scoop':62,'Brightness':70,'Low and high boost':68,'Vocal clarity':58,'Telephone':50,'Soft S control':32,'Strong S control':72,'Air control':45,'Warm tape':28,'Tube colour':48,'Vintage drive':72,'Transparent peak':35,'Loudness catch':65,'Firm ceiling':85,'Natural width':35,'Wide vocal':72,'Narrow centre':12,'Vocal rumble cut':28,'Plosive cleanup':80,'Thin radio':100,'Natural':50};
-export const AMOUNT_LABEL:Record<EffectKey,string>={pitch:'Pitch amount',compressor:'Intensity',eq:'Tone intensity',echo:'Feedback / repeats',reverb:'Room / decay',bass:'Intensity',chorus:'Intensity',gate:'Threshold',deesser:'High-frequency reduction',saturation:'Drive',limiter:'Peak control',stereo:'Width',highpass:'Cutoff frequency'};
+export const PRESET_AMOUNT:Record<string,number>={'Gentle':25,'Vocal':45,'Rap punch':68,'Heavy':82,'Right to left':60,'8th note bounce':55,'Resonant buzz':72,'Slinky':38,'Coin drop':48,'Stereo width':58,'Large hall':72,'Small club':30,'Long and narrow':55,'Cathedral':90,'Medium room':42,'Warmth':32,'Deep bass':78,'Bass lift':55,'Subtle double':25,'Wide chorus':72,'Thick vocal':55,'Room noise':45,'Strong gate':80,'Down 5 semitones':29,'Down 1 octave':0,'Up 5 semitones':71,'Up 1 octave':100,'Mid-range scoop':62,'Brightness':70,'Low and high boost':68,'Vocal clarity':58,'Telephone':50,'Soft S control':32,'Strong S control':72,'Air control':45,'Warm tape':28,'Tube colour':48,'Vintage drive':72,'Transparent peak':35,'Loudness catch':65,'Firm ceiling':85,'Natural width':35,'Wide vocal':72,'Narrow centre':12,'Vocal rumble cut':28,'Plosive cleanup':80,'Thin radio':100,'Natural':50,'Classic sweep':42,'Jet plane':78,'Subtle width':25,'Warm phase':35,'Deep sweep':80,'Vintage swirl':58,'Soft pulse':28,'Vintage tremolo':52,'Hard chop':88,'Slapback':30,'Dotted quarter':58,'Ping-pong':68,'Triplet bounce':74};
+export const AMOUNT_LABEL:Record<EffectKey,string>={pitch:'Pitch amount',compressor:'Intensity',eq:'Tone intensity',echo:'Delay intensity',reverb:'Room / decay',bass:'Intensity',chorus:'Intensity',gate:'Threshold',deesser:'High-frequency reduction',saturation:'Drive',limiter:'Peak control',stereo:'Width',highpass:'Cutoff frequency',flanger:'Sweep intensity',phaser:'Phase depth',tremolo:'Pulse depth'};
 export const PRESET_ART=['african-percussion','keyboard','vocal-mic','vocal-mic-purple','choir','acoustic','mix-console','beat-production','studio-mic','tape-machine','mastering-room','percussion-close'];
 
 export const CHOIR_SPEC=[['Bass',-12,-.55,.45],['Tenor',-5,-.25,.55],['Alto',4,.15,.55],['Soprano',7,.4,.4],['Treble',12,.65,.28]] as const;

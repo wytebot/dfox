@@ -7,7 +7,7 @@ import {Project,Screen,TrackSettings,TRACK_COLORS,tips,uid,safeName,downloadBlob
 
 export type ModalState={
  kind:'info'|'tip'|'confirm'|'prompt'|'actions';title:string;body?:string;confirmLabel?:string;danger?:boolean;
- value?:string;placeholder?:string;onConfirm?:(value:string)=>void;items?:{label:string;danger?:boolean;run:()=>void}[];
+ value?:string;placeholder?:string;onConfirm?:(value:string)=>void;items?:{label:string;danger?:boolean;disabled?:boolean;run:()=>void}[];
 };
 export type SearchItem={type:'Preset'|'Effect'|'Page';name:string;detail:string;run:()=>void};
 type PresetDef=typeof presets[number];
@@ -39,13 +39,17 @@ export function useStudio(){
  const [screen,setScreen]=useState<Screen>('library');
  const [menu,setMenu]=useState(false);
  const [selected,setSelected]=useState<string|null>(null);
+ const [mergeSelection,setMergeSelection]=useState<string[]>([]);
+ const [trackClipboard,setTrackClipboard]=useState<Track|null>(null);
  const [recording,setRecording]=useState(false);
  const [playing,setPlaying]=useState(false);
+ const [previewTrackId,setPreviewTrackId]=useState<string|null>(null);
  const [monitorOn,setMonitorOn]=useState(false);
  const [modal,setModal]=useState<ModalState|null>(null);
  const [toast,setToast]=useState('');
  const [query,setQuery]=useState('');
  const [effectTab,setEffectTab]=useState<EffectKey>('reverb');
+ const [showTuneSettings,setShowTuneSettings]=useState(false);
  const [showEffects,setShowEffects]=useState(false);
  const [showChoir,setShowChoir]=useState(false);
  const [showSearch,setShowSearch]=useState(false);
@@ -55,7 +59,9 @@ export function useStudio(){
  const toastTimer=useRef<number>();
  tracksRef.current=project?.tracks||[];
 
- const currentTrack=project?.tracks.find(t=>t.id===selected)||project?.tracks[0]||null;
+ const currentTrack=project?.tracks.find(t=>t.id===selected)||null;
+ const musicalKey=project?.musicalKey||'C';
+ const musicalScale=project?.musicalScale||'Major';
 
  const notify=useCallback((s:string)=>{setToast(s);window.clearTimeout(toastTimer.current);toastTimer.current=window.setTimeout(()=>setToast(''),2800)},[]);
 
@@ -91,10 +97,10 @@ export function useStudio(){
   // effect / pitch / nudge changes rebuild the graph and continue from the current position
   if(!engine.playing||engine.recording)return;
   const id=window.setTimeout(()=>{
-   if(engine.playing&&!engine.recording)engine.play(tracksRef.current,()=>setPlaying(false),engine.position()).then(ok=>{if(!ok)setPlaying(false)});
+   if(engine.playing&&!engine.recording){const active=previewTrackId?tracksRef.current.filter(t=>t.id===previewTrackId):tracksRef.current;engine.play(active,()=>{setPlaying(false);setPreviewTrackId(null)},engine.position()).then(ok=>{if(!ok){setPlaying(false);setPreviewTrackId(null)}})}
   },220);
   return()=>clearTimeout(id);
- },[engine,fxSig]);
+ },[engine,fxSig,previewTrackId]);
  useEffect(()=>{
   if(screen==='studio')return;
   if(engine.recording){engine.stopRecord();setRecording(false)}
@@ -112,7 +118,7 @@ export function useStudio(){
  // ---------- projects ----------
  const newProject=()=>{
   const n=projects.reduce((m,p)=>{const r=/^Untitled session (\d+)$/.exec(p.name);return r?Math.max(m,Number(r[1])):m},0)+1;
-  const p:Project={id:uid(),name:`Untitled session ${n}`,updated:Date.now(),tracks:[],savedSettings:[]};
+  const p:Project={id:uid(),name:`Untitled session ${n}`,updated:Date.now(),tracks:[],savedSettings:[],musicalKey:'C',musicalScale:'Major'};
   setProject(p);setSelected(null);setScreen('studio');
  };
  const openProject=(p:Project)=>{setProject(p);setSelected(p.tracks[0]?.id||null);setScreen('project-settings')};
@@ -164,13 +170,24 @@ export function useStudio(){
 
  // ---------- recording & playback ----------
  const toggleRecord=async()=>{
-  if(engine.recording||recording){engine.stopRecord();engine.stop();setRecording(false);setPlaying(false);return}
+  if(engine.recording||recording){engine.stopRecord();engine.stop();setRecording(false);setPlaying(false);setPreviewTrackId(null);return}
   if(!project)return;
+  if(!selected&&project.tracks.length){notify('Tap a track lane first to record into it, or create a new empty project');return}
   const takeId=uid();
+  setPreviewTrackId(null);
+  const armedTrackId=selected;
   try{
    await engine.record(buffer=>{
-    updateProject(p=>({...p,tracks:[...p.tracks,makeTrack(`Vocal ${p.tracks.filter(x=>x.kind==='vocal').length+1}`,'vocal',buffer,TRACK_COLORS[p.tracks.length%TRACK_COLORS.length],takeId)]}));
-    setSelected(takeId);notify('Vocal take added');
+    const target=tracksRef.current.find(x=>x.id===armedTrackId);
+    if(target){
+     const channels=Math.max(target.buffer.numberOfChannels,buffer.numberOfChannels),length=Math.max(target.buffer.length,buffer.length);
+     const mixed=engine.ctx.createBuffer(channels,length,engine.ctx.sampleRate);
+     for(let c=0;c<channels;c++){const out=mixed.getChannelData(c),a=target.buffer.getChannelData(Math.min(c,target.buffer.numberOfChannels-1)),b=buffer.getChannelData(Math.min(c,buffer.numberOfChannels-1));for(let i=0;i<length;i++)out[i]=Math.max(-1,Math.min(1,(a[i]||0)+(b[i]||0)));}
+     updateProject(p=>({...p,tracks:p.tracks.map(x=>x.id===armedTrackId?{...x,buffer:mixed}:x)}));setSelected(armedTrackId);notify(`New recording layered into ${target.name}`);
+    }else{
+     const id=takeId;const n=tracksRef.current.filter(x=>x.kind==='vocal').length+1;
+     updateProject(p=>({...p,tracks:[...p.tracks,makeTrack(`Vocal ${n}`,'vocal',buffer,TRACK_COLORS[p.tracks.length%TRACK_COLORS.length],id)]}));setSelected(id);notify('New vocal track recorded');
+    }
    },()=>{setRecording(false);notify('Recording failed. Check microphone access and try again.')});
    setRecording(true);
    if(tracksRef.current.length){const ok=await engine.play(tracksRef.current,()=>setPlaying(false));setPlaying(ok)}
@@ -181,6 +198,7 @@ export function useStudio(){
  };
  const togglePlay=async()=>{
   if(engine.recording)return;
+  setPreviewTrackId(null);
   if(engine.playing){engine.stop();setPlaying(false);return}
   if(!project?.tracks.length){notify('Record a vocal or add a beat first');return}
   const ok=await engine.play(project.tracks,()=>setPlaying(false));
@@ -199,7 +217,7 @@ export function useStudio(){
    const buffer=await engine.importAudio(file);
    const t=makeTrack(file.name.replace(/\.[^.]+$/,'').slice(0,40)||'Beat','beat',buffer,TRACK_COLORS[2]);
    if(!target){
-    const p:Project={id:uid(),name:`Untitled session ${projects.length+1}`,updated:Date.now(),tracks:[t],savedSettings:[]};
+    const p:Project={id:uid(),name:`Untitled session ${projects.length+1}`,updated:Date.now(),tracks:[t],savedSettings:[],musicalKey:'C',musicalScale:'Major'};
     setProject(p);
    }else updateProject(p=>({...p,tracks:[...p.tracks,t]}));
    setSelected(t.id);setScreen('studio');notify('Beat imported');
@@ -228,7 +246,7 @@ export function useStudio(){
   if(!p)return;
   try{
    const zip=new JSZip();
-   const manifest={format:'DFoxProject',version:2,name:p.name,updated:p.updated,savedSettings:p.savedSettings||[],tracks:p.tracks.map((t,i)=>({id:t.id,name:t.name,kind:t.kind,color:t.color,volume:t.volume,pan:t.pan,muted:t.muted,solo:t.solo,pitchSemitones:t.pitchSemitones,offsetMs:t.offsetMs,effects:t.effects,audio:`audio/track-${i}.wav`}))};
+   const manifest={format:'DFoxProject',version:2,name:p.name,updated:p.updated,musicalKey:p.musicalKey||'C',musicalScale:p.musicalScale||'Major',savedSettings:p.savedSettings||[],tracks:p.tracks.map((t,i)=>({id:t.id,name:t.name,kind:t.kind,color:t.color,volume:t.volume,pan:t.pan,muted:t.muted,solo:t.solo,pitchSemitones:t.pitchSemitones,offsetMs:t.offsetMs,effects:t.effects,audio:`audio/track-${i}.wav`}))};
    zip.file('project.json',JSON.stringify(manifest,null,2));
    p.tracks.forEach((t,i)=>zip.file(`audio/track-${i}.wav`,audioBufferToWav(t.buffer)));
    downloadBlob(await zip.generateAsync({type:'blob'}),`${safeName(p.name)}.dfox`);
@@ -246,7 +264,7 @@ export function useStudio(){
     const buffer=await engine.importAudio(await f.async('blob'));
     tracks.push({id:t.id||uid(),name:String(t.name||`Track ${i+1}`),kind:['vocal','beat','choir'].includes(t.kind)?t.kind:'vocal',color:t.color||TRACK_COLORS[i%TRACK_COLORS.length],buffer,volume:Number.isFinite(t.volume)?t.volume:1,pan:Number.isFinite(t.pan)?t.pan:0,muted:!!t.muted,solo:!!t.solo,pitchSemitones:t.pitchSemitones||0,offsetMs:t.offsetMs||0,effects:{...defaultEffects(),...(t.effects||{})},createdAt:Date.now()});
    }
-   const p:Project={id:uid(),name:String(m.name||'Imported project'),updated:Date.now(),tracks,savedSettings:Array.isArray(m.savedSettings)?m.savedSettings:[]};
+   const p:Project={id:uid(),name:String(m.name||'Imported project'),updated:Date.now(),tracks,savedSettings:Array.isArray(m.savedSettings)?m.savedSettings:[],musicalKey:m.musicalKey||'C',musicalScale:m.musicalScale||'Major'};
    setProject(p);setSelected(tracks[0]?.id||null);setScreen('studio');notify('Project restored');
   }catch{notify('That DFox archive could not be restored')}
  };
@@ -258,12 +276,50 @@ export function useStudio(){
   updateProject(p=>({...p,tracks:p.tracks.filter(x=>x.id!==t.id),savedSettings:(p.savedSettings||[]).filter(x=>x.trackId!==t.id)}));
   if(selected===t.id)setSelected(null);
  }});
+ const copyTrack=(t:Track)=>{setTrackClipboard({...t,id:uid(),effects:clone(t.effects)});notify(`${t.name} copied. Select a lane and choose Paste track.`)};
+ const pasteTrack=(afterId?:string)=>{
+  if(!trackClipboard||!project)return;
+  const c:Track={...trackClipboard,id:uid(),name:`${trackClipboard.name} copy`,effects:clone(trackClipboard.effects),createdAt:Date.now()};
+  updateProject(p=>{const at=afterId?p.tracks.findIndex(x=>x.id===afterId):-1;const arr=[...p.tracks];arr.splice(at>=0?at+1:arr.length,0,c);return{...p,tracks:arr}});setSelected(c.id);notify('Track pasted');
+ };
+ const moveTrack=(id:string,delta:number)=>updateProject(p=>{const a=[...p.tracks],i=a.findIndex(x=>x.id===id),j=Math.max(0,Math.min(a.length-1,i+delta));if(i<0||i===j)return p;const [v]=a.splice(i,1);a.splice(j,0,v);return{...p,tracks:a}});
+ const reorderTrack=(sourceId:string,targetId:string)=>updateProject(p=>{const a=[...p.tracks],i=a.findIndex(x=>x.id===sourceId),j=a.findIndex(x=>x.id===targetId);if(i<0||j<0||i===j)return p;const [v]=a.splice(i,1);a.splice(j,0,v);return{...p,tracks:a}});
+ const splitTrack=(t:Track)=>{
+  const src=t.buffer,cut=Math.max(1,Math.min(src.length-1,Math.floor(src.length/2)));
+  if(src.length<2){notify('This track is too short to split');return}
+  const makePart=(from:number,to:number)=>{const b=engine.ctx.createBuffer(src.numberOfChannels,to-from,src.sampleRate);for(let c=0;c<src.numberOfChannels;c++)b.getChannelData(c).set(src.getChannelData(c).subarray(from,to));return b};
+  const first:Track={...t,buffer:makePart(0,cut)};const second:Track={...t,id:uid(),name:`${t.name} (split 2)`,buffer:makePart(cut,src.length),offsetMs:(t.offsetMs||0)+(cut/src.sampleRate)*1000,createdAt:Date.now()};
+  updateProject(p=>({...p,tracks:p.tracks.flatMap(x=>x.id===t.id?[first,second]:[x])}));setSelected(second.id);notify('Track split into two editable tracks');
+ };
+ const toggleMergeSelection=(t:Track)=>setMergeSelection(old=>old.includes(t.id)?old.filter(x=>x!==t.id):[...old,t.id]);
+ const mergeSelectedTracks=async()=>{
+  const chosen=(project?.tracks||[]).filter(t=>mergeSelection.includes(t.id));if(chosen.length<2){notify('Long-press tracks and select at least two for merging');return}
+  try{
+   notify('Rendering selected tracks into one…');
+   const out=await engine.renderMix(chosen),base=chosen[0],flatEffects=defaultEffects();
+   (Object.keys(flatEffects) as EffectKey[]).forEach(k=>{flatEffects[k]={...flatEffects[k],enabled:false}});
+   const merged:Track={...base,id:uid(),name:`${base.name} + ${chosen.length-1} merged`,buffer:out,volume:1,pan:0,muted:false,solo:false,offsetMs:0,effects:flatEffects,createdAt:Date.now()};
+   const ids=new Set(chosen.map(t=>t.id));updateProject(p=>({...p,tracks:[...p.tracks.filter(t=>!ids.has(t.id)),merged]}));setSelected(merged.id);setMergeSelection([]);notify(`${chosen.length} tracks merged with their current effects`);
+  }catch(e:any){notify(e?.message||'Could not merge these tracks on this device')}
+ };
  const trackActions=(t:Track)=>setModal({kind:'actions',title:t.name,items:[
+  {label:'Volume & FX controls',run:()=>{setSelected(t.id);setShowEffects(true)}},
+  {label:'Time shift',run:()=>{setSelected(t.id);setShowEffects(true);notify('Adjust Nudge (timing) in the track controls')}},
+  {label:'Split track',run:()=>splitTrack(t)},
+  {label:mergeSelection.includes(t.id)?'Remove from merge selection':'Select for merge',run:()=>{toggleMergeSelection(t);notify(mergeSelection.includes(t.id)?'Track removed from merge selection':'Track selected for merging')}},
+  {label:`Merge selected (${mergeSelection.length})`,disabled:mergeSelection.length<2,run:mergeSelectedTracks},
+  {label:'Copy track',run:()=>copyTrack(t)},
+  ...(trackClipboard?[{label:'Paste copied track here',run:()=>pasteTrack(t.id)}]:[]),
+  {label:'Move track up',disabled:!project||project.tracks.findIndex(x=>x.id===t.id)<=0,run:()=>moveTrack(t.id,-1)},
+  {label:'Move track down',disabled:!project||project.tracks.findIndex(x=>x.id===t.id)>=((project?.tracks.length||1)-1),run:()=>moveTrack(t.id,1)},
   {label:'Rename',run:()=>setModal({kind:'prompt',title:'Rename track',value:t.name,confirmLabel:'Rename',onConfirm:v=>{const n=v.trim();if(n)updateTrack(t.id,x=>({...x,name:n.slice(0,40)}))}})},
-  {label:'Duplicate',run:()=>{const c:Track={...t,id:uid(),name:`${t.name} copy`,effects:clone(t.effects),createdAt:Date.now()};updateProject(p=>({...p,tracks:[...p.tracks,c]}));setSelected(c.id)}},
+  {label:'Duplicate',run:()=>{const c:Track={...t,id:uid(),name:`${t.name} copy`,effects:clone(t.effects),createdAt:Date.now()};updateProject(p=>({...p,tracks:[...p.tracks.slice(0,p.tracks.findIndex(x=>x.id===t.id)+1),c,...p.tracks.slice(p.tracks.findIndex(x=>x.id===t.id)+1)]}));setSelected(c.id)}},
   {label:'Save settings',run:()=>saveTrackSettings(t)},
-  {label:'Remove',danger:true,run:()=>removeTrack(t)},
+  {label:'Delete track',danger:true,run:()=>removeTrack(t)},
  ]});
+ const previewTrack=async(t:Track)=>{if(engine.playing){engine.stop();setPlaying(false);setPreviewTrackId(null)}else{setPreviewTrackId(t.id);const ok=await engine.play([t],()=>{setPlaying(false);setPreviewTrackId(null)});setPlaying(ok);if(!ok){setPreviewTrackId(null);notify('Track preview is muted or empty')}}};
+ const setMusicalKey=(musicalKey:string)=>updateProject(p=>({...p,musicalKey}));
+ const setMusicalScale=(musicalScale:Project['musicalScale'])=>updateProject(p=>({...p,musicalScale}));
  const applyPreset=(preset:PresetDef,track:Track|null=currentTrack)=>{
   if(!track)return;
   updateTrack(track.id,t=>{
@@ -328,8 +384,8 @@ export function useStudio(){
  ];
 
  return{engine,user,authReady,authBusy,isPro,setIsPro,signInGoogle,signOutGoogle,previewUrl,previewBlob,premiumUsage,previewMix,exportMix,discardPreview,projects,project,screen,setScreen,menu,setMenu,selected,setSelected,recording,playing,monitorOn,modal,setModal,toast,query,setQuery,effectTab,setEffectTab,
-  showEffects,setShowEffects,showChoir,setShowChoir,showSearch,setShowSearch,loaded,fileRef,currentTrack,notify,run,showLegal,
+  showEffects,setShowEffects,previewTrackId,showChoir,setShowChoir,showSearch,setShowSearch,showTuneSettings,setShowTuneSettings,musicalKey,musicalScale,setMusicalKey,setMusicalScale,loaded,fileRef,currentTrack,notify,run,showLegal,
   newProject,openProject,goLibrary,renameProject,deleteProject,projectActions,saveTrackSettings,saveAllSettings,restoreTrackSettings,deleteSavedSettings,resetTrackSettings,resetAllTracks,
-  toggleRecord,togglePlay,toggleMonitor,importFile,pickBeat,exportProject,importProject,onFilePicked,setFx,updateTrack,updateProject,removeTrack,trackActions,applyPreset,autoPolish,applyAudioEdit,makeChoir,searchItems};
+  toggleRecord,togglePlay,toggleMonitor,importFile,pickBeat,exportProject,importProject,onFilePicked,setFx,updateTrack,updateProject,removeTrack,trackActions,previewTrack,mergeSelection,trackClipboard,pasteTrack,moveTrack,reorderTrack,applyPreset,autoPolish,applyAudioEdit,makeChoir,searchItems};
 }
 export type Studio=ReturnType<typeof useStudio>;

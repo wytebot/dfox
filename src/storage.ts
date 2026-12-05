@@ -1,7 +1,7 @@
 import {Track,defaultEffects,audioBufferToWav} from './audio';
 
 export type SavedProject={id:string;name:string;updated:number;tracks:Omit<Track,'buffer'>[]};
-type ProjectLike={id:string;name:string;updated:number;tracks:Track[];savedSettings?:unknown[]};
+type ProjectLike={id:string;name:string;updated:number;tracks:Track[];savedSettings?:unknown[];musicalKey?:string;musicalScale?:string};
 
 const DB='dfox-local-studio',STORE='projects';
 
@@ -23,7 +23,7 @@ export async function saveProjectLocal(project:ProjectLike){
  const db=await openDB();
  try{
   const tracks=project.tracks.map(t=>({...t,buffer:undefined,audio:wavFor(t.buffer)}));
-  const record={id:project.id,name:project.name,updated:project.updated,tracks,savedSettings:project.savedSettings||[]};
+  const record={id:project.id,name:project.name,updated:project.updated,tracks,savedSettings:project.savedSettings||[],musicalKey:project.musicalKey||'C',musicalScale:project.musicalScale||'Major'};
   await new Promise<void>((resolve,reject)=>{
    const tx=db.transaction(STORE,'readwrite');tx.objectStore(STORE).put(record);
    tx.oncomplete=()=>resolve();tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error);
@@ -47,7 +47,7 @@ export async function loadProjectsLocal(ctx:AudioContext){
     tracks.push({...meta,effects:{...defaultEffects(),...(meta.effects||{})},buffer});
    }catch(e){console.warn('DFox: could not decode a stored track',e)}
   }
-  result.push({id:row.id,name:row.name,updated:row.updated,tracks,savedSettings:Array.isArray(row.savedSettings)?row.savedSettings:[]});
+  result.push({id:row.id,name:row.name,updated:row.updated,tracks,savedSettings:Array.isArray(row.savedSettings)?row.savedSettings:[],musicalKey:row.musicalKey||'C',musicalScale:row.musicalScale||'Major'});
  }
  return result.sort((a,b)=>b.updated-a.updated);
 }
