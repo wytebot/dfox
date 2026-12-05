@@ -386,6 +386,6 @@ export function useStudio(){
  return{engine,user,authReady,authBusy,isPro,setIsPro,signInGoogle,signOutGoogle,previewUrl,previewBlob,premiumUsage,previewMix,exportMix,discardPreview,projects,project,screen,setScreen,menu,setMenu,selected,setSelected,armedTrackId,setArmedTrackId,recording,playing,monitorOn,modal,setModal,toast,query,setQuery,effectTab,setEffectTab,
   showEffects,setShowEffects,previewTrackId,showChoir,setShowChoir,showSearch,setShowSearch,showTuneSettings,setShowTuneSettings,musicalKey,musicalScale,setMusicalKey,setMusicalScale,loaded,fileRef,currentTrack,notify,run,showLegal,
   newProject,openProject,goLibrary,renameProject,deleteProject,projectActions,saveTrackSettings,saveAllSettings,restoreTrackSettings,deleteSavedSettings,resetTrackSettings,resetAllTracks,
-  toggleRecord,togglePlay,toggleMonitor,importFile,pickBeat,exportProject,importProject,onFilePicked,setFx,updateTrack,updateProject,removeTrack,trackActions,previewTrack,mergeSelection,trackClipboard,pasteTrack,moveTrack,reorderTrack,applyPreset,autoPolish,applyAudioEdit,makeChoir,searchItems};
+  toggleRecord,togglePlay,toggleMonitor,importFile,pickBeat,exportProject,importProject,onFilePicked,setFx,updateTrack,updateProject,removeTrack,trackActions,previewTrack,mergeSelection,trackClipboard,pasteTrack,moveTrack,reorderTrack,applyPreset,autoPolish,applyAudioEdit,splitTrack,makeChoir,searchItems};
 }
 export type Studio=ReturnType<typeof useStudio>;

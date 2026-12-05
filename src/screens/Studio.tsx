@@ -1,6 +1,6 @@
 import {useEffect,useMemo,useRef} from 'react';
 import type {CSSProperties} from 'react';
-import {ArrowLeft,AudioLines,Download,Headphones,Layers,Menu,Mic2,MoreHorizontal,Music2,Pause,Play,Plus,RotateCcw,Save,Search,SlidersHorizontal,Sparkles,Volume2,VolumeX,Package,Copy,Scissors,Move,Settings2,Clock3} from 'lucide-react';
+import {ArrowLeft,AudioLines,Download,Headphones,Layers,Menu,Mic2,MoreHorizontal,Music2,Pause,Play,Plus,RotateCcw,Save,Search,SlidersHorizontal,Sparkles,Volume2,VolumeX,Package,Copy,Scissors,Move,Settings2,Clock3,Settings,AudioWaveform,Activity,ChevronDown} from 'lucide-react';
 import type {Studio as StudioState} from '../useStudio';
 import {IconButton,Sheet,Control,Toggle,Waveform} from '../components/ui';
 import {EffectKey,EffectState,Track,defaultEffects,trackSpan,NUDGE_MIN,NUDGE_MAX} from '../audio';
@@ -37,11 +37,10 @@ export default function Studio({s}:{s:StudioState}){
  if(!p)return null;
  const cur=s.currentTrack;
  return <main className="page studio">
-  <header className="topbar studio-top">
+  <header className="topbar studio-top reference-top">
    <IconButton label="Back to projects" onClick={s.goLibrary}><ArrowLeft/></IconButton>
-   <button type="button" className="session-title" onClick={()=>s.renameProject(p)} aria-label="Rename project"><b>{p.name}</b><small>{tracks.length} track{tracks.length===1?'':'s'} · autosaved</small></button>
-   <IconButton label="Search DFox" onClick={()=>s.setShowSearch(true)}><Search/></IconButton>
-   <IconButton label="Open menu" onClick={()=>s.setMenu(true)}><Menu/></IconButton>
+   <div className="studio-mode-switch"><button type="button" onClick={()=>s.setShowEffects(false)}><Mic2/></button><button type="button" className="mode-active" onClick={()=>s.setShowEffects(true)}><AudioWaveform/></button></div>
+   <IconButton label="Studio settings" onClick={()=>s.setMenu(true)}><Settings/></IconButton>
   </header>
 
   <section className="transport-readout" aria-label="Transport">
@@ -54,9 +53,10 @@ export default function Studio({s}:{s:StudioState}){
    <div className="timeline-x">
    <div className="ruler" style={{width:timelineWidth+124}}><div className="ruler-spacer"/><div className="ruler-scale" style={{width:timelineWidth}}>{ticks.map(t=><span key={t} style={{left:`${t*pxPerSecond}px`}}>{fmtTime(t,false)}</span>)}</div></div>
    <div className="track-scroll"><div className="track-list" style={{width:timelineWidth+124}}>
+    <button type="button" className="add-layer-row" onClick={s.pickBeat}><span>♛</span><b>Add Layer</b></button>
     {tracks.map(t=>{
      const span=trackSpan(t),start=Math.max(0,span.offset),width=Math.max(1.5,(span.end-start)*pxPerSecond);
-     return <div key={t.id} className={`track-row ${cur?.id===t.id?'selected':''} ${t.muted?'is-muted':''} ${s.mergeSelection.includes(t.id)?'merge-selected':''}`} onPointerDown={()=>{longPressed.current=false;holdTimer.current=window.setTimeout(()=>{longPressed.current=true;s.setSelected(t.id);s.trackActions(t)},520)}} onPointerUp={()=>{if(holdTimer.current)window.clearTimeout(holdTimer.current)}} onPointerLeave={()=>{if(holdTimer.current)window.clearTimeout(holdTimer.current)}} onContextMenu={e=>{e.preventDefault();s.setSelected(t.id);s.trackActions(t)}} draggable onDragStart={e=>{e.dataTransfer.setData('text/plain',t.id);e.dataTransfer.effectAllowed='move'}} onDragOver={e=>e.preventDefault()} onDrop={e=>{e.preventDefault();const from=e.dataTransfer.getData('text/plain');if(from)s.reorderTrack(from,t.id)}} onClick={()=>{s.setSelected(t.id);s.trackActions(t)}}>
+     return <div key={t.id} className={`track-row ${cur?.id===t.id?'selected':''} ${t.muted?'is-muted':''} ${s.mergeSelection.includes(t.id)?'merge-selected':''}`} onPointerDown={()=>{longPressed.current=false;holdTimer.current=window.setTimeout(()=>{longPressed.current=true;s.setSelected(t.id);s.trackActions(t)},520)}} onPointerUp={()=>{if(holdTimer.current)window.clearTimeout(holdTimer.current)}} onPointerLeave={()=>{if(holdTimer.current)window.clearTimeout(holdTimer.current)}} onContextMenu={e=>{e.preventDefault();s.setSelected(t.id);s.trackActions(t)}} draggable onDragStart={e=>{e.dataTransfer.setData('text/plain',t.id);e.dataTransfer.effectAllowed='move'}} onDragOver={e=>e.preventDefault()} onDrop={e=>{e.preventDefault();const from=e.dataTransfer.getData('text/plain');if(from)s.reorderTrack(from,t.id)}} onClick={()=>{s.setSelected(t.id)}}>
       <div className="track-info">
        <span className="track-icon" style={{color:t.color}}>{t.kind==='beat'?<Music2 size={17}/>:t.kind==='choir'?<Layers size={17}/>:<Mic2 size={17}/>}</span>
        <div className="track-name"><b>{t.name}</b><small>{t.kind==='beat'?'Beat':t.kind==='choir'?`Choir ${semi(t)>0?'+':''}${semi(t)} st`:'Vocal'}</small></div>
@@ -68,7 +68,10 @@ export default function Studio({s}:{s:StudioState}){
         <button type="button" aria-label={`Open mix for ${t.name}`} onClick={e=>{e.stopPropagation();s.setSelected(t.id);s.setShowEffects(true)}}><SlidersHorizontal size={14}/></button>
        </div>
       </div>
-      <div className="track-lane"><div className="clip" style={{left:`${start*pxPerSecond}px`,width:`${width}px`,'--clip':t.color} as CSSProperties}><Waveform buffer={t.buffer} color={t.color}/></div></div>
+      <div className="track-lane"><button type="button" className={`clip ${cur?.id===t.id?'clip-selected':''}`} aria-label={`Select recording ${t.name}; edits apply only to this track`} aria-pressed={cur?.id===t.id} onPointerDown={e=>{e.stopPropagation();s.setSelected(t.id)}} onClick={e=>{e.stopPropagation();s.setSelected(t.id)}} style={{left:`${start*pxPerSecond}px`,width:`${width}px`,'--clip':t.color} as CSSProperties}>
+       <Waveform buffer={t.buffer} color={t.color}/>
+       {cur?.id===t.id&&<><span className="clip-handle clip-handle-left"/><span className="clip-handle clip-handle-right"/><span className="clip-selection-line"/></>}
+      </button></div>
      </div>;
     })}
     {!tracks.length&&<div className="timeline-empty"><AudioLines size={30}/><b>Your timeline is ready</b><span>Record a vocal or add a beat to begin.</span></div>}
@@ -76,25 +79,33 @@ export default function Studio({s}:{s:StudioState}){
    </div></div></div>
   </section>
 
-  <section className="tools" aria-label="Studio tools">
-   <div className="tools-heading"><b>Studio tools</b><small>Choose a tool to work on the selected track</small></div>
-   <button type="button" onClick={()=>s.run('polish',s.autoPolish)}><Sparkles size={17}/><span><b>Auto polish</b><small>Build a balanced starting mix</small></span></button>
-   <button type="button" onClick={()=>s.applyAudioEdit('normalize')} disabled={!cur}><AudioLines size={17}/><span><b>Normalize</b><small>Bring the track to a consistent peak</small></span></button>
-   <button type="button" onClick={()=>s.applyAudioEdit('fade-in')} disabled={!cur}><SlidersHorizontal size={17}/><span><b>Fade in</b><small>Gradually bring the track up</small></span></button>
-   <button type="button" onClick={()=>s.applyAudioEdit('fade-out')} disabled={!cur}><SlidersHorizontal size={17}/><span><b>Fade out</b><small>Gradually lower the ending</small></span></button>
-   <button type="button" onClick={()=>s.run('choir',()=>s.setShowChoir(true))}><Layers size={17}/><span><b>Choir layers</b><small>Create harmony tracks from a vocal</small></span></button>
-   <button type="button" onClick={()=>s.setShowEffects(true)}><SlidersHorizontal size={17}/><span><b>Track mixer & FX</b><small>Volume, timing and individual effects</small></span></button>
-   <button type="button" onClick={()=>cur?s.saveTrackSettings(cur):s.notify('Select a track first')}><Save size={17}/><span><b>Save track settings</b><small>Reuse this track's mix later</small></span></button>
-   <button type="button" onClick={()=>s.run('export',s.previewMix)}><Download size={17}/><span><b>Preview & export</b><small>Listen to the full mix and save WAV</small></span></button>
-   <button type="button" onClick={()=>s.run('archive',()=>{void s.exportProject()})}><Package size={17}/><span><b>Project archive</b><small>Back up tracks and settings</small></span></button>
+  <section className="studio-toolbar" aria-label="Editing toolbar">
+   <IconButton label="Undo" onClick={()=>s.notify('Undo history is not available yet')}><RotateCcw/></IconButton>
+   <IconButton label="Redo" onClick={()=>s.notify('Redo history is not available yet')}><RotateCcw className="redo-icon"/></IconButton>
+   <IconButton label="Auto polish" onClick={()=>s.run('polish',s.autoPolish)}><Sparkles/></IconButton>
+   <IconButton label="Split at playhead" onClick={()=>cur?s.splitTrack(cur):s.notify('Select a track first')}><Scissors/></IconButton>
+   <IconButton label="Track mixer and effects" onClick={()=>s.setShowEffects(true)}><SlidersHorizontal/></IconButton>
+   <IconButton label="Metronome and tempo" onClick={()=>s.setMenu(true)}><Activity/></IconButton>
   </section>
 
-  <footer className="dock">
+  <section className="fx-dock-sheet" aria-label="Effects and presets">
+   <button className="fx-sheet-handle" type="button" aria-label="Expand effects" onClick={()=>s.setShowEffects(v=>!v)}><span/></button>
+   <button type="button" className="preset-heading" onClick={()=>s.setShowEffects(true)}><span>Preset ({cur?.effects[s.effectTab]?.preset||'No Preset'})</span><ChevronDown size={16}/></button>
+   <nav className="fx-icon-strip" aria-label="Effect chain">
+    {EFFECT_ORDER.map(k=><button type="button" key={k} className={`fx-node ${s.effectTab===k?'active':''} ${cur?.effects[k]?.enabled?'enabled':''}`} onClick={()=>{s.setEffectTab(k);s.setShowEffects(true)}}>
+      <span className="fx-node-circle">{effectGlyph(k)}</span><b>{EFFECT_TITLE[k]}</b><small>{cur?.effects[k]?.enabled?cur.effects[k].preset:'(Off)'}</small>
+     </button>)}
+   </nav>
+   {cur&&<div className="fx-inline-controls">
+    <div className="fx-inline-head"><b>{EFFECT_TITLE[s.effectTab]}</b><Toggle on={cur.effects[s.effectTab].enabled} label={`${EFFECT_TITLE[s.effectTab]} on or off`} onChange={v=>s.updateTrack(cur.id,x=>({...x,effects:{...x.effects,[s.effectTab]:{...x.effects[s.effectTab],enabled:v}}}))}/></div>
+    <div className="chips">{EFFECT_PRESETS[s.effectTab].map(name=><button type="button" key={name} className={cur.effects[s.effectTab].preset===name?'selected':''} onClick={()=>{s.updateTrack(cur.id,x=>({...x,effects:{...x.effects,[s.effectTab]:{...x.effects[s.effectTab],preset:name,enabled:true,amount:PRESET_AMOUNT[name]??x.effects[s.effectTab].amount}}}));}}>{name}</button>)}</div>
+   </div>}
+  </section>
+
+  <footer className="dock reference-dock">
    <button type="button" className={`dock-btn ${s.monitorOn?'active':''}`} aria-pressed={s.monitorOn} onClick={()=>{if(s.monitorOn)void s.toggleMonitor();else s.run('monitor',()=>{void s.toggleMonitor()})}}><Headphones/><small>Monitor</small></button>
-   <button type="button" className="dock-btn" onClick={s.pickBeat}><Plus/><small>Add beat</small></button>
    <button type="button" className={`record-btn ${s.recording?'recording':''}`} aria-label={s.recording?'Stop recording':'Start recording'} onClick={()=>{if(s.recording)void s.toggleRecord();else s.run('record',()=>{void s.toggleRecord()})}}><span/></button>
-   <button type="button" className={`dock-btn ${s.playing&&!s.recording?'active':''}`} aria-label={s.playing?'Stop playback':'Play'} onClick={()=>{void s.togglePlay()}}>{s.playing&&!s.recording?<Pause/>:<Play/>}<small>{s.playing&&!s.recording?'Stop':'Play'}</small></button>
-   <button type="button" className="dock-btn" onClick={()=>s.setShowEffects(true)}><SlidersHorizontal/><small>Mix</small></button>
+   <button type="button" className="add-beat-dock" onClick={s.pickBeat}><b>Add Beat</b><span><Plus/></span></button>
   </footer>
 
   {s.showEffects&&<EffectSheet s={s}/>}
@@ -104,6 +115,11 @@ export default function Studio({s}:{s:StudioState}){
    <button type="button" className="btn primary lg full" onClick={s.makeChoir}><Sparkles size={17}/> Generate five choir layers</button>
   </Sheet>}
  </main>;
+}
+
+function effectGlyph(k:EffectKey){
+ const glyph:Partial<Record<EffectKey,string>>={pitch:'〽',eq:'⌁',compressor:'▥',gate:'⌑',deesser:'≋',reverb:'◉',echo:'◌',chorus:'✳',saturation:'◒',stereo:'◎',limiter:'▤'};
+ return <span aria-hidden="true">{glyph[k]||'◉'}</span>;
 }
 
 function EffectSheet({s}:{s:StudioState}){
