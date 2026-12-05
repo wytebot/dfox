@@ -1,0 +1,59 @@
+import {Track,defaultEffects,audioBufferToWav} from './audio';
+
+export type SavedProject={id:string;name:string;updated:number;tracks:Omit<Track,'buffer'>[]};
+type ProjectLike={id:string;name:string;updated:number;tracks:Track[];savedSettings?:unknown[]};
+
+const DB='dfox-local-studio',STORE='projects';
+
+function openDB(){
+ return new Promise<IDBDatabase>((resolve,reject)=>{
+  const r=indexedDB.open(DB,1);
+  r.onupgradeneeded=()=>{if(!r.result.objectStoreNames.contains(STORE))r.result.createObjectStore(STORE,{keyPath:'id'})};
+  r.onsuccess=()=>resolve(r.result);
+  r.onerror=()=>reject(r.error);
+ });
+}
+
+// Encoding audio to WAV is the expensive part of a save. Audio buffers never change once
+// recorded/imported, so encode each one once and reuse the blob on every later autosave.
+const wavCache=new WeakMap<AudioBuffer,Blob>();
+function wavFor(buffer:AudioBuffer){let b=wavCache.get(buffer);if(!b){b=audioBufferToWav(buffer);wavCache.set(buffer,b)}return b}
+
+export async function saveProjectLocal(project:ProjectLike){
+ const db=await openDB();
+ try{
+  const tracks=project.tracks.map(t=>({...t,buffer:undefined,audio:wavFor(t.buffer)}));
+  const record={id:project.id,name:project.name,updated:project.updated,tracks,savedSettings:project.savedSettings||[]};
+  await new Promise<void>((resolve,reject)=>{
+   const tx=db.transaction(STORE,'readwrite');tx.objectStore(STORE).put(record);
+   tx.oncomplete=()=>resolve();tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error);
+  });
+ }finally{db.close()}
+}
+
+export async function loadProjectsLocal(ctx:AudioContext){
+ const db=await openDB();
+ let rows:any[];
+ try{rows=await new Promise<any[]>((resolve,reject)=>{const r=db.transaction(STORE,'readonly').objectStore(STORE).getAll();r.onsuccess=()=>resolve(r.result||[]);r.onerror=()=>reject(r.error)})}
+ finally{db.close()}
+ const result:any[]=[];
+ for(const row of rows){
+  const tracks:any[]=[];
+  for(const t of row.tracks||[]){
+   try{
+    const buffer=await ctx.decodeAudioData(await t.audio.arrayBuffer());
+    wavCache.set(buffer,t.audio);
+    const {audio,...meta}=t;
+    tracks.push({...meta,effects:{...defaultEffects(),...(meta.effects||{})},buffer});
+   }catch(e){console.warn('DFox: could not decode a stored track',e)}
+  }
+  result.push({id:row.id,name:row.name,updated:row.updated,tracks,savedSettings:Array.isArray(row.savedSettings)?row.savedSettings:[]});
+ }
+ return result.sort((a,b)=>b.updated-a.updated);
+}
+
+export async function deleteProjectLocal(id:string){
+ const db=await openDB();
+ try{await new Promise<void>((resolve,reject)=>{const tx=db.transaction(STORE,'readwrite');tx.objectStore(STORE).delete(id);tx.oncomplete=()=>resolve();tx.onerror=()=>reject(tx.error)})}
+ finally{db.close()}
+}

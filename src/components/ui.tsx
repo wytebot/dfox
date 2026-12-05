@@ -1,0 +1,94 @@
+import {useEffect,useRef,useState} from 'react';
+import type {CSSProperties,ReactNode} from 'react';
+import {X,Check} from 'lucide-react';
+import {getPeaks} from '../audio';
+import type {ModalState} from '../useStudio';
+
+export function useEscape(onEscape:()=>void,active=true){
+ useEffect(()=>{
+  if(!active)return;
+  const h=(e:KeyboardEvent)=>{if(e.key==='Escape')onEscape()};
+  window.addEventListener('keydown',h);return()=>window.removeEventListener('keydown',h);
+ },[onEscape,active]);
+}
+
+export function IconButton({label,onClick,children,className='',pressed}:{label:string;onClick:()=>void;children:ReactNode;className?:string;pressed?:boolean}){
+ return <button type="button" className={`icon-btn ${className}`} aria-label={label} title={label} aria-pressed={pressed} onClick={onClick}>{children}</button>;
+}
+
+export function Toggle({on,onChange,label}:{on:boolean;onChange:(v:boolean)=>void;label:string}){
+ return <button type="button" role="switch" aria-checked={on} aria-label={label} className={`toggle ${on?'on':''}`} onClick={()=>onChange(!on)}><i/></button>;
+}
+
+export function Control({label,value,min=0,max=100,step=1,format,onChange}:{label:string;value:number;min?:number;max?:number;step?:number;format?:(v:number)=>string;onChange:(v:number)=>void}){
+ const pct=Math.max(0,Math.min(100,((value-min)/(max-min))*100));
+ const from=min<0?Math.max(0,Math.min(100,((0-min)/(max-min))*100)):0;
+ const lo=Math.min(from,pct),hi=Math.max(from,pct);
+ return <label className="control">
+  <span className="control-head"><span>{label}</span><output>{format?format(value):`${value}%`}</output></span>
+  <input type="range" min={min} max={max} step={step} value={value} style={{'--lo':`${lo}%`,'--hi':`${hi}%`} as CSSProperties} onChange={e=>onChange(Number(e.target.value))}/>
+ </label>;
+}
+
+export function Sheet({title,eyebrow,subtitle,onClose,actions,children}:{title:string;eyebrow?:string;subtitle?:string;onClose:()=>void;actions?:ReactNode;children:ReactNode}){
+ useEscape(onClose);
+ return <div className="backdrop sheet-backdrop" onClick={onClose}>
+  <section className="sheet" role="dialog" aria-modal="true" aria-label={title} onClick={e=>e.stopPropagation()}>
+   <div className="sheet-handle"/>
+   <header className="sheet-head">
+    <div>{eyebrow&&<span className="eyebrow">{eyebrow}</span>}<h2>{title}</h2>{subtitle&&<p>{subtitle}</p>}</div>
+    <div className="row gap-8">{actions}<IconButton label="Close" onClick={onClose}><X/></IconButton></div>
+   </header>
+   {children}
+  </section>
+ </div>;
+}
+
+export function Modal({modal,onClose}:{modal:ModalState;onClose:()=>void}){
+ const [value,setValue]=useState(modal.value||'');
+ const inputRef=useRef<HTMLInputElement>(null);
+ useEscape(onClose);
+ useEffect(()=>{inputRef.current?.select()},[]);
+ const confirm=()=>{onClose();modal.onConfirm?.(value)};
+ return <div className="backdrop modal-backdrop" onClick={onClose}>
+  <div className="modal" role="dialog" aria-modal="true" aria-label={modal.title} onClick={e=>e.stopPropagation()}>
+   <h2>{modal.title}</h2>
+   {modal.body&&<p>{modal.body}</p>}
+   {modal.kind==='prompt'&&<input ref={inputRef} className="text-input" value={value} maxLength={60} placeholder={modal.placeholder} autoFocus onChange={e=>setValue(e.target.value)} onKeyDown={e=>{if(e.key==='Enter')confirm()}}/>}
+   {modal.kind==='actions'&&<div className="action-list">{modal.items?.map(it=><button type="button" key={it.label} className={it.danger?'danger':''} onClick={()=>{onClose();it.run()}}>{it.label}</button>)}</div>}
+   <div className="modal-actions">
+    {modal.kind==='info'&&<button type="button" className="btn primary" onClick={onClose} autoFocus>Close</button>}
+    {modal.kind==='actions'&&<button type="button" className="btn ghost" onClick={onClose}>Cancel</button>}
+    {(modal.kind==='tip'||modal.kind==='confirm'||modal.kind==='prompt')&&<>
+     <button type="button" className="btn ghost" onClick={onClose}>{modal.kind==='tip'?'Not now':'Cancel'}</button>
+     <button type="button" className={`btn ${modal.danger?'danger':'primary'}`} onClick={confirm} autoFocus={modal.kind!=='prompt'}>{modal.confirmLabel||'OK'}</button>
+    </>}
+   </div>
+  </div>
+ </div>;
+}
+
+export function Toast({text}:{text:string}){
+ return <div className="toast" role="status" aria-live="polite"><Check size={16}/><span>{text}</span></div>;
+}
+
+export function Waveform({buffer,color}:{buffer:AudioBuffer;color:string}){
+ const ref=useRef<HTMLCanvasElement>(null);
+ useEffect(()=>{
+  const c=ref.current;if(!c)return;
+  const draw=()=>{
+   const w=c.clientWidth,h=c.clientHeight,dpr=window.devicePixelRatio||1;if(!w||!h)return;
+   c.width=Math.round(w*dpr);c.height=Math.round(h*dpr);
+   const g=c.getContext('2d');if(!g)return;
+   g.setTransform(dpr,0,0,dpr,0,0);g.clearRect(0,0,w,h);
+   const bars=Math.max(8,Math.floor(w/3)),peaks=getPeaks(buffer,bars);
+   let max=.05;for(const p of peaks)if(p>max)max=p;
+   g.fillStyle=color;const mid=h/2;
+   for(let i=0;i<bars;i++){const a=Math.max(1,(peaks[i]/max)*(h-6)/2);g.fillRect(i*(w/bars),mid-a,Math.max(1.5,w/bars-1.2),a*2)}
+  };
+  draw();
+  const ro=new ResizeObserver(draw);ro.observe(c);
+  return()=>ro.disconnect();
+ },[buffer,color]);
+ return <canvas ref={ref} className="wave-canvas" aria-hidden="true"/>;
+}

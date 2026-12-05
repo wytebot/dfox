@@ -1,0 +1,230 @@
+export type EffectKey = 'pitch'|'compressor'|'eq'|'echo'|'reverb'|'bass'|'chorus'|'gate'|'deesser'|'saturation'|'limiter'|'stereo'|'highpass';
+export type EffectState = {enabled:boolean; amount:number; mix:number; preset:string};
+export type Track = {id:string;name:string;kind:'vocal'|'beat'|'choir';color:string;buffer:AudioBuffer;volume:number;pan:number;muted:boolean;solo:boolean;pitchSemitones?:number;offsetMs?:number;effects:Record<EffectKey,EffectState>;createdAt:number};
+export const defaultEffects = ():Record<EffectKey,EffectState> => ({
+ pitch:{enabled:false,amount:50,mix:100,preset:'Natural'}, compressor:{enabled:true,amount:35,mix:100,preset:'Vocal'}, eq:{enabled:true,amount:50,mix:100,preset:'Vocal clarity'}, echo:{enabled:false,amount:25,mix:18,preset:'8th note bounce'}, reverb:{enabled:true,amount:28,mix:20,preset:'Small club'}, bass:{enabled:false,amount:35,mix:35,preset:'Warmth'}, chorus:{enabled:false,amount:25,mix:25,preset:'Subtle double'}, gate:{enabled:false,amount:25,mix:100,preset:'Gentle'}, deesser:{enabled:false,amount:35,mix:100,preset:'Soft S control'}, saturation:{enabled:false,amount:18,mix:22,preset:'Warm tape'}, limiter:{enabled:false,amount:35,mix:100,preset:'Transparent peak'}, stereo:{enabled:false,amount:45,mix:45,preset:'Natural width'}, highpass:{enabled:true,amount:28,mix:100,preset:'Vocal rumble cut'}
+});
+export const NUDGE_MIN=-1000,NUDGE_MAX=2000;
+export function trackRate(t:Pick<Track,'pitchSemitones'|'effects'>){const semis=(t.pitchSemitones||0)+(t.effects.pitch?.enabled?(t.effects.pitch.amount-50)*.24:0);return Math.pow(2,semis/12)}
+export function trackSpan(t:Track){const rate=trackRate(t),off=(t.offsetMs||0)/1000;return{rate,offset:off,end:Math.max(0,off+t.buffer.duration/rate)}}
+export const presets = [
+ {name:'Afrobeats Lead',genre:'Afrobeats',desc:'Forward, warm lead with controlled ambience',values:{compressor:48,eq:55,reverb:18,echo:14,bass:28}},
+ {name:'Amapiano Smooth',genre:'Amapiano',desc:'Soft top end, round low mids and space',values:{compressor:34,eq:42,reverb:32,echo:24,bass:36}},
+ {name:'Rap Presence',genre:'Rap',desc:'Dry, present vocal with firm dynamics',values:{compressor:66,eq:65,reverb:8,echo:6,bass:18}},
+ {name:'Trap Edge',genre:'Trap',desc:'Bright attack, tighter low end and rhythmic echo',values:{compressor:72,eq:72,reverb:15,echo:34,bass:22}},
+ {name:'R&B Velvet',genre:'R&B',desc:'Smooth compression and lush stereo space',values:{compressor:42,eq:48,reverb:42,echo:26,bass:32}},
+ {name:'Gospel Lead',genre:'Gospel',desc:'Open, sustained vocal with hall ambience',values:{compressor:40,eq:52,reverb:48,echo:12,bass:24}},
+ {name:'Acoustic Natural',genre:'Acoustic',desc:'Gentle control with minimal colour',values:{compressor:22,eq:40,reverb:14,echo:4,bass:18}},
+ {name:'Bright Pop',genre:'Pop',desc:'Clear upper mids and polished dynamics',values:{compressor:52,eq:70,reverb:22,echo:12,bass:20}},
+ {name:'Soft Spoken',genre:'Spoken',desc:'Intelligible, close and restrained',values:{compressor:58,eq:62,reverb:4,echo:0,bass:14}},
+ {name:'Dancehall Bounce',genre:'Dancehall',desc:'Punchy vocal with rhythmic delay and warm low mids',values:{compressor:62,eq:58,reverb:14,echo:42,bass:38,saturation:22,deesser:32}},
+ {name:'UK Drill Focus',genre:'Drill',desc:'Dry, tight and forward with controlled low end',values:{compressor:76,eq:68,reverb:5,echo:8,bass:12,saturation:18,limiter:58}},
+ {name:'Lo-fi Intimate',genre:'Lo-fi',desc:'Softened top end, gentle tape colour and close space',values:{compressor:38,eq:32,reverb:22,echo:16,bass:42,saturation:48,stereo:18}},
+ {name:'Indie Air',genre:'Indie',desc:'Open vocal with restrained width and room ambience',values:{compressor:28,eq:62,reverb:34,echo:10,bass:18,chorus:24,stereo:46}},
+ {name:'Soulful Lead',genre:'Soul',desc:'Smooth dynamics, warm body and expressive room',values:{compressor:44,eq:52,reverb:36,echo:22,bass:34,deesser:28}},
+ {name:'Choir Bed',genre:'Choir',desc:'Soft layered-space starting point for harmony tracks',values:{compressor:32,eq:48,reverb:58,echo:12,bass:20,chorus:32,stereo:68}},
+ {name:'Bright Female Pop',genre:'Pop',desc:'Clear presence, smooth sibilance and controlled air',values:{compressor:48,eq:72,reverb:20,echo:14,bass:14,deesser:48,limiter:42}},
+ {name:'Afro Soul',genre:'Afro Soul',desc:'Warm rounded vocal with organic ambience',values:{compressor:40,eq:54,reverb:30,echo:18,bass:38,saturation:24,stereo:38}}
+];
+function effectMix(ctx:BaseAudioContext,last:AudioNode,node:AudioNode,state:EffectState):AudioNode {
+ const wet=ctx.createGain(),dry=ctx.createGain(),sum=ctx.createGain();
+ const mix=Math.max(0,Math.min(1,state.mix/100));wet.gain.value=mix;dry.gain.value=1-mix;
+ last.connect(dry);dry.connect(sum);last.connect(node);node.connect(wet);wet.connect(sum);return sum;
+}
+function impulse(ctx:BaseAudioContext,amount:number,preset:string){
+ const duration=preset==='Large hall'?3.8:preset==='Cathedral'?5.2:preset==='Long and narrow'?2.6:preset==='Stereo width'?1.8:preset==='Small club'?.9:preset==='Medium room'?1.35:1.1;
+ const length=Math.max(1,Math.floor(ctx.sampleRate*duration*(.65+amount/180))),b=ctx.createBuffer(2,length,ctx.sampleRate);
+ for(let c=0;c<2;c++){const d=b.getChannelData(c);for(let i=0;i<length;i++){const z=Math.sin((i+1)*127.1+(c+1)*311.7)*43758.5453;const noise=(z-Math.floor(z))*2-1;d[i]=noise*Math.pow(1-i/length,2.2)*(c===0?1:.94)}}return b;
+}
+export function connectTrackEffects(ctx:BaseAudioContext,source:AudioNode,fx:Record<EffectKey,EffectState>,when=0,stoppables:AudioScheduledSourceNode[]=[]){
+ let last=source;
+ const add=(key:EffectKey,node:AudioNode)=>{if(fx[key]?.enabled)last=effectMix(ctx,last,node,fx[key])};
+ if(fx.highpass.enabled){const f=ctx.createBiquadFilter();f.type='highpass';f.frequency.value=fx.highpass.preset==='Plosive cleanup'?150:fx.highpass.preset==='Thin radio'?240:55+fx.highpass.amount*1.15;f.Q.value=.707;add('highpass',f)}
+ if(fx.gate.enabled){const n=ctx.createDynamicsCompressor();n.threshold.value=-58+fx.gate.amount*.32;n.knee.value=4;n.ratio.value=fx.gate.preset==='Strong gate'?12:5;n.attack.value=.003;n.release.value=.09;add('gate',n)}
+ if(fx.eq.enabled){const f=ctx.createBiquadFilter();const p=fx.eq.preset;f.type=p==='Telephone'?'bandpass':p==='Brightness'?'highshelf':p==='Low and high boost'?'lowshelf':'peaking';f.frequency.value=p==='Telephone'?1450:p==='Brightness'?4200:p==='Mid-range scoop'?650:p==='Low and high boost'?180:2800;f.Q.value=p==='Telephone'?1.15:.85;f.gain.value=p==='Mid-range scoop'?-3-fx.eq.amount*.07:p==='Low and high boost'?fx.eq.amount*.08:(fx.eq.amount-45)*.22;add('eq',f)}
+ if(fx.bass.enabled){const f=ctx.createBiquadFilter();f.type='lowshelf';f.frequency.value=fx.bass.preset==='Deep bass'?65:fx.bass.preset==='Bass lift'?95:125;f.gain.value=fx.bass.amount*.14;add('bass',f)}
+ if(fx.deesser.enabled){const f=ctx.createBiquadFilter();f.type='highshelf';f.frequency.value=fx.deesser.preset==='Air control'?9000:6200;f.gain.value=-(2+fx.deesser.amount*.13);add('deesser',f)}
+ if(fx.compressor.enabled){const c=ctx.createDynamicsCompressor();c.threshold.value=-8-fx.compressor.amount*.42;c.knee.value=fx.compressor.preset==='Heavy'?4:18;c.ratio.value=fx.compressor.preset==='Gentle'?2:fx.compressor.preset==='Heavy'?8:fx.compressor.preset==='Rap punch'?6:2+fx.compressor.amount/16;c.attack.value=.003+(.03*(1-fx.compressor.amount/100));c.release.value=.08+fx.compressor.amount*.002;add('compressor',c)}
+ if(fx.saturation.enabled){const sh=ctx.createWaveShaper();const curve=new Float32Array(2048);const drive=1+fx.saturation.amount*.09;for(let i=0;i<curve.length;i++){const x=i*2/(curve.length-1)-1;curve[i]=Math.tanh(x*drive)/Math.tanh(drive)}sh.curve=curve;sh.oversample='4x';add('saturation',sh)}
+ if(fx.chorus.enabled){const d=ctx.createDelay(.05),lfo=ctx.createOscillator(),depth=ctx.createGain();d.delayTime.value=.018;lfo.frequency.value=fx.chorus.preset==='Wide chorus'?.65:fx.chorus.preset==='Thick vocal'?.22:.35;depth.gain.value=.001+fx.chorus.amount*.00012;lfo.connect(depth);depth.connect(d.delayTime);lfo.start(when);stoppables.push(lfo);add('chorus',d)}
+ if(fx.echo.enabled){const d=ctx.createDelay(1),fb=ctx.createGain();d.delayTime.value=fx.echo.preset==='Right to left'?.42:fx.echo.preset==='8th note bounce'?.24:fx.echo.preset==='Resonant buzz'?.09:fx.echo.preset==='Slinky'?.31:fx.echo.preset==='Coin drop'?.16:.18;fb.gain.value=Math.min(.72,.08+fx.echo.amount*.005);d.connect(fb);fb.connect(d);add('echo',d)}
+ if(fx.reverb.enabled){const c=ctx.createConvolver();c.buffer=impulse(ctx,fx.reverb.amount,fx.reverb.preset);add('reverb',c)}
+ if(fx.stereo.enabled){
+  const up=ctx.createGain();up.channelCount=2;up.channelCountMode='explicit';up.channelInterpretation='speakers';last.connect(up);
+  const split=ctx.createChannelSplitter(2),merge=ctx.createChannelMerger(2),out=ctx.createGain();up.connect(split);
+  const width=fx.stereo.preset==='Narrow centre'?.25:fx.stereo.preset==='Wide vocal'?1.8:.7;const a=(1+width)/2,b=(1-width)/2;
+  const ll=ctx.createGain(),lr=ctx.createGain(),rl=ctx.createGain(),rr=ctx.createGain();ll.gain.value=a;lr.gain.value=b;rl.gain.value=b;rr.gain.value=a;
+  split.connect(ll,0);split.connect(lr,0);split.connect(rl,1);split.connect(rr,1);ll.connect(merge,0,0);rl.connect(merge,0,0);lr.connect(merge,0,1);rr.connect(merge,0,1);merge.connect(out);
+  const wet=ctx.createGain(),dry=ctx.createGain(),sum=ctx.createGain(),mix=fx.stereo.mix/100;wet.gain.value=mix;dry.gain.value=1-mix;out.connect(wet);wet.connect(sum);last.connect(dry);dry.connect(sum);last=sum;
+ }
+ if(fx.limiter.enabled){const c=ctx.createDynamicsCompressor();c.threshold.value=-2-fx.limiter.amount*.12;c.knee.value=0;c.ratio.value=20;c.attack.value=.001;c.release.value=.06;add('limiter',c)}
+ return last;
+}
+type Live={gain:GainNode;pan:StereoPannerNode};
+/** Start a source so that timeline position `seek` (seconds) plays at `when`. Handles positive and negative nudge. */
+function startSource(src:AudioBufferSourceNode,when:number,offsetMs:number,rate:number,seek=0){
+ const bufferStart=(seek-offsetMs/1000)*rate,dur=src.buffer!.duration;
+ if(bufferStart>=dur)return false;
+ if(bufferStart>=0)src.start(when,bufferStart);else src.start(when+(-bufferStart/rate),0);
+ return true;
+}
+export class AudioStudio{
+ ctx:AudioContext;master:GainNode;analyser:AnalyserNode;safetyLimiter:DynamicsCompressorNode;
+ stream?:MediaStream;recorder?:MediaRecorder;monitorNode?:MediaStreamAudioSourceNode;monitorGain?:GainNode;
+ chunks:Blob[]=[];recording=false;recordStart=0;playing=false;startAt=0;duration=0;
+ private sources:AudioBufferSourceNode[]=[];private extras:AudioScheduledSourceNode[]=[];private live=new Map<string,Live>();
+ private endTimer?:number;private meterBuf:Float32Array<ArrayBuffer>;
+ constructor(){
+  this.ctx=new AudioContext({latencyHint:'interactive'});
+  this.master=this.ctx.createGain();this.master.gain.value=.82;
+  this.analyser=this.ctx.createAnalyser();this.analyser.fftSize=1024;this.meterBuf=new Float32Array(this.analyser.fftSize) as Float32Array<ArrayBuffer>;
+  this.safetyLimiter=this.ctx.createDynamicsCompressor();
+  const l=this.safetyLimiter;l.threshold.value=-1.2;l.knee.value=0;l.ratio.value=12;l.attack.value=.002;l.release.value=.12;
+  this.master.connect(l);l.connect(this.analyser);this.analyser.connect(this.ctx.destination);
+ }
+ async ready(){if(this.ctx.state!=='running')await this.ctx.resume()}
+ /** Output level 0..1 (RMS-ish, for the meter). */
+ level(){this.analyser.getFloatTimeDomainData(this.meterBuf);let s=0;for(let i=0;i<this.meterBuf.length;i++)s+=this.meterBuf[i]*this.meterBuf[i];return Math.min(1,Math.sqrt(s/this.meterBuf.length)*3.2)}
+ /** Seconds since playback started (0 when stopped). */
+ position(){return this.playing?Math.max(0,Math.min(this.duration,this.ctx.currentTime-this.startAt)):0}
+ async requestMic(){
+  await this.ready();
+  if(this.stream?.active)return this.stream;
+  if(!navigator.mediaDevices?.getUserMedia)throw new Error('Microphone unavailable');
+  this.stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false,channelCount:1},video:false});
+  return this.stream;
+ }
+ async setMonitor(enabled:boolean){
+  if(enabled){
+   const stream=await this.requestMic();
+   this.monitorNode?.disconnect();this.monitorGain?.disconnect();
+   this.monitorNode=this.ctx.createMediaStreamSource(stream);this.monitorGain=this.ctx.createGain();this.monitorGain.gain.value=.18;
+   this.monitorNode.connect(this.monitorGain);this.monitorGain.connect(this.master);
+  }else{
+   this.monitorNode?.disconnect();this.monitorGain?.disconnect();this.monitorNode=undefined;this.monitorGain=undefined;
+   if(!this.recording){this.stream?.getTracks().forEach(t=>t.stop());this.stream=undefined}
+  }
+ }
+ async record(onStop:(buffer:AudioBuffer)=>void,onError?:(e:unknown)=>void){
+  const stream=await this.requestMic();this.chunks=[];
+  const mime=['audio/webm;codecs=opus','audio/webm','audio/mp4'].find(x=>typeof MediaRecorder!=='undefined'&&MediaRecorder.isTypeSupported(x));
+  const rec=new MediaRecorder(stream,mime?{mimeType:mime}:undefined);this.recorder=rec;
+  rec.ondataavailable=e=>{if(e.data.size)this.chunks.push(e.data)};
+  rec.onerror=e=>{this.recording=false;onError?.(e)};
+  rec.onstop=async()=>{
+   try{
+    const blob=new Blob(this.chunks,{type:rec.mimeType||'audio/webm'});
+    if(!blob.size)throw new Error('Empty recording');
+    onStop(await this.ctx.decodeAudioData(await blob.arrayBuffer()));
+   }catch(e){onError?.(e)}
+   finally{
+    this.recording=false;
+    // keep the stream alive while input monitoring is on, otherwise monitoring would go silent
+    if(!this.monitorNode){stream.getTracks().forEach(t=>t.stop());this.stream=undefined}
+   }
+  };
+  rec.start();this.recording=true;this.recordStart=performance.now();
+ }
+ stopRecord(){if(this.recorder&&this.recorder.state!=='inactive')this.recorder.stop();this.recording=false}
+ async importAudio(file:Blob){await this.ready();return this.ctx.decodeAudioData(await file.arrayBuffer())}
+ private addTrack(track:Track,when:number,seek:number,audible:boolean){
+  const src=this.ctx.createBufferSource();src.buffer=track.buffer;
+  const rate=trackRate(track);src.playbackRate.value=rate;
+  const processed=connectTrackEffects(this.ctx,src,track.effects,when,this.extras);
+  const gain=this.ctx.createGain();gain.gain.value=audible?track.volume:0;
+  const pan=this.ctx.createStereoPanner();pan.pan.value=track.pan;
+  processed.connect(gain);gain.connect(pan);pan.connect(this.master);
+  if(!startSource(src,when,track.offsetMs||0,rate,seek)){src.disconnect();return}
+  this.sources.push(src);this.live.set(track.id,{gain,pan});
+  src.onended=()=>{this.sources=this.sources.filter(s=>s!==src)};
+ }
+ /** Starts playback. Resolves false when nothing is audible. */
+ async play(tracks:Track[],onEnded?:()=>void,from=0){
+  await this.ready();this.stop();
+  const soloing=tracks.some(t=>t.solo),audibleOf=(t:Track)=>!t.muted&&(!soloing||t.solo);
+  if(!tracks.some(audibleOf))return false;
+  const when=this.ctx.currentTime+.06;
+  // every track gets a (possibly silent) source so mute/solo can be toggled live without a restart
+  for(const t of tracks)this.addTrack(t,when,from,audibleOf(t));
+  this.playing=true;this.startAt=when-from;this.duration=Math.max(...tracks.map(t=>trackSpan(t).end));
+  this.endTimer=window.setTimeout(()=>{this.stop();onEnded?.()},Math.max(0,this.duration-from)*1000+250);
+  return true;
+ }
+ /** Apply volume / pan / mute / solo changes to a running session without restarting it. */
+ updateLive(tracks:Track[]){
+  if(!this.playing)return;
+  const soloing=tracks.some(t=>t.solo);
+  for(const t of tracks){
+   const n=this.live.get(t.id);if(!n)continue;
+   const audible=!t.muted&&(!soloing||t.solo);
+   n.gain.gain.setTargetAtTime(audible?t.volume:0,this.ctx.currentTime,.02);
+   n.pan.pan.setTargetAtTime(t.pan,this.ctx.currentTime,.02);
+  }
+ }
+ stop(){
+  if(this.endTimer)clearTimeout(this.endTimer);this.endTimer=undefined;
+  for(const s of this.sources){try{s.stop()}catch{}}
+  for(const e of this.extras){try{e.stop()}catch{}}
+  this.sources=[];this.extras=[];this.live.clear();this.playing=false;
+ }
+ async renderMix(tracks:Track[]){
+  if(!tracks.length)throw new Error('Nothing to render');
+  const rate=Math.max(44100,Math.min(96000,tracks[0].buffer.sampleRate||48000));
+  const duration=Math.max(...tracks.map(t=>trackSpan(t).end));
+  // Offline rendering allocates the full stereo mix in memory. Refuse unusually
+  // long sessions instead of letting a phone tab or WebView be killed by OOM.
+  if(!Number.isFinite(duration)||duration<=0||duration>8*60)throw new Error('Session is too long to render safely on this device');
+  const frameCount=Math.ceil((duration+2.5)*rate);
+  if(!Number.isSafeInteger(frameCount)||frameCount>rate*8*60+rate*3)throw new Error('Render size exceeds the safe limit');
+  const off=new OfflineAudioContext(2,frameCount,rate);
+  // A gentle bus compressor followed by a fast peak catcher protects against
+  // summed tracks and keeps export headroom predictable on mobile devices.
+  const bus=off.createDynamicsCompressor();
+  bus.threshold.value=-14;bus.knee.value=8;bus.ratio.value=2.5;bus.attack.value=.012;bus.release.value=.18;
+  const peak=off.createDynamicsCompressor();
+  peak.threshold.value=-1.2;peak.knee.value=0;peak.ratio.value=20;peak.attack.value=.001;peak.release.value=.08;
+  bus.connect(peak);peak.connect(off.destination);
+  for(const t of tracks){
+   const src=off.createBufferSource();src.buffer=t.buffer;const r=trackRate(t);src.playbackRate.value=r;
+   const stoppables:AudioScheduledSourceNode[]=[];
+   const processed=connectTrackEffects(off,src,t.effects,0,stoppables);
+   const gain=off.createGain();gain.gain.value=t.muted?0:t.volume;
+   const pan=off.createStereoPanner();pan.pan.value=t.pan;
+   processed.connect(gain);gain.connect(pan);pan.connect(bus);
+   startSource(src,0,t.offsetMs||0,r,0);
+  }
+  const rendered=await off.startRendering();
+  // Conservative peak normalization after the bus chain; never boost quiet
+  // material, and leave a little margin below full scale for codec conversion.
+  let peakSample=0;
+  for(let c=0;c<rendered.numberOfChannels;c++){
+   const data=rendered.getChannelData(c);
+   for(let i=0;i<data.length;i++)peakSample=Math.max(peakSample,Math.abs(data[i]));
+  }
+  if(peakSample>0.98){const gain=.98/peakSample;
+   for(let c=0;c<rendered.numberOfChannels;c++){const data=rendered.getChannelData(c);for(let i=0;i<data.length;i++)data[i]*=gain;}
+  }
+  return rendered;
+ }
+ dispose(){this.stop();this.stream?.getTracks().forEach(t=>t.stop());void this.ctx.close()}
+}
+export function audioBufferToWav(buffer:AudioBuffer){
+ const channels=buffer.numberOfChannels,samples=buffer.length,rate=buffer.sampleRate,bits=16,block=channels*bits/8,dataSize=samples*block;
+ const ab=new ArrayBuffer(44+dataSize),v=new DataView(ab);
+ const str=(o:number,s:string)=>{for(let i=0;i<s.length;i++)v.setUint8(o+i,s.charCodeAt(i))};
+ str(0,'RIFF');v.setUint32(4,36+dataSize,true);str(8,'WAVE');str(12,'fmt ');v.setUint32(16,16,true);v.setUint16(20,1,true);v.setUint16(22,channels,true);
+ v.setUint32(24,rate,true);v.setUint32(28,rate*block,true);v.setUint16(32,block,true);v.setUint16(34,bits,true);str(36,'data');v.setUint32(40,dataSize,true);
+ const data:Float32Array[]=[];for(let c=0;c<channels;c++)data.push(buffer.getChannelData(c));
+ let p=44;
+ for(let i=0;i<samples;i++)for(let c=0;c<channels;c++){const x=Math.max(-1,Math.min(1,data[c][i]));v.setInt16(p,x<0?x*32768:x*32767,true);p+=2}
+ return new Blob([ab],{type:'audio/wav'});
+}
+/** Min/max peaks for drawing a real waveform. Cached per buffer. */
+const peakCache=new WeakMap<AudioBuffer,Map<number,Float32Array>>();
+export function getPeaks(buffer:AudioBuffer,bins:number){
+ let m=peakCache.get(buffer);if(!m){m=new Map();peakCache.set(buffer,m)}
+ const hit=m.get(bins);if(hit)return hit;
+ const out=new Float32Array(bins),ch=buffer.getChannelData(0),step=Math.max(1,Math.floor(ch.length/bins));
+ for(let b=0;b<bins;b++){let max=0;const from=b*step,to=Math.min(ch.length,from+step),stride=Math.max(1,Math.floor((to-from)/64));for(let i=from;i<to;i+=stride){const a=Math.abs(ch[i]);if(a>max)max=a}out[b]=max}
+ m.set(bins,out);return out;
+}
