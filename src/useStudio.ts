@@ -105,6 +105,30 @@ export function useStudio(){
  const redo=()=>setProject(p=>{const next=redoStack.current.pop();if(!p||!next)return p;undoStack.current.push(p);notify('Redo');return next});
  const updateTrack=useCallback((id:string,fn:(t:Track)=>Track)=>updateProject(p=>({...p,tracks:p.tracks.map(t=>t.id===id?fn(t):t)})),[updateProject]);
 
+ // ---------- auto-saved track settings ----------
+ // Every track's mix + effects are written into the project's saved settings automatically (and persisted by the
+ // project autosave above). They only change when the user changes them: a deliberate slider move, preset, Reset
+ // or Restore. Uses setProject directly so it never pollutes undo/redo or bumps the project's "updated" time.
+ const settingsSig=useMemo(()=>project?JSON.stringify(project.tracks.map(t=>[t.id,t.name,t.volume,t.pan,t.muted,t.solo,t.pitchSemitones,t.offsetMs,t.effects])):'',[project?.tracks]);
+ useEffect(()=>{
+  if(!project)return;
+  const id=window.setTimeout(()=>{
+   setProject(p=>{
+    if(!p)return p;
+    const saved=p.savedSettings||[];
+    const stale=p.tracks.filter(t=>{
+     const s=saved.find(x=>x.trackId===t.id);
+     return !s||s.trackName!==t.name||s.volume!==t.volume||s.pan!==t.pan||s.muted!==t.muted||s.solo!==t.solo||s.pitchSemitones!==t.pitchSemitones||s.offsetMs!==t.offsetMs||JSON.stringify(s.effects)!==JSON.stringify(t.effects);
+    });
+    if(!stale.length)return p;
+    const ids=new Set(stale.map(t=>t.id));
+    return {...p,savedSettings:[...saved.filter(x=>!ids.has(x.trackId)),...stale.map(t=>snapshotOf(p.id,t))]};
+   });
+  },500);
+  return()=>clearTimeout(id);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+ },[settingsSig,project?.id]);
+
  // ---------- playback sync ----------
  useEffect(()=>{engine.updateLive(project?.tracks||[])},[engine,project?.tracks]);
  const fxSig=useMemo(()=>project?JSON.stringify(project.tracks.map(t=>[t.id,t.effects,t.pitchSemitones,t.offsetMs])):'',[project?.tracks]);
@@ -205,7 +229,7 @@ export function useStudio(){
     try{
      // Loudness-first input stage: clean up the noise floor, bring the voice to a strong level, then soft-limit peaks.
      let cleaned=rawBuffer;
-     try{cleaned=cleanVoiceBuffer(engine.ctx,await denoiseBuffer(engine.ctx,rawBuffer,.6))}catch{}
+     try{cleaned=fadeBuffer(engine.ctx,cleanVoiceBuffer(engine.ctx,await denoiseBuffer(engine.ctx,rawBuffer,.7)),.008,.04)}catch{}
      const boosted=new AudioBuffer({length:cleaned.length,numberOfChannels:cleaned.numberOfChannels,sampleRate:cleaned.sampleRate});
      // Measure loudness on the voiced parts only so pauses don't make the take look quieter than it is.
      const ref=cleaned.getChannelData(0),win=Math.max(256,Math.floor(cleaned.sampleRate*.02));let loud=0,loudN=0,all=0;

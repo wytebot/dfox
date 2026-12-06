@@ -61,7 +61,7 @@ export function ProjectSettings({s}:{s:Studio}){
  const saved=p.savedSettings||[];
  return <main className="page">
   <header className="topbar"><IconButton label="Back to projects" onClick={()=>s.setScreen('library')}><ArrowLeft/></IconButton><b className="bar-title">{p.name}</b><IconButton label="Open menu" onClick={()=>s.setMenu(true)}><Menu/></IconButton></header>
-  <section className="page-title col"><span className="eyebrow">Restore points</span><h1>Saved settings</h1><p>Restoring replaces that track’s current mix and effects.</p></section>
+  <section className="page-title col"><span className="eyebrow">Restore points</span><h1>Saved settings</h1><p>Every track’s mix and effects are saved automatically as you change them. Restoring replaces that track’s current mix and effects with the entry shown.</p></section>
   <div className="row gap-8 pad-x wrap">
    <button type="button" className="btn primary" onClick={()=>s.setScreen('studio')}><AudioLines size={16}/> Open studio</button>
    <button type="button" className="btn subtle" onClick={s.saveAllSettings}><Save size={16}/> Save all tracks</button>
@@ -76,7 +76,7 @@ export function ProjectSettings({s}:{s:Studio}){
     <button type="button" className="btn primary sm" onClick={()=>s.restoreTrackSettings(item)}>Restore</button>
     <IconButton label="Delete saved settings" onClick={()=>s.deleteSavedSettings(item.id)}><Trash2 size={16}/></IconButton>
    </div>})}
-   {!saved.length&&<div className="empty slim"><div className="empty-icon"><Save/></div><h2>No saved settings yet</h2><p>Use “Save settings” in the studio, or save every track here.</p></div>}
+   {!saved.length&&<div className="empty slim"><div className="empty-icon"><Save/></div><h2>No saved settings yet</h2><p>Settings are saved automatically once a track exists.</p></div>}
   </div>
   {p.tracks.length>0&&<div className="list pad-top"><button type="button" onClick={s.resetAllTracks}><span className="list-icon"><RotateCcw/></span><span>Reset all tracks to default</span><ChevronRight size={16}/></button></div>}
  </main>;
