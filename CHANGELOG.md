@@ -1,6 +1,5 @@
-## Voice and beat closer together
-- Removed the stretchy gap that pushed the beat to the bottom of the timeline; voice tracks, Add voice track and the beat now stack together.
-
-## Denoise strength slider
-- Clip menu > Denoise Voice now opens a Strength slider (5-100%, Light / Balanced / Strong, default 65%); noise is removed only after you tap Apply denoise.
+## Compact timeline
+- No gap between track labels and clips: the white line starts at the left edge and eases to the middle during play/record, then the tracks scroll under it. Tap the ruler to place the line.
+- Removed the Add voice track row (still in the track menu, and new takes add a track automatically).
+- Shorter track rows.
 
