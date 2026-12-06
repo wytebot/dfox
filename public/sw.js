@@ -1,7 +1,7 @@
 // DFox service worker
 // - navigations: network first, fall back to the cached shell (so a new deploy is never hidden behind a stale index.html)
 // - same-origin assets: stale-while-revalidate (Vite hashes bundle names, images rarely change)
-const CACHE = 'dfox-shell-v2';
+const CACHE = 'dfox-shell-v3';
 const SHELL = ['/', '/manifest.webmanifest', '/icons/icon-192.png'];
 
 self.addEventListener('install', (event) => {
@@ -28,6 +28,12 @@ self.addEventListener('fetch', (event) => {
         .then((res) => { const copy = res.clone(); caches.open(CACHE).then((c) => c.put('/', copy)); return res; })
         .catch(() => caches.match('/'))
     );
+    return;
+  }
+
+  // unhashed scripts (audio worklet/worker) must never be served stale
+  if (/\.js$/.test(url.pathname) && !url.pathname.startsWith('/assets/')) {
+    event.respondWith(fetch(req).then((res) => { if (res.ok) { const copy = res.clone(); caches.open(CACHE).then((c) => c.put(req, copy)); } return res; }).catch(() => caches.match(req)));
     return;
   }
 
