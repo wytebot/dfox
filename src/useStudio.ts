@@ -3,7 +3,7 @@ import {watchUser,googleSignIn,googleSignOut,type DfoxUser} from './firebase';
 import JSZip from 'jszip';
 import {AudioStudio,Track,AudioClip,defaultEffects,beatEffects,isEmptyTrack,presets,audioBufferToWavAsync,EffectKey,EffectState,renderHarmonyStackAsync,autoTuneBuffer,limitBuffer,voiceOnsetSeconds,sliceFrom,trackSpan,fadeBuffer,denoiseBuffer,cleanVoiceBuffer,trackRate,trackClips} from './audio';
 import {saveProjectLocal,loadProjectsLocal,deleteProjectLocal} from './storage';
-import {Project,Screen,TrackSettings,TRACK_COLORS,tips,uid,safeName,downloadBlob,EFFECT_NAMES,CHOIR_SPEC,GENRE_EQ,GENRE_REVERB,GENRE_ECHO,GENRE_COMP} from './lib';
+import {Project,Screen,TrackSettings,TRACK_COLORS,tips,uid,safeName,downloadBlob,EFFECT_NAMES,CHOIR_SPEC,GENRE_EQ,GENRE_REVERB,GENRE_ECHO,GENRE_COMP,GENRE_SAT,GENRE_LIMIT} from './lib';
 
 export type ModalState={
  kind:'info'|'tip'|'confirm'|'prompt'|'actions';title:string;body?:string;confirmLabel?:string;danger?:boolean;
@@ -231,7 +231,7 @@ export function useStudio(){
     try{
      // Loudness-first input stage: clean up the noise floor, bring the voice to a strong level, then soft-limit peaks.
      let cleaned=rawBuffer;
-     try{cleaned=fadeBuffer(engine.ctx,cleanVoiceBuffer(engine.ctx,await denoiseBuffer(engine.ctx,rawBuffer,.7)),.008,.04)}catch{}
+     try{cleaned=fadeBuffer(engine.ctx,cleanVoiceBuffer(engine.ctx,await denoiseBuffer(engine.ctx,rawBuffer,.88)),.008,.04)}catch{}
      const boosted=new AudioBuffer({length:cleaned.length,numberOfChannels:cleaned.numberOfChannels,sampleRate:cleaned.sampleRate});
      // Measure loudness on the voiced parts only so pauses don't make the take look quieter than it is.
      const ref=cleaned.getChannelData(0),win=Math.max(256,Math.floor(cleaned.sampleRate*.02));let loud=0,loudN=0,all=0;
@@ -246,16 +246,16 @@ export function useStudio(){
      const cutAt=recFrom>0?0:Math.max(0,voiceOnsetSeconds(limited)-.25);
      const safe=cutAt>.3?sliceFrom(engine.ctx,limited,cutAt):limited;
      // Apply gentle, key-aware note correction on the worker after the take is complete.
-     const tuned=limitBuffer(engine.ctx,await autoTuneBuffer(engine.ctx,safe,musicalKey.replace('♯','#'),musicalScale,62,80),.89);
+     const tuned=limitBuffer(engine.ctx,await autoTuneBuffer(engine.ctx,safe,musicalKey.replace('♯','#'),musicalScale,100,5),.89);
      const target=armedTrackId?tracksRef.current.find(x=>x.id===armedTrackId&&isEmptyTrack(x)):undefined;
      if(target){
-      updateTrack(target.id,t=>({...t,buffer:tuned,clips:[{id:uid(),buffer:tuned,offsetMs:recFrom*1000,dry:safe}],offsetMs:recFrom*1000,effects:{...t.effects,pitch:{...t.effects.pitch,strength:62}}}));
+      updateTrack(target.id,t=>({...t,buffer:tuned,clips:[{id:uid(),buffer:tuned,offsetMs:recFrom*1000,dry:safe}],offsetMs:recFrom*1000,effects:{...t.effects,pitch:{...t.effects.pitch,strength:100,retuneSpeedMs:5}}}));
       setSelected(target.id);
      }else{
       const n=tracksRef.current.filter(x=>x.kind==='vocal').length+1;
       const vocal=makeTrack(`Voice ${n}`,'vocal',tuned,TRACK_COLORS[(n-1)%TRACK_COLORS.length],takeId);
       vocal.clips=[{id:uid(),buffer:tuned,offsetMs:recFrom*1000,dry:safe}];vocal.offsetMs=recFrom*1000;
-      vocal.effects.pitch={...vocal.effects.pitch,strength:62};
+      vocal.effects.pitch={...vocal.effects.pitch,strength:100,retuneSpeedMs:5};
       updateProject(p=>({...p,tracks:[vocal,...p.tracks]}));
       setSelected(takeId);
      }
@@ -367,7 +367,7 @@ export function useStudio(){
   updateProject(p=>{const at=afterId?p.tracks.findIndex(x=>x.id===afterId):-1;const arr=[...p.tracks];arr.splice(at>=0?at+1:arr.length,0,c);return{...p,tracks:arr}});setSelected(c.id);notify('Track pasted');
  };
  const copyClip=(trackId:string,clipId?:string)=>{const t=tracksRef.current.find(x=>x.id===trackId);if(!t)return;const c=trackClips(t).find(x=>x.id===clipId)||trackClips(t)[0];if(!c)return;setClipClipboard({...c,id:uid(),effects:c.effects?clone(c.effects):undefined});notify('Clip copied. Paste it into a track at the playhead position.')};
- const pasteClip=(trackId:string,atSeconds=engine.cursor())=>{if(!clipClipboard){notify('Copy a clip first');return}const c:AudioClip={...clipClipboard,id:uid(),offsetMs:Math.max(0,atSeconds)*1000,effects:clipClipboard.effects?clone(clipClipboard.effects):undefined};updateTrack(trackId,t=>{const clips=[...trackClips(t),c].sort((a,b)=>a.offsetMs-b.offsetMs);return{...t,buffer:clips[0].buffer,clips,offsetMs:clips[0].offsetMs}});notify('Clip pasted at the playhead')};
+ const pasteClip=(trackId:string,atSeconds=engine.cursor(),label='at the playhead')=>{if(!clipClipboard){notify('Copy a clip first');return}const c:AudioClip={...clipClipboard,id:uid(),offsetMs:Math.max(0,atSeconds)*1000,effects:clipClipboard.effects?clone(clipClipboard.effects):undefined};updateTrack(trackId,t=>{const clips=[...trackClips(t).filter(x=>x.buffer.length>1),c].sort((a,b)=>a.offsetMs-b.offsetMs);return{...t,buffer:clips[0].buffer,clips,offsetMs:clips[0].offsetMs}});setSelected(trackId);notify(`Clip pasted ${label}`)};
  const deleteClip=(trackId:string,clipId?:string)=>{const t=tracksRef.current.find(x=>x.id===trackId);if(!t)return;const targetId=clipId||trackClips(t)[0]?.id;const next=trackClips(t).filter(c=>c.id!==targetId);if(next.length===trackClips(t).length)return;if(!next.length){updateProject(p=>({...p,tracks:p.tracks.filter(x=>x.id!==trackId)}));if(selected===trackId)setSelected(null);notify('Last clip deleted; empty track removed');return}updateTrack(trackId,x=>({...x,buffer:next[0].buffer,clips:next,offsetMs:next[0].offsetMs}));notify('Clip deleted')};
  const moveTrack=(id:string,delta:number)=>updateProject(p=>{const a=[...p.tracks],i=a.findIndex(x=>x.id===id),j=Math.max(0,Math.min(a.length-1,i+delta));if(i<0||i===j)return p;const [v]=a.splice(i,1);a.splice(j,0,v);return{...p,tracks:a}});
  const reorderTrack=(sourceId:string,targetId:string)=>updateProject(p=>{const a=[...p.tracks],i=a.findIndex(x=>x.id===sourceId),j=a.findIndex(x=>x.id===targetId);if(i<0||j<0||i===j)return p;const [v]=a.splice(i,1);a.splice(j,0,v);return{...p,tracks:a}});
@@ -451,11 +451,17 @@ export function useStudio(){
   if(track.kind==='beat'){notify('Voice presets are for voice tracks, not the beat');return}
   updateTrack(track.id,t=>{
    const effects={...t.effects},g=preset.genre;
-   for(const [k,v] of Object.entries(preset.values) as [EffectKey,number][]){
+   // Stronger, audible presets: every preset also rebuilds the professional base chain, so switching presets really changes the sound.
+   const v:Record<string,number>={highpass:34,deesser:42,saturation:20,limiter:42,...preset.values};
+   for(const [k,raw] of Object.entries(v) as [EffectKey,number][]){
     const prev=effects[k];
-    const name=k==='eq'?(GENRE_EQ[g]??'Brightness'):k==='reverb'?(GENRE_REVERB[g]??'Small club'):k==='echo'?(GENRE_ECHO[g]??'Coin drop'):k==='compressor'?(GENRE_COMP[g]??'Vocal'):prev.preset;
-    effects[k]={...prev,enabled:v>0,amount:v,mix:['reverb','echo','chorus','stereo','saturation'].includes(k)?Math.min(65,Math.max(12,v)):100,preset:name};
+    // boost the preset's own numbers a little so differences between presets are obvious
+    const n=['compressor','eq','bass','saturation','deesser'].includes(k)&&raw>0?Math.min(95,Math.round(raw*1.18)):raw;
+    const name=k==='eq'?(GENRE_EQ[g]??'Vocal clarity'):k==='reverb'?(GENRE_REVERB[g]??'Small club'):k==='echo'?(GENRE_ECHO[g]??'Slapback'):k==='compressor'?(GENRE_COMP[g]??'Vocal'):k==='saturation'?(GENRE_SAT[g]??'Warm tape'):k==='limiter'?(GENRE_LIMIT[g]??'Transparent peak'):prev.preset;
+    effects[k]={...prev,enabled:n>0,amount:n,mix:['reverb','echo','chorus','stereo','saturation'].includes(k)?Math.min(70,Math.max(14,Math.round(n*(k==='saturation'?1.3:1.25)+6))):100,preset:name};
    }
+   // effects the preset does not mention are tidied so presets do not inherit leftovers from a previous one
+   for(const k of ['chorus','stereo','echo','reverb','bass'] as EffectKey[])if(!(k in v))effects[k]={...effects[k],enabled:false};
    return{...t,effects};
   });
   notify(`${preset.name} applied to ${track.name}`);
@@ -486,10 +492,14 @@ export function useStudio(){
   const rms=Math.sqrt(sum/Math.max(1,count));
   const comp=Math.max(25,Math.min(78,Math.round(38+(rms<.08?18:0)+(peak>.96?12:0))));
   updateTrack(currentTrack.id,t=>({...t,effects:{...t.effects,
-   eq:{...t.effects.eq,enabled:true,preset:'Vocal clarity',amount:58,mix:100},
+   eq:{...t.effects.eq,enabled:true,preset:'Vocal clarity',amount:62,mix:100},
    compressor:{...t.effects.compressor,enabled:true,amount:comp,mix:100,preset:'Vocal'},
    gate:{...t.effects.gate,enabled:rms<.025,amount:28,mix:100,preset:'Gentle'},
-   reverb:{...t.effects.reverb,enabled:true,amount:22,mix:14,preset:'Medium room'}}}));
+   highpass:{...t.effects.highpass,enabled:true,amount:32,mix:100,preset:'Vocal rumble cut'},
+   deesser:{...t.effects.deesser,enabled:true,amount:48,mix:100,preset:'Soft S control'},
+   saturation:{...t.effects.saturation,enabled:true,amount:24,mix:30,preset:'Warm tape'},
+   limiter:{...t.effects.limiter,enabled:true,amount:42,mix:100,preset:'Transparent peak'},
+   reverb:{...t.effects.reverb,enabled:true,amount:30,mix:16,preset:'Medium room'}}}));
   notify(`Polish applied · peak ${Math.round(peak*100)}% · level ${Math.round(rms*100)}%`);
  };
  const tuneRun=useRef(0);
