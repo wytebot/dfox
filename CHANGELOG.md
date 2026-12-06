@@ -11,6 +11,8 @@
 - Playhead (white line): drag the knob/line anywhere, tap the ruler or an empty spot in a track lane to place it. It stays where you put it during play/record (tracks scroll under it). Zoom keeps it in place.
 - Deploy safety: 'npm run build' no longer blocked by type errors (use build:strict to typecheck); Settings shows the build time; service worker v3 reloads automatically on a new deploy.
 
-## Clip long-press moves clips
-- Long-pressing a clip (about 0.36 s, finger still) lifts it and it follows the finger horizontally; lifting the finger drops it at the new position on the same track.
-- Long-press no longer picks clips for merging. Merge is now "Merge with other clips" in the clip menu; then tap clips on that track and use the Merge button.
+## Stronger compressor, bass, note correction and stereo
+- Compressor: lower threshold shift, steeper ratio and more make-up gain at every setting. Auto Balance now uses at least 78 (was 55).
+- Bass: shelf boost is about 20% stronger. Auto Balance now uses at least 58 (was 42) with mix 70.
+- Note correction: Auto Balance uses full strength (100%) with a faster 8 ms retune (was 85% / 20 ms).
+- Stereo: Auto Balance now enables stereo width (at least 70). The width setting now scales the stereo effect; it was ignored before. Width is capped at 2.0.
