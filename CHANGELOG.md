@@ -23,3 +23,17 @@
 - Exposed the existing split-track action to the editing toolbar.
 - Note: this is a visual/interaction pass; undo/redo history and the complete reference DSP feature set are not implemented by this change.
 \n- Added a white selection frame and grab handles around the selected recording clip; selecting a clip targets its own track so track controls and FX edits remain isolated.\n
+### Auto Tune quality pass
+- YIN/CMND pitch detection with confidence gating and octave-spike rejection.
+- PSOLA-based pitch correction, preserving clip duration and more of the source vocal character.
+- Retune speed control (5–500 ms) and correction amount are available in Pitch / tuning controls.
+- Unvoiced and low-confidence frames remain unchanged.
+
+
+## Audit and UI polish
+- Reconciled stale Auto Tune documentation with the current YIN + PSOLA worker implementation and clearly separated it from the ordinary semitone Pitch effect.
+- Added prefiltering before pitch-analysis downsampling to reduce aliasing from upper vocal harmonics.
+- Replaced the remaining native musical key/scale dropdowns with compact, scrollable in-app pickers.
+- Fixed the white timeline playhead refresh after pinch zoom and made the line continuously visible.
+- Tapping an already selected clip or track label now deselects it.
+- Added an audit report separating source-verified functionality from build/device/listening-test limitations.

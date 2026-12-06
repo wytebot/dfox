@@ -13,8 +13,8 @@
 - Recording is armed by selecting a track first. A new recording is layered into that selected track's audio; when no tracks exist, recording creates the first vocal track.
 - Added pitch amount and strength controls, plus project-level musical key and scale selectors (saved locally and in project archives).
 
-## Important audio-engine limitation
-The pitch control in this build is playback-rate pitch shifting with a strength blend. The key/scale selector stores the musical reference, but this build does not perform note-by-note pitch detection/correction or formant-preserving autotune. Those require a dedicated pitch-tracking and pitch-shifting engine and listening validation. The UI does not claim that this is full automatic vocal tuning.
+## Auto Tune status (current source)
+The app now has a separate note-aware Auto Tune render path in `src/audio.worker.ts`: YIN-style F0 estimation, confidence gating, key/scale note targeting, retune-speed smoothing and PSOLA rendering. It runs in a persistent Web Worker and is applied destructively to clips in the selected vocal track. The ordinary Pitch effect remains a playback-rate semitone shifter and is not the Auto Tune feature. This is an advanced prototype, not yet validated as commercial-grade: real-vocal listening tests and Android device testing are still required.
 
 ## Validation
 - TypeScript syntax transpilation passed for the app source.
