@@ -162,6 +162,7 @@ function EffectSheet({s}:{s:StudioState}){
    </div>
    <div className="tuning-settings">
     <div className="tuning-head"><div><b>Auto Tune</b><small>Drag to set how strongly notes are pulled into the key</small></div><button type="button" className="btn subtle sm" onClick={()=>s.setShowTuneSettings(v=>!v)}><Settings2 size={15}/>{s.showTuneSettings?'Hide':'Key'}</button></div>
+    <div className="chips tune-styles" aria-label="Auto Tune style">{TUNE_STYLES.map(st=>{const on=(t.effects.pitch.strength??0)===st.strength&&(t.effects.pitch.retuneSpeedMs??55)===st.retune;return <button type="button" key={st.name} className={on?'selected':''} onClick={()=>{window.clearTimeout(tuneTimer.current);s.updateTrack(t.id,x=>({...x,effects:{...x.effects,pitch:{...x.effects.pitch,strength:st.strength,retuneSpeedMs:st.retune}}}));void s.autoTune(st.strength,st.retune)}}>{st.name}</button>})}</div>
     <Control label="Auto Tune strength" value={t.effects.pitch.strength??0} min={0} max={100} format={v=>v===0?'Off':`${v}%`} onChange={v=>{s.updateTrack(t.id,x=>({...x,effects:{...x.effects,pitch:{...x.effects.pitch,strength:v}}}));window.clearTimeout(tuneTimer.current);tuneTimer.current=window.setTimeout(()=>void s.autoTune(v),450)}}/>
     {s.showTuneSettings&&<div className="tuning-selects"><Picker label="Key" value={s.musicalKey} options={['C','C♯','D','D♯','E','F','F♯','G','G♯','A','A♯','B']} onChange={s.setMusicalKey}/><Picker label="Scale" value={s.musicalScale} options={['Major','Minor','Harmonic Minor','Pentatonic Major','Pentatonic Minor']} onChange={v=>s.setMusicalScale(v as any)}/></div>}
    </div>
@@ -255,6 +256,7 @@ function ClipToolSheet({s,tool,onClose}:{s:StudioState;tool:{kind:'shift'|'fade'
 }
 
 
+const TUNE_STYLES=[{name:'Natural',strength:40,retune:150},{name:'Studio',strength:62,retune:80},{name:'Hard Tune',strength:100,retune:5}];
 function FxList({s,track}:{s:StudioState;track:Track}){
  return <nav className="fx-tabs fx-sublist" aria-label="Effects in FX">{FX_GROUP.map(k=><button type="button" key={k} className={`${s.effectTab===k?'chosen':''} ${track.effects[k].enabled?'enabled':''}`} aria-pressed={s.effectTab===k} onClick={()=>s.setEffectTab(k)}>{EFFECT_TAB[k]}</button>)}</nav>;
 }

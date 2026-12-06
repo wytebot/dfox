@@ -532,3 +532,5 @@ button,[role="button"],input[type="range"]{touch-action:manipulation}input,texta
 .clip-menu{width:min(196px,calc(100vw - 24px));padding:0 12px;border-radius:10px}
 .clip-menu button{height:36px;font-size:14px;font-weight:600}
 .clip-menu button svg{width:16px;height:16px}
+
+.tune-styles{margin:8px 0 4px}

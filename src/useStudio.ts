@@ -450,14 +450,14 @@ export function useStudio(){
  };
  const tuneRun=useRef(0);
  // Non-destructive: always re-tunes from the untouched take (clip.dry), so moving the strength slider up, down or to 0 never stacks processing.
- const autoTune=async(strength=72)=>{
+ const autoTune=async(strength=72,retuneMs?:number)=>{
   if(!currentTrack||currentTrack.kind==='beat'){notify('Select a vocal track before using Auto Tune');return}
   const src=currentTrack,run=++tuneRun.current;
   try{
    const processed:AudioClip[]=[];
    for(const c of trackClips(src)){
     const original=c.dry||c.buffer;
-    const buffer=strength<=0?original:await autoTuneBuffer(engine.ctx,original,musicalKey.replace('♯','#'),musicalScale,strength,src.effects.pitch.retuneSpeedMs??55);
+    const buffer=strength<=0?original:await autoTuneBuffer(engine.ctx,original,musicalKey.replace('♯','#'),musicalScale,strength,retuneMs??src.effects.pitch.retuneSpeedMs??55);
     if(run!==tuneRun.current)return;
     processed.push({...c,buffer,dry:original});
    }
