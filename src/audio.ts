@@ -1,3 +1,4 @@
+import {polishVocal} from './vocalPro';
 import {perfTier} from './perf';
 export type EffectKey = 'pitch'|'compressor'|'eq'|'echo'|'reverb'|'bass'|'chorus'|'gate'|'deesser'|'saturation'|'limiter'|'stereo'|'highpass'|'flanger'|'phaser'|'tremolo';
 export type EffectState = {enabled:boolean; amount:number; mix:number; preset:string; timeMs?:number; feedback?:number; strength?:number;retuneSpeedMs?:number};
@@ -692,4 +693,14 @@ export function repairVoiceBuffer(ctx:BaseAudioContext,src:AudioBuffer):{buffer:
   out.copyToChannel(x,c);
  }
  return{buffer:out,clipped:clippedN/Math.max(1,src.length*src.numberOfChannels),bassBoostDb};
+}
+
+/** Vocal polish for a finished take: cleanup between phrases, power (parallel compression + level) and stereo width.
+ * Runs after pitch correction. Pure DSP lives in vocalPro.ts; this only converts AudioBuffers. */
+export function proPolishBuffer(ctx:BaseAudioContext,src:AudioBuffer,opts:{clean?:number;power?:number;width?:number}={}):AudioBuffer{
+ const chans:Float32Array[]=[];for(let c=0;c<src.numberOfChannels;c++)chans.push(new Float32Array(src.getChannelData(c)));
+ const out=polishVocal(chans,{sampleRate:src.sampleRate,clean:opts.clean??.7,power:opts.power??.6,width:opts.width??.6});
+ const buf=ctx.createBuffer(out.length,out[0].length,src.sampleRate);
+ for(let c=0;c<out.length;c++)buf.copyToChannel(out[c],c);
+ return buf;
 }

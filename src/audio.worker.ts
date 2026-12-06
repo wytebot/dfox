@@ -84,7 +84,15 @@ function autoTune(channels:Float32Array[],sr:number,key:string,scale:string,stre
  // Retune speed is a smoothing time constant: fast settings follow note changes,
  // slower settings glide naturally. Smooth in cents, never across unvoiced gaps.
  const alpha=1-Math.exp(-hop/sr/(Math.max(5,retuneSpeedMs)/1000));
- for(let i=1;i<target.length;i++){if(!target[i]||!target[i-1])continue;const prev=target[i-1],cur=target[i],cents=1200*Math.log2(cur/prev);if(Math.abs(cents)<900)target[i]=prev*Math.pow(2,(cents*alpha)/1200)}
+ // Zero-phase smoothing of the correction (in cents) inside each voiced run. A forward-only
+ // one-pole lags behind every note change and then overshoots; averaging a forward and a backward
+ // pass removes that lag, so glides stay musical and note changes do not produce a sudden step.
+ const corr=new Float32Array(target.length),valid=new Uint8Array(target.length);
+ for(let i=0;i<target.length;i++){if(target[i]&&stable[i]){corr[i]=1200*Math.log2(target[i]/stable[i]);valid[i]=1}}
+ const fwd=new Float32Array(corr.length),bwd=new Float32Array(corr.length);
+ for(let i=0,y=0;i<corr.length;i++){if(!valid[i]){y=0;continue}y=i>0&&valid[i-1]?y+(corr[i]-y)*alpha:corr[i];fwd[i]=y}
+ for(let i=corr.length-1,y=0;i>=0;i--){if(!valid[i]){y=0;continue}y=i<corr.length-1&&valid[i+1]?y+(corr[i]-y)*alpha:corr[i];bwd[i]=y}
+ for(let i=0;i<target.length;i++)if(valid[i])target[i]=stable[i]*Math.pow(2,((fwd[i]+bwd[i])/2)/1200);
  return psolaTune(channels,sr,stable,target,confidence,hop);
 }
 self.onmessage=(event:MessageEvent<Payload>)=>{try{const p=event.data,channels=p.channels.map(b=>new Float32Array(b));
