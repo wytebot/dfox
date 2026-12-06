@@ -602,3 +602,50 @@ button,[role="button"],input[type="range"]{touch-action:manipulation}input,texta
    so a long-press move is not cancelled by the browser taking over the gesture. */
 .studio .clip{touch-action:pan-y;-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
 .studio .clip.lifted{touch-action:none}
+
+/* Bottom dock: FX, Monitor, Record and Add Beat sit in one row that sizes to its content.
+   Replaces the fixed 3-column, fixed-height dock, which pushed the fourth control out of view and clipped labels. */
+.reference-dock{display:flex;flex-wrap:nowrap;justify-content:space-evenly;align-items:center;gap:6px;height:auto;min-height:0;grid-template-columns:none;padding:8px 12px calc(10px + env(safe-area-inset-bottom))}
+.reference-dock .dock-btn{width:auto;height:auto;min-width:0;flex:0 1 auto;padding:6px 4px;gap:3px}
+.reference-dock .dock-btn svg{width:26px;height:26px}
+.reference-dock .dock-btn small{display:block;font-size:11px;line-height:1.1;white-space:nowrap}
+.reference-dock .record-btn{flex:0 0 auto;width:clamp(56px,17vw,80px);height:clamp(56px,17vw,80px);border:3px solid #fff}
+.reference-dock .record-btn span{width:82%;height:82%}
+.reference-dock .add-beat-dock{display:flex;flex-direction:column;align-items:center;gap:3px;flex:0 1 auto;min-width:0}
+.reference-dock .add-beat-dock b{font-size:11px;line-height:1.1;white-space:nowrap}
+.reference-dock .add-beat-dock span{width:44px;height:44px}
+
+/* Preset effect icons under the dock's action buttons, and the raised effect card. */
+.reference-dock{flex-wrap:wrap}
+.preset-fx-row{order:9;flex:0 0 100%;display:flex;gap:10px;justify-content:center;overflow-x:auto;padding:6px 0 0;scrollbar-width:none}
+.preset-fx-row::-webkit-scrollbar{display:none}
+.preset-fx-icon{position:relative;flex:0 0 auto;width:46px;height:46px;border-radius:14px;background-color:var(--surface-2);background-size:cover;background-position:center;border:1px solid var(--border);overflow:hidden;padding:0}
+.preset-fx-icon span{position:absolute;left:0;right:0;bottom:0;font-size:9px;font-weight:600;line-height:1;padding:3px 0 3px;background:rgba(0,0,0,.6);color:#fff;white-space:nowrap}
+.preset-fx-icon.on{border:2px solid var(--accent)}
+@keyframes fxRise{from{transform:translateY(100%)}to{transform:translateY(0)}}
+.fx-card{position:fixed;left:0;right:0;bottom:0;z-index:30;max-height:64dvh;display:flex;flex-direction:column;background:var(--surface);border-radius:22px 22px 0 0;border-top:1px solid var(--border-strong);padding:0 16px calc(12px + env(safe-area-inset-bottom));box-shadow:0 -12px 40px rgba(0,0,0,.45);animation:fxRise .28s ease-out}
+.fx-card-grab{touch-action:none;display:flex;justify-content:center;padding:10px 0 6px;cursor:grab}
+.fx-card-grab span{width:44px;height:5px;border-radius:3px;background:var(--border-strong)}
+.fx-card-head{touch-action:none;display:flex;flex-direction:column;gap:2px;padding-bottom:8px}
+.fx-card-head small{opacity:.7;font-size:11px}
+.fx-card-body{overflow-y:auto;touch-action:pan-y;overscroll-behavior:contain;padding-bottom:8px}
+
+/* Add-effect picker and the + button in the effect row. */
+.preset-fx-add{display:grid;place-items:center;background:var(--surface-2);color:var(--accent)}
+.add-fx-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px;padding-bottom:8px}
+.add-fx-item{display:flex;flex-direction:column;align-items:flex-start;gap:3px;padding:12px;border-radius:14px;background:var(--surface-2);border:1px solid var(--border);text-align:left;color:var(--text)}
+.add-fx-item b{font-size:13px}
+.add-fx-item small{opacity:.7;font-size:11px}
+.add-fx-item.on{opacity:.55}
+
+/* Effect multi-select: long-press an icon, tap others, then delete with the small trash pill. */
+.preset-fx-icon.picked{border:2px solid #ff6b6b;box-shadow:0 0 0 2px rgba(255,107,107,.35)}
+.fx-select-bar{display:flex;align-items:center;gap:6px}
+.fx-delete{display:flex;align-items:center;gap:4px;height:30px;padding:0 10px;border-radius:999px;background:#c62828;color:#fff;font-size:12px;font-weight:600}
+.fx-cancel{width:30px;height:30px;border-radius:50%;background:var(--surface-2);color:var(--text);display:grid;place-items:center}
+
+/* Preset photos: each layer is cover-sized; a missing photo falls through to the studio artwork beneath it. */
+.preset-card{background-size:cover;background-position:center}
+.fx-preset-thumb{width:52px;height:52px;flex:0 0 auto;border-radius:12px;background-size:cover;background-position:center;background-color:var(--surface-3);border:1px solid var(--border)}
+.fx-preset-card{gap:12px}
+.fx-preset-card>div:nth-child(2){flex:1;min-width:0}

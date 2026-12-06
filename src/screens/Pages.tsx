@@ -2,7 +2,7 @@ import {ArrowLeft,ChevronRight,Crown,FolderOpen,Headphones,HelpCircle,Menu,Mic2,
 import type {ReactNode} from 'react';
 import type {Studio} from '../useStudio';
 import {IconButton} from '../components/ui';
-import {PRESET_ART,tips} from '../lib';
+import {PRESET_ART,tips,presetImage} from '../lib';
 import {presets,EffectKey,EffectState} from '../audio';
 
 function Bar({title,s}:{title:string;s:Studio}){
@@ -14,10 +14,10 @@ export function Presets({s}:{s:Studio}){
   <header className="topbar"><IconButton label="Back" onClick={()=>s.setScreen(s.project?'studio':'library')}><ArrowLeft/></IconButton><b className="bar-title">Vocal presets</b><IconButton label="Open menu" onClick={()=>s.setMenu(true)}><Menu/></IconButton></header>
   <section className="page-title col"><span className="eyebrow">Production starting points</span><h1>Find your sound</h1><p>{s.currentTrack?`Presets apply to “${s.currentTrack.name}”.`:'Open a project and select a track to apply a preset.'}</p></section>
   <div className="preset-grid">{presets.map((p,i)=>
-   <article className="preset-card" key={p.name} style={{backgroundImage:`linear-gradient(90deg,rgba(10,11,16,.94) 0%,rgba(10,11,16,.78) 55%,rgba(10,11,16,.35) 100%),url(/images/studio-${PRESET_ART[i%PRESET_ART.length]}.webp)`}}>
+   <article className="preset-card" key={p.name} style={{backgroundImage:`linear-gradient(90deg,rgba(10,11,16,.94) 0%,rgba(10,11,16,.78) 55%,rgba(10,11,16,.35) 100%),url(${presetImage(p.name)}),url(/images/studio-${PRESET_ART[i%PRESET_ART.length]}.webp)`}}>
     <span className="chip">{p.genre}</span><b>{p.name}</b><small>{p.desc}</small>
     <div className="row gap-8">
-     <button type="button" className="btn primary sm" onClick={()=>s.run('preset',()=>{if(s.currentTrack){s.applyPreset(p);s.setScreen('studio');s.setShowEffects(true)}else s.notify('Open a project and select a track first')})}>Apply <ChevronRight size={14}/></button>
+     <button type="button" className="btn primary sm" onClick={()=>s.run('preset',()=>{if(s.currentTrack){s.applyPreset(p);s.setScreen('fx')}else s.notify('Open a project and select a track first')})}>Apply <ChevronRight size={14}/></button>
      <button type="button" className="btn glass sm" onClick={()=>{if(!s.currentTrack){s.notify('Open a project and select a track first');return}s.resetTrackSettings(s.currentTrack.id);s.notify('Track returned to default settings')}}><RotateCcw size={13}/> Reset track</button>
     </div>
    </article>)}</div>
@@ -42,6 +42,7 @@ export function SettingsPage({s}:{s:Studio}){
   <p className="hint" style={{textAlign:"center",margin:"4px 0 8px"}}>Build {typeof __BUILD_ID__!=="undefined"?__BUILD_ID__:"dev"}</p>
   <RowList rows={[
    {icon:<Headphones/>,label:'Audio & latency',onClick:info('Audio & latency','Use wired headphones for the lowest monitoring delay. Android devices and Bluetooth routes differ in latency. Pick a supported input and close other apps that use the microphone.')},
+   {icon:<span/>,label:'Calibrate mic timing',onClick:()=>void s.calibrateTiming()},
    {icon:<Crown/>,label:'DFox Pro',onClick:info('DFox Pro','Pricing: $1 per week, $3 per month or $34 per year. Billing is not connected in this build; add Google Play Billing before accepting payments.')},
    {icon:<FolderOpen/>,label:'Storage & backups',onClick:info('Storage & backups','Projects and recordings are stored locally. Keep free space for recording and exports, and export editable archives for manual backup.')},
    {icon:<HelpCircle/>,label:'Tutorials & help',onClick:()=>s.setScreen('help')},

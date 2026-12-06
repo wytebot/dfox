@@ -1,7 +1,8 @@
 import {useCallback,useEffect,useMemo,useRef,useState} from 'react';
 import {watchUser,googleSignIn,googleSignOut,type DfoxUser} from './firebase';
 import JSZip from 'jszip';
-import {AudioStudio,Track,AudioClip,defaultEffects,beatEffects,isEmptyTrack,presets,audioBufferToWavAsync,EffectKey,EffectState,renderHarmonyStackAsync,autoTuneBuffer,limitBuffer,voiceOnsetSeconds,sliceFrom,trackSpan,fadeBuffer,denoiseBuffer,cleanVoiceBuffer,trackRate,trackClips,repairVoiceBuffer,activeLevel,spectralBrightness,detectKey,proPolishBuffer} from './audio';
+import {adaptiveClean,describeTake} from './voiceFeatures';
+import {analyseVoiceBuffer,matchedMicBuffer,RECORDING_DEFAULTS,blendBuffers,AudioStudio,Track,AudioClip,defaultEffects,beatEffects,isEmptyTrack,presets,audioBufferToWavAsync,EffectKey,EffectState,renderHarmonyStackAsync,autoTuneBuffer,limitBuffer,voiceOnsetSeconds,sliceFrom,trackSpan,fadeBuffer,denoiseBuffer,cleanVoiceBuffer,trackRate,trackClips,repairVoiceBuffer,activeLevel,spectralBrightness,detectKey,proPolishBuffer} from './audio';
 import {saveProjectLocal,loadProjectsLocal,deleteProjectLocal} from './storage';
 import {Project,Screen,TrackSettings,TRACK_COLORS,tips,uid,safeName,downloadBlob,EFFECT_NAMES,CHOIR_SPEC,GENRE_EQ,GENRE_REVERB,GENRE_ECHO,GENRE_COMP,GENRE_SAT,GENRE_LIMIT} from './lib';
 
@@ -17,7 +18,8 @@ function makeTrack(name:string,kind:Track['kind'],buffer:AudioBuffer,color:strin
  effects.pitch={...effects.pitch,strength:0};
  // Keep the default voice polish light; expensive convolution reverb is opt-in.
  if(kind==='vocal'){effects.compressor={enabled:true,amount:38,mix:100,preset:'Vocal'};effects.eq={enabled:true,amount:52,mix:100,preset:'Vocal clarity'};effects.reverb={enabled:true,amount:26,mix:17,preset:'Medium room'};effects.highpass={enabled:true,amount:14,mix:100,preset:'Vocal rumble cut'};effects.bass={enabled:true,amount:36,mix:100,preset:'Warmth'};effects.deesser={enabled:true,amount:30,mix:100,preset:'Soft S control'}}
- return{id,name,kind,buffer,color,volume:kind==='vocal'?1.4:1,pan:0,muted:false,solo:false,pitchSemitones:0,offsetMs:0,effects,createdAt:Date.now()};
+ if(kind==='vocal'){const d=RECORDING_DEFAULTS;effects.compressor={...effects.compressor,enabled:true,amount:d.compression};effects.reverb={...effects.reverb,enabled:true,amount:d.reverb};effects.echo={...effects.echo,enabled:true,amount:d.delay}}
+ return{id,name,kind,buffer,color,volume:kind==='vocal'?RECORDING_DEFAULTS.volume:1,pan:0,muted:false,solo:false,pitchSemitones:0,offsetMs:0,effects,createdAt:Date.now()};
 }
 const clone=<T,>(x:T):T=>JSON.parse(JSON.stringify(x));
 function readSeenTips():string[]{try{const v=JSON.parse(localStorage.getItem('dfox-tips')||'[]');return Array.isArray(v)?v:[]}catch{return[]}}
@@ -61,6 +63,7 @@ export function useStudio(){
  const [showSearch,setShowSearch]=useState(false);
  const [loaded,setLoaded]=useState(false);
  const fileRef=useRef<HTMLInputElement>(null);
+ const beatRef=useRef<HTMLInputElement>(null);
  const tracksRef=useRef<Track[]>([]);
  const toastTimer=useRef<number>();
  tracksRef.current=project?.tracks||[];
@@ -213,6 +216,7 @@ export function useStudio(){
   if(!project)return;
   const takeId=uid();
   const recFrom=engine.headSec>.05?engine.headSec:0;engine.recordFrom=recFrom;
+  let playStartCtx:number|undefined;
   setPreviewTrackId(null);
   const backing=tracksRef.current.map(t=>({...t,solo:false}));
   try{
@@ -222,7 +226,7 @@ export function useStudio(){
    // Load the recorder worklet now so the mic starts the instant the beat does (no late start, no drift).
    await engine.prepareRecorder();
    if(backing.length){
-    const ok=await engine.play(backing,()=>setPlaying(false),recFrom);setPlaying(ok);
+    const ok=await engine.play(backing,()=>setPlaying(false),recFrom);setPlaying(ok);playStartCtx=ok?engine.startAt:undefined;
     if(!ok)notify('Beat not playing: unmute your beat track (and clear solo) to hear it while recording.');
     else if(engine.ctx.state!=='running'){await engine.ctx.resume().catch(()=>{})}
    }
@@ -246,18 +250,29 @@ export function useStudio(){
      const limited=limitBuffer(engine.ctx,boosted,.89);
      // Bring the voice close to the beat: drop the dead air before the first word, keeping a short natural lead-in.
      // Recording from the playhead keeps that exact position; only a take from the very start is pulled up to the beat.
-     const cutAt=recFrom>0?0:Math.max(0,voiceOnsetSeconds(limited)-.25);
-     const safe=cutAt>.3?sliceFrom(engine.ctx,limited,cutAt):limited;
+     // Timeline position from the capture clock: sample 0 of the mic arrived at lastCaptureStartCtx,
+     // which is the sound's playback time plus the phone's round-trip delay. Falls back to the playhead if timing is unavailable.
+     const timing=engine.lastCaptureStartCtx!==undefined&&playStartCtx!==undefined?engine.lastCaptureStartCtx-engine.roundTripSec()-playStartCtx:recFrom;
+     const preTrim=timing<0&&-timing<limited.duration-.05?-timing:0;
+     const aligned=preTrim>0?sliceFrom(engine.ctx,limited,preTrim):limited;
+     const takeStart=Math.max(0,timing);
+     const cutAt=recFrom>0?0:Math.max(0,voiceOnsetSeconds(aligned)-.25);
+     const safe=cutAt>.3?sliceFrom(engine.ctx,aligned,cutAt):aligned;
+     // Match this phone's mic to the reference balance before any tuning or effects.
+     const matched=matchedMicBuffer(engine.ctx,safe);
+     // Analyse the take: cleanup strength follows its measured noise floor, and the user sees a short summary.
+     const voice=analyseVoiceBuffer(safe);
      // Apply gentle, key-aware note correction on the worker after the take is complete.
-     const tuned=proPolishBuffer(engine.ctx,limitBuffer(engine.ctx,await autoTuneBuffer(engine.ctx,safe,musicalKey.replace('♯','#'),musicalScale,100,5),.89),{clean:.7,power:.6,width:.6});
+     const tuned=proPolishBuffer(engine.ctx,limitBuffer(engine.ctx,blendBuffers(engine.ctx,matched,await autoTuneBuffer(engine.ctx,matched,musicalKey.replace('♯','#'),musicalScale,RECORDING_DEFAULTS.tuneStrength,5),RECORDING_DEFAULTS.tuneMix),.89),{clean:adaptiveClean(voice),power:.6,width:.6});
      const target=armedTrackId?tracksRef.current.find(x=>x.id===armedTrackId&&isEmptyTrack(x)):undefined;
      if(target){
-      updateTrack(target.id,t=>({...t,buffer:tuned,clips:[{id:uid(),buffer:tuned,offsetMs:(recFrom+cutAt)*1000,dry:safe}],offsetMs:(recFrom+cutAt)*1000,effects:{...t.effects,pitch:{...t.effects.pitch,strength:100,retuneSpeedMs:5},bass:{...t.effects.bass,enabled:true,amount:Math.max(t.effects.bass.amount,42),mix:Math.max(t.effects.bass.mix,55)}}}));
+      notify(describeTake(voice));
+      updateTrack(target.id,t=>({...t,buffer:tuned,clips:[{id:uid(),buffer:tuned,offsetMs:(takeStart+cutAt)*1000,dry:matched}],offsetMs:(takeStart+cutAt)*1000,effects:{...t.effects,pitch:{...t.effects.pitch,strength:100,retuneSpeedMs:5},bass:{...t.effects.bass,enabled:true,amount:Math.max(t.effects.bass.amount,42),mix:Math.max(t.effects.bass.mix,55)}}}));
       setSelected(target.id);
      }else{
       const n=tracksRef.current.filter(x=>x.kind==='vocal').length+1;
       const vocal=makeTrack(`Voice ${n}`,'vocal',tuned,TRACK_COLORS[(n-1)%TRACK_COLORS.length],takeId);
-      vocal.clips=[{id:uid(),buffer:tuned,offsetMs:(recFrom+cutAt)*1000,dry:safe}];vocal.offsetMs=(recFrom+cutAt)*1000;
+      vocal.clips=[{id:uid(),buffer:tuned,offsetMs:(takeStart+cutAt)*1000,dry:matched}];vocal.offsetMs=(takeStart+cutAt)*1000;
       vocal.effects.pitch={...vocal.effects.pitch,strength:100,retuneSpeedMs:5};vocal.effects.bass={...vocal.effects.bass,enabled:true,amount:Math.max(vocal.effects.bass.amount,42),mix:Math.max(vocal.effects.bass.mix,55)};
       updateProject(p=>({...p,tracks:[vocal,...p.tracks]}));
       setSelected(takeId);
@@ -364,7 +379,7 @@ export function useStudio(){
    setSelected(t.id);setScreen('studio');notify('Beat imported');
   }catch{notify('This audio file could not be opened. Try WAV, MP3 or M4A.')}
  };
- const pickBeat=()=>run('beat',()=>fileRef.current?.click());
+ const pickBeat=()=>beatRef.current?.click();
  const PREMIUM_EFFECTS:EffectKey[]=['pitch','chorus','saturation','stereo','limiter'];
  const premiumUsage=project?.tracks.flatMap(t=>PREMIUM_EFFECTS.filter(k=>t.effects[k]?.enabled).map(k=>({track:t.name,effect:k})))||[];
  const previewMix=async()=>{
@@ -484,7 +499,7 @@ export function useStudio(){
   notify('Moved to the start of the beat · Undo to put it back');
  };
  const trackActions=(t:Track,clipId?:string)=>setModal({kind:'actions',title:t.name,items:[
-  {label:'Volume & FX controls',run:()=>{setSelected(t.id);setShowEffects(true)}},
+  {label:'Volume & FX controls',run:()=>{setSelected(t.id);setScreen('fx')}},
   {label:'Add layer',run:addLayer},
   {label:t.kind==='beat'?'Snap to start (close gap)':'Bring to beat start',run:()=>bringToBeatStart(t.id)},
   {label:'Split selected clip',run:()=>splitTrack(t,undefined,clipId)},
@@ -544,6 +559,25 @@ export function useStudio(){
   notify(`${name} removed`);
  };
  const applyPreset=addFxPreset;
+ /** Switches the given effects off on a track (their settings are kept). */
+ const removeEffects=(keys:EffectKey[],track:Track|null=currentTrack)=>{
+  if(!track||!keys.length)return;
+  const off=(e:Record<EffectKey,EffectState>)=>{const n={...e};for(const k of keys)n[k]={...n[k],enabled:false};return n};
+  updateTrack(track.id,t=>({...t,effects:off(t.effects),fxBase:t.fxBase?off(t.fxBase):undefined}));
+  notify(keys.length===1?'Effect removed':`${keys.length} effects removed`);
+ };
+ /** Switches one effect on with its defaults. Callers check for duplicates first. */
+ const addEffect=(key:EffectKey,track:Track|null=currentTrack)=>{
+  if(!track)return;
+  const on={...defaultEffects()[key],enabled:true};
+  updateTrack(track.id,t=>({...t,effects:{...t.effects,[key]:on},fxBase:t.fxBase?{...t.fxBase,[key]:on}:undefined}));
+ };
+ const calibrateTiming=async()=>{
+  if(engine.recording||engine.playing){notify('Stop playback first');return}
+  notify('Calibrating: hold the phone near its speaker and stay quiet for about 4 seconds');
+  try{const r=await engine.calibrateRoundTrip();notify(`Timing set to ${Math.round(r.delaySec*1000)} ms (±${Math.round(r.spreadSec*500)} ms)`)}
+  catch(e){notify(e instanceof Error?e.message:'Calibration failed')}
+ };
  const applyAudioEdit=(mode:'normalize'|'fade-in'|'fade-out')=>{
   if(!currentTrack){notify('Select a track first');return}
   const source=currentTrack.buffer;
@@ -615,9 +649,9 @@ export function useStudio(){
  // ---------- search ----------
  const searchItems:SearchItem[]=[
   ...presets.map(p=>({type:'Preset' as const,name:p.name,detail:`${p.genre} · ${p.desc}`,run:()=>{
-   if(currentTrack&&project){applyPreset(p);setScreen('studio');setShowEffects(true)}else{setScreen('presets');notify('Open a project and select a track to apply this preset')}}})),
+   if(currentTrack&&project){applyPreset(p);setScreen('fx')}else{setScreen('presets');notify('Open a project and select a track to apply this preset')}}})),
   ...(Object.keys(EFFECT_NAMES) as EffectKey[]).map(k=>({type:'Effect' as const,name:EFFECT_NAMES[k],detail:'Open effect controls',run:()=>{
-   if(!project){notify('Create or open a project first');return}setScreen('studio');setEffectTab(k);setShowEffects(true)}})),
+   if(!project){notify('Create or open a project first');return}setScreen('fx');setEffectTab(k)}})),
   ...([['Project Library','library'],['Vocal Presets','presets'],['Beat Library','beats'],['Settings','settings'],['Help & Tutorials','help']] as [string,Screen][]).map(([n,s])=>({type:'Page' as const,name:n,detail:'Open page',run:()=>setScreen(s)})),
   ...Object.keys(LEGAL).map(n=>({type:'Page' as const,name:n,detail:'Legal',run:()=>showLegal(n)})),
  ];
@@ -625,6 +659,6 @@ export function useStudio(){
  return{engine,user,authReady,authBusy,isPro,setIsPro,signInGoogle,signOutGoogle,previewUrl,previewBlob,premiumUsage,previewMix,exportMix,discardPreview,projects,project,screen,setScreen,menu,setMenu,selected,setSelected,armedTrackId,setArmedTrackId,recording,playing,monitorOn,modal,setModal,toast,query,setQuery,effectTab,setEffectTab,
   showEffects,setShowEffects,previewTrackId,showChoir,setShowChoir,showSearch,setShowSearch,showTuneSettings,setShowTuneSettings,musicalKey,musicalScale,setMusicalKey,setMusicalScale,loaded,fileRef,currentTrack,notify,run,showLegal,
   newProject,openProject,goLibrary,renameProject,deleteProject,projectActions,saveTrackSettings,saveAllSettings,restoreTrackSettings,deleteSavedSettings,resetTrackSettings,resetAllTracks,
-  toggleRecord,addVoiceTrack,addLayer,togglePlay,playFromStart,autoBalance,toggleMonitor,undo,redo,importFile,pickBeat,exportProject,importProject,onFilePicked,setFx,updateTrack,updateProject,removeTrack,trackActions,previewTrack,mergeSelection,toggleMergeSelection,mergeSelectedTracks,trackClipboard,clipClipboard,copyClip,pasteClip,deleteClip,mergeClips,shiftClip,fadeClip,denoiseClip,pasteTrack,moveTrack,reorderTrack,applyPreset,addFxPreset,removeFxPreset,autoPolish,applyAudioEdit,splitTrack,moveClip,trimTrack,makeChoir,autoTune,searchItems};
+  toggleRecord,addVoiceTrack,addLayer,togglePlay,playFromStart,autoBalance,toggleMonitor,undo,redo,importFile,pickBeat,beatRef,exportProject,importProject,onFilePicked,setFx,updateTrack,updateProject,removeTrack,trackActions,previewTrack,mergeSelection,toggleMergeSelection,mergeSelectedTracks,trackClipboard,clipClipboard,copyClip,pasteClip,deleteClip,mergeClips,shiftClip,fadeClip,denoiseClip,pasteTrack,moveTrack,reorderTrack,applyPreset,addFxPreset,removeFxPreset,addEffect,removeEffects,calibrateTiming,autoPolish,applyAudioEdit,splitTrack,moveClip,trimTrack,makeChoir,autoTune,searchItems};
 }
 export type Studio=ReturnType<typeof useStudio>;

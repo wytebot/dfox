@@ -1,17 +1,21 @@
 import {Fragment,useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react';
 import type {CSSProperties,ReactNode} from 'react';
 import {perfTier} from '../perf';
-import {SkipBack,ArrowLeft,AudioLines,Download,Headphones,Layers,Menu,Mic2,MoreHorizontal,Music2,Pause,Play,Plus,RotateCcw,Save,Search,SlidersHorizontal,Sparkles,Volume2,VolumeX,Package,Copy,Move,Settings2,Clock3,Settings,AudioWaveform,Activity,ChevronDown,ArrowLeftRight,TrendingUp,Wand2,Trash2,Send} from 'lucide-react';
+import {SkipBack,ArrowLeft,AudioLines,Download,Headphones,Layers,Menu,Mic2,MoreHorizontal,Music2,Pause,Play,Plus,RotateCcw,Save,Search,SlidersHorizontal,Sparkles,Volume2,VolumeX,Package,Copy,Move,Settings2,Clock3,Settings,AudioWaveform,Activity,ChevronDown,ArrowLeftRight,TrendingUp,Wand2,Trash2,Send,X} from 'lucide-react';
 import type {Studio as StudioState} from '../useStudio';
 import {IconButton,Sheet,Control,Toggle,Waveform,Picker} from '../components/ui';
 import {EffectKey,EffectState,Track,presets,pitchSemitones,defaultEffects,trackSpan,trackClips,trackRate,isEmptyTrack,NUDGE_MIN,NUDGE_MAX} from '../audio';
-import {EFFECT_ART,EFFECT_ORDER,EFFECT_TAB,EFFECT_PRESETS,EFFECT_TITLE,AMOUNT_LABEL,PRESET_AMOUNT,CHOIR_SPEC,TRACK_COLORS,fmtTime,FX_GROUP,FX_CATEGORIES,categoryOf} from '../lib';
+import {EFFECT_ART,EFFECT_ORDER,EFFECT_TAB,EFFECT_PRESETS,EFFECT_TITLE,AMOUNT_LABEL,PRESET_AMOUNT,CHOIR_SPEC,TRACK_COLORS,fmtTime,FX_GROUP,FX_CATEGORIES,categoryOf,presetImage} from '../lib';
 
 const panFmt=(v:number)=>v===0?'Center':v<0?`L ${-v}`:`R ${v}`;
 const nudgeFmt=(v:number)=>`${v>0?'+':''}${v} ms`;
 const semi=(t:Track)=>t.pitchSemitones||0;
 
 export default function Studio({s}:{s:StudioState}){
+ const [fxCard,setFxCard]=useState<EffectKey|null>(null);
+ const [addOpen,setAddOpen]=useState(false);
+ const [fxSel,setFxSel]=useState<EffectKey[]>([]);
+ useEffect(()=>{setFxCard(null);setFxSel([])},[s.currentTrack?.id]);
  const p=s.project;
  const tracks=p?.tracks||[];
  const displayTracks=[...tracks.filter(t=>t.kind!=='beat'),...tracks.filter(t=>t.kind==='beat')];
@@ -139,15 +143,20 @@ export default function Studio({s}:{s:StudioState}){
   {lyricsMode?<section className="lyrics-dock-sheet" aria-label="Lyrics writing"><div className="lyrics-head"><b>Lyrics Studio</b><span>Write and follow along while recording</span></div><textarea value={lyrics} onChange={e=>setLyrics(e.target.value)} placeholder={'Verse 1…\n\nChorus…\n\nVerse 2…'} /></section>:null}
 
   <footer className="dock reference-dock">
-   <button type="button" className={`dock-btn ${s.showEffects?'active':''}`} aria-pressed={s.showEffects} aria-label="Open FX" onClick={()=>s.setShowEffects(v=>!v)}><AudioLines/><small>FX</small></button>
+   {s.currentTrack?<PresetEffectRow track={s.currentTrack} active={fxCard&&presetEffectKeys(s.currentTrack).includes(fxCard)?fxCard:null} onOpen={setFxCard} onAdd={()=>setAddOpen(true)}
+    selected={fxSel} onSelect={k=>setFxSel([k])} onToggle={k=>setFxSel(l=>l.includes(k)?l.filter(x=>x!==k):[...l,k])} onCancel={()=>setFxSel([])}
+    onDelete={()=>{const track=s.currentTrack;if(!track||!fxSel.length)return;const names=fxSel.length===1?EFFECT_TITLE[fxSel[0]]:`${fxSel.length} effects`;
+     s.setModal({kind:'confirm',title:`Remove ${names}?`,body:`${names} will be switched off on ${track.name}. You can add them back with +.`,confirmLabel:'Remove',danger:true,onConfirm:()=>{s.removeEffects(fxSel,track);setFxSel([]);if(fxCard&&fxSel.includes(fxCard))setFxCard(null)}})}}/>:null}
+   <button type="button" className="dock-btn" aria-label="Open FX" onClick={()=>s.setScreen('fx')}><AudioLines/><small>FX</small></button>
    <button type="button" className={`dock-btn ${s.monitorOn?'active':''}`} aria-pressed={s.monitorOn} onClick={()=>{if(s.monitorOn)void s.toggleMonitor();else s.run('monitor',()=>{void s.toggleMonitor()})}}><Headphones/><small>Monitor</small></button>
    <button type="button" className={`record-btn ${s.recording?'recording':''}`} aria-label={s.recording?'Stop recording':'Start recording'} onClick={()=>{if(s.recording)void s.toggleRecord();else s.run('record',()=>{void s.toggleRecord()})}}><span/></button>
    <button type="button" className="add-beat-dock" onClick={s.pickBeat}><b>Add Beat</b><span><Plus/></span></button>
   </footer>
 
   {clipMenu&&<ClipMenu s={s} menu={clipMenu} onClose={()=>setClipMenu(null)} onTool={kind=>{setClipTool({kind,trackId:clipMenu.trackId,clipId:clipMenu.clipId});setClipMenu(null)}} onRemoved={()=>{setSelectedClipId(undefined);setSelectedClipIds([])}} onMergePick={()=>{setSelectedClipId(clipMenu.clipId);setSelectedClipIds([clipMenu.clipId]);setClipMergeTrackId(clipMenu.trackId);setClipMenu(null);s.notify('Tap other clips on this track, then Merge')}}/>}
+  {addOpen&&s.currentTrack&&<AddEffectSheet s={s} track={s.currentTrack} onClose={()=>setAddOpen(false)}/>}
+  {fxCard&&s.currentTrack&&presetEffectKeys(s.currentTrack).includes(fxCard)&&<EffectCard s={s} track={s.currentTrack} effect={fxCard} onClose={()=>setFxCard(null)} onStep={dir=>setFxCard(stepFx(s.currentTrack!,fxCard,dir))}/>}
   {clipTool&&<ClipToolSheet s={s} tool={clipTool} onClose={()=>setClipTool(null)}/>}
-  {s.showEffects&&<EffectSheet s={s}/>}
   {s.showChoir&&<Sheet title="Choir Studio" eyebrow="Harmony generator" subtitle="Create one aligned composite harmony clip from one vocal take." onClose={()=>s.setShowChoir(false)}>
    <div className="choir-grid">{CHOIR_SPEC.map(([n,st],i)=><div key={n}><span style={{background:TRACK_COLORS[(i+1)%TRACK_COLORS.length]}}/><b>{n}</b><small>{st>0?'+':''}{st} st</small></div>)}</div>
    <p className="hint">Five pitch-shifted voices are rendered into one clip with matched start and duration. Edit the resulting stack as a single track. Source: {cur&&cur.kind!=='beat'?cur.name:'select a vocal track first'}.</p>
@@ -161,12 +170,85 @@ function effectGlyph(k:string){
  return <span aria-hidden="true">{glyph[k]||'◉'}</span>;
 }
 
-function EffectSheet({s}:{s:StudioState}){
+/** Effects the track's presets have switched on, in the FX order. */
+function presetEffectKeys(track:Track):EffectKey[]{return EFFECT_ORDER.filter(k=>track.effects[k]?.enabled)}
+/** Next or previous effect in the list; stops at the ends rather than wrapping. */
+function stepFx(track:Track,current:EffectKey,dir:1|-1):EffectKey{
+ const keys=presetEffectKeys(track),i=keys.indexOf(current);
+ return keys[Math.max(0,Math.min(keys.length-1,i+dir))]??current;
+}
+
+/** Icons for the preset effects, shown under the dock's action buttons. */
+function PresetEffectRow({track,active,onOpen,onAdd,selected,onSelect,onToggle,onCancel,onDelete}:{track:Track;active:EffectKey|null;onOpen:(k:EffectKey)=>void;onAdd:()=>void;selected:EffectKey[];onSelect:(k:EffectKey)=>void;onToggle:(k:EffectKey)=>void;onCancel:()=>void;onDelete:()=>void}){
+ const selecting=selected.length>0;
+ const timer=useRef<number|undefined>(undefined);
+ const fired=useRef(false);
+ // Long-press picks an icon for selection; the click that follows the release is then ignored.
+ const press=(k:EffectKey)=>{fired.current=false;window.clearTimeout(timer.current);timer.current=window.setTimeout(()=>{fired.current=true;onSelect(k);try{navigator.vibrate?.(12)}catch{}},420)};
+ const release=()=>window.clearTimeout(timer.current);
+ return <div className="preset-fx-row" role="toolbar" aria-label="Effects on this track">
+  {selecting&&<div className="fx-select-bar">
+   <button type="button" className="fx-delete" aria-label={`Delete ${selected.length} selected`} onClick={onDelete}><Trash2 size={13}/> {selected.length}</button>
+   <button type="button" className="fx-cancel" aria-label="Cancel selection" onClick={onCancel}><X size={14}/></button>
+  </div>}
+  {presetEffectKeys(track).map(k=>{const sel=selected.includes(k);return <button key={k} type="button" className={`preset-fx-icon ${!selecting&&active===k?'on':''} ${sel?'picked':''}`} aria-label={EFFECT_TITLE[k]} aria-pressed={selecting?sel:active===k} style={{backgroundImage:`url(/images/studio-${EFFECT_ART[k]}.webp)`}}
+   onPointerDown={()=>press(k)} onPointerUp={release} onPointerLeave={release} onPointerCancel={release} onContextMenu={e=>e.preventDefault()}
+   onClick={()=>{if(fired.current){fired.current=false;return}if(selecting)onToggle(k);else onOpen(k)}}><span>{EFFECT_TAB[k]}</span></button>})}
+  {!selecting&&<button type="button" className="preset-fx-icon preset-fx-add" aria-label="Add effect" onClick={onAdd}><Plus size={18}/></button>}
+ </div>;
+}
+
+/** Picker for single effects. Adding an effect that is already on the track shows a popup instead. */
+function AddEffectSheet({s,track,onClose}:{s:StudioState;track:Track;onClose:()=>void}){
+ const tryAdd=(k:EffectKey)=>{
+  if(track.effects[k]?.enabled){s.setModal({kind:'info',title:'Already added',body:`${EFFECT_TITLE[k]} is already in ${track.name}. Open it from the effect icons under the dock to adjust it.`});return}
+  s.addEffect(k,track);
+  s.notify(`${EFFECT_TITLE[k]} added to ${track.name}`);
+  onClose();
+ };
+ return <Sheet title="Add effect" eyebrow={track.name} subtitle="Tap an effect to add it to this track." onClose={onClose}>
+  <div className="add-fx-grid">{EFFECT_ORDER.map(k=>{const on=!!track.effects[k]?.enabled;return <button key={k} type="button" className={`add-fx-item ${on?'on':''}`} onClick={()=>tryAdd(k)}><b>{EFFECT_TITLE[k]}</b><small>{on?'Already added':'Add'}</small></button>})}</div>
+ </Sheet>;
+}
+
+/** Raised card with one effect's controls. Swipe sideways for the next effect, swipe down from the handle or header to close. */
+function EffectCard({s,track,effect,onClose,onStep}:{s:StudioState;track:Track;effect:EffectKey;onClose:()=>void;onStep:(dir:1|-1)=>void}){
+ const cardRef=useRef<HTMLDivElement>(null);
+ const drag=useRef<{x:number;y:number;dx:number;dy:number;fromHead:boolean}|null>(null);
+ const keys=presetEffectKeys(track),idx=keys.indexOf(effect);
+ const down=(e:React.PointerEvent<HTMLDivElement>)=>{
+  const el=e.target as HTMLElement;
+  if(el.closest('input,select,textarea,button,a,[role="slider"]'))return;
+  drag.current={x:e.clientX,y:e.clientY,dx:0,dy:0,fromHead:!!el.closest('.fx-card-grab,.fx-card-head')};
+  e.currentTarget.setPointerCapture?.(e.pointerId);
+ };
+ const move=(e:React.PointerEvent<HTMLDivElement>)=>{
+  const g=drag.current;if(!g)return;
+  g.dx=e.clientX-g.x;g.dy=e.clientY-g.y;
+  if(g.fromHead&&g.dy>0&&Math.abs(g.dy)>Math.abs(g.dx)&&cardRef.current)cardRef.current.style.transform=`translateY(${g.dy}px)`;
+ };
+ const end=()=>{
+  const g=drag.current;drag.current=null;
+  if(cardRef.current)cardRef.current.style.transform='';
+  if(!g)return;
+  if(g.fromHead&&g.dy>90&&g.dy>Math.abs(g.dx)){onClose();return}
+  if(Math.abs(g.dx)>60&&Math.abs(g.dx)>Math.abs(g.dy))onStep(g.dx<0?1:-1);
+ };
+ return <div className="fx-card" ref={cardRef} role="dialog" aria-label={`${EFFECT_TITLE[effect]} controls`} onPointerDown={down} onPointerMove={move} onPointerUp={end} onPointerCancel={end}>
+  <div className="fx-card-grab" aria-hidden="true"><span/></div>
+  <div className="fx-card-head"><b>{EFFECT_TITLE[effect]}</b><small>{idx+1} of {keys.length} · swipe sideways for the next effect, down to close</small></div>
+  <div className="fx-card-body">
+   <EffectPanel effect={effect} state={track.effects[effect]} onChange={patch=>s.setFx(effect,patch)} onReset={()=>s.updateTrack(track.id,x=>({...x,effects:{...x.effects,[effect]:defaultEffects()[effect]}}))} onPreview={()=>s.previewTrack(track)} previewing={s.previewTrackId===track.id}/>
+  </div>
+ </div>;
+}
+
+export function FxPage({s}:{s:StudioState}){
  const t=s.currentTrack;
  const tuneTimer=useRef<number|undefined>(undefined);
- return <Sheet title={t?.name||'No track selected'} eyebrow="Track processing" onClose={()=>s.setShowEffects(false)}
-  actions={t&&<button type="button" className="btn subtle sm" onClick={()=>s.saveTrackSettings(t)}><Save size={14}/> Save</button>}>
-  {!t?<div className="empty slim"><p>Record a vocal or add a beat, then select it to edit its mix and effects.</p></div>:<>
+ return <main className="page">
+  <header className="topbar"><IconButton label="Back" onClick={()=>s.setScreen('studio')}><ArrowLeft/></IconButton><b className="bar-title">{t?`FX · ${t.name}`:'FX'}</b>{t?<button type="button" className="btn subtle sm" onClick={()=>s.saveTrackSettings(t)}><Save size={14}/> Save</button>:<span/>}</header>
+  {!t?<div className="empty slim"><p>Select a track in the studio, then open FX again.</p><button type="button" className="btn primary sm" onClick={()=>s.setScreen('studio')}>Go to studio</button></div>:<>
    <FxPresetPicker s={s} track={t}/>
    <details className="fx-advanced"><summary>Fine-tune effects</summary>
    <div className="card">
@@ -188,7 +270,7 @@ function EffectSheet({s}:{s:StudioState}){
     <button type="button" className="btn subtle" onClick={()=>{s.setShowEffects(false);s.setShowChoir(true)}}><Layers size={14}/> Choir Studio</button>
    </div>
   </details></>}
- </Sheet>;
+ </main>;
 }
 function FxPresetPicker({s,track}:{s:StudioState;track:Track}){
  const [genre,setGenre]=useState('All');
@@ -199,35 +281,27 @@ function FxPresetPicker({s,track}:{s:StudioState;track:Track}){
  return <div className="fx-presets">
   <div className="fx-presets-head"><b>Presets</b><small>Added presets show under the track. Tap Remove to take one off.</small></div>
   <nav className="chips" aria-label="Preset genres">{genres.map(g=><button type="button" key={g} className={genre===g?'selected':''} onClick={()=>setGenre(g)}>{g}</button>)}</nav>
-  <div className="fx-preset-list">{shown.map(p=>{const on=active.includes(p.name);return <div key={p.name} className={`fx-preset-card ${on?'on':''}`}><div><b>{p.name}</b><small>{p.genre} · {p.desc}</small></div>{on?<button type="button" className="btn subtle sm" onClick={()=>s.removeFxPreset(p.name,track.id)}>Remove</button>:<button type="button" className="btn primary sm" onClick={()=>s.addFxPreset(p,track)}>Add</button>}</div>})}</div>
+  <div className="fx-preset-list">{shown.map(p=>{const on=active.includes(p.name);return <div key={p.name} className={`fx-preset-card ${on?'on':''}`}><div className="fx-preset-thumb" style={{backgroundImage:`url(${presetImage(p.name)}),url(/images/studio-mix-console.webp)`}}/><div><b>{p.name}</b><small>{p.genre} · {p.desc}</small></div>{on?<button type="button" className="btn subtle sm" onClick={()=>s.removeFxPreset(p.name,track.id)}>Remove</button>:<button type="button" className="btn primary sm" onClick={()=>s.addFxPreset(p,track)}>Add</button>}</div>})}</div>
  </div>;
 }
 
-function EffectPanel({effect,state,onChange,onReset,onPreview,previewing=false}:{effect:EffectKey;state:EffectState;onChange:(p:Partial<EffectState>)=>void;onReset:()=>void;onPreview:()=>void;previewing?:boolean}){
+function EffectPanel({effect,state,onChange,onPreview,previewing=false}:{effect:EffectKey;state:EffectState;onChange:(p:Partial<EffectState>)=>void;onReset?:()=>void;onPreview:()=>void;previewing?:boolean}){
+ // One control per effect: Strength. It sets the amount and, for wet effects, the wet/dry blend together.
+ const isPitch=effect==='pitch';
+ const wet=['reverb','echo','chorus','stereo','saturation'].includes(effect);
+ const setStrength=(v:number)=>onChange({amount:v,enabled:true,mix:wet?Math.min(100,Math.max(14,Math.round(v*1.25+6))):100});
  const pitchFmt=(v:number)=>{const st=pitchSemitones(v,state.strength??70);return `${st>0?'+':''}${st.toFixed(1)} st`};
  return <article className={`fx-panel ${state.enabled?'fx-active':''}`}>
   <div className="fx-head">
    <div className="fx-thumb" style={{backgroundImage:`url(/images/studio-${EFFECT_ART[effect]}.webp)`}}/>
-   <div className="fx-title"><b>{effect==='pitch'?'Pitch / tuning controls':EFFECT_TITLE[effect]}</b><small>{state.enabled?state.preset:'Bypassed'}</small></div>
+   <div className="fx-title"><b>{isPitch?'Pitch':EFFECT_TITLE[effect]}</b><small>{state.enabled?'On':'Off'}</small></div>
    <button type="button" className="fx-preview" aria-label={previewing?'Stop preview':`Preview ${EFFECT_TITLE[effect]}`} onClick={onPreview}>{previewing?<Pause size={16}/>:<Play size={16}/>}<span>{previewing?'Stop':'Play'}</span></button>
-   <button type="button" className="btn ghost sm" onClick={onReset}>Reset</button>
    <Toggle on={state.enabled} label={`${EFFECT_TITLE[effect]} on or off`} onChange={v=>onChange({enabled:v})}/>
   </div>
-  <div className="chips">{EFFECT_PRESETS[effect].map(name=><button type="button" key={name} className={state.preset===name?'selected':''} onClick={()=>onChange({preset:name,enabled:true,amount:PRESET_AMOUNT[name]??state.amount})}>{name}</button>)}</div>
-  {effect==='pitch'?<>
-   <Control label="Pitch shift" value={state.amount} format={pitchFmt} onChange={v=>onChange({amount:v,enabled:true})}/>
-   <Control label="Retune speed" value={state.retuneSpeedMs??55} min={5} max={500} step={5} format={v=>v<=20?`${v} ms · Fast`:`${v} ms · Smooth`} onChange={v=>onChange({retuneSpeedMs:v,enabled:true})}/>
-  </>:<Control label={AMOUNT_LABEL[effect]} value={state.amount} onChange={v=>onChange({amount:v,enabled:true})}/>}
-  {effect==='echo'&&<>
-   <Control label="Delay time" value={state.timeMs??240} min={20} max={1200} step={10} format={v=>`${v} ms`} onChange={v=>onChange({timeMs:v,enabled:true})}/>
-   <Control label="Feedback" value={state.feedback??32} onChange={v=>onChange({feedback:v,enabled:true})}/>
-  </>}
-  {effect!=='pitch'&&<Control label="Wet / dry mix" value={state.mix} onChange={v=>onChange({mix:v,enabled:true})}/>}
-  <p className="hint">{effect==='pitch'?'Auto Tune uses YIN pitch detection and pitch-synchronous formant-aware grain processing off the UI thread. It leaves unvoiced consonants and uncertain frames largely untouched. Set the strength with the Auto Tune slider (0 restores the original take), choose a key and scale, and adjust retune speed.':'Preview the selected track with the current settings. The effect stays open while you listen.'}</p>
+  <Control label="Strength" value={state.amount} format={isPitch?pitchFmt:undefined} onChange={setStrength}/>
+  <p className="hint">{isPitch?'Pitch changes playback speed. Auto Tune is set in its own panel.':'One slider sets how strongly this effect is applied.'}</p>
  </article>;
 }
-
-
 function ClipMenu({s,menu,onClose,onTool,onRemoved,onMergePick}:{s:StudioState;menu:{trackId:string;clipId:string;rect:{left:number;top:number;width:number;height:number}};onClose:()=>void;onTool:(k:'shift'|'fade'|'denoise')=>void;onRemoved:()=>void;onMergePick:()=>void}){
  const t=s.project?.tracks.find(x=>x.id===menu.trackId);
  const ref=useRef<HTMLDivElement>(null);
@@ -246,7 +320,7 @@ function ClipMenu({s,menu,onClose,onTool,onRemoved,onMergePick}:{s:StudioState;m
  if(!t)return null;
  const isBeat=t.kind==='beat';
  const items:{label:string;icon:ReactNode;run:()=>void;danger?:boolean;hide?:boolean}[]=[
-  {label:'FX',icon:<AudioLines size={16}/>,run:()=>{s.setSelected(t.id);s.setShowEffects(true);onClose()}},
+  {label:'FX',icon:<AudioLines size={16}/>,run:()=>{s.setSelected(t.id);s.setScreen('fx');onClose()}},
   {label:'Snap to start',icon:<ArrowLeftRight size={16}/>,hide:(trackClips(t).find(x=>x.id===menu.clipId)?.offsetMs??0)<10,run:()=>{const cl=trackClips(t).find(x=>x.id===menu.clipId);if(cl)s.shiftClip(t.id,menu.clipId,-cl.offsetMs);onClose()}},
   {label:'Time Shift',icon:<ArrowLeftRight size={16}/>,run:()=>onTool('shift')},
   {label:'Fade',icon:<TrendingUp size={16}/>,run:()=>onTool('fade')},
