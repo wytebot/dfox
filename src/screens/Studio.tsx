@@ -1,5 +1,6 @@
 import {Fragment,useEffect,useMemo,useRef,useState} from 'react';
 import type {CSSProperties,ReactNode} from 'react';
+import {perfTier} from '../perf';
 import {SkipBack,ArrowLeft,AudioLines,Download,Headphones,Layers,Menu,Mic2,MoreHorizontal,Music2,Pause,Play,Plus,RotateCcw,Save,Search,SlidersHorizontal,Sparkles,Volume2,VolumeX,Package,Copy,Move,Settings2,Clock3,Settings,AudioWaveform,Activity,ChevronDown,ArrowLeftRight,TrendingUp,Wand2,Trash2,Send} from 'lucide-react';
 import type {Studio as StudioState} from '../useStudio';
 import {IconButton,Sheet,Control,Toggle,Waveform,Picker} from '../components/ui';
@@ -16,7 +17,7 @@ export default function Studio({s}:{s:StudioState}){
  const displayTracks=[...tracks.filter(t=>t.kind!=='beat'),...tracks.filter(t=>t.kind==='beat')];
  const len=useMemo(()=>{const m=Math.max(0,...tracks.map(t=>trackSpan(t).end));return Math.max(10,Math.ceil(m/5)*5)},[tracks]);
  const [pxPerSecond,setPxPerSecond]=useState(52);
- const lead=0;
+ const lead=0,lowTier=perfTier()==='low';
  const centerPx=useRef(0);
  const [lyricsMode,setLyricsMode]=useState(false);
  const [lyrics,setLyrics]=useState('');
@@ -55,6 +56,7 @@ export default function Studio({s}:{s:StudioState}){
    xh=live||!(sc&&sc.scrollLeft>0)?Math.min(t*pxPerSecond,C):C;
    if(live&&sc){const target=Math.max(0,t*pxPerSecond-C);if(Math.abs(sc.scrollLeft-target)>.5)sc.scrollLeft=target}
    if(headRef.current)headRef.current.style.left=`${104+xh}px`;
+   if(lowTier&&frameNo%3!==0){raf=requestAnimationFrame(frame);return}
    if(timeRef.current){const txt=fmtTime(t);if(timeRef.current.textContent!==txt)timeRef.current.textContent=txt}
    if(meterRef.current)meterRef.current.style.transform=`scaleX(${live||s.monitorOn?e.level():0})`;
    raf=requestAnimationFrame(frame);

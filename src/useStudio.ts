@@ -10,7 +10,7 @@ export type ModalState={
  value?:string;placeholder?:string;onConfirm?:(value:string)=>void;items?:{label:string;danger?:boolean;disabled?:boolean;run:()=>void}[];
 };
 export type SearchItem={type:'Preset'|'Effect'|'Page';name:string;detail:string;run:()=>void};
-type PresetDef=typeof presets[number];
+type PresetDef=import('./audio').PresetDef;
 
 function makeTrack(name:string,kind:Track['kind'],buffer:AudioBuffer,color:string,id=uid()):Track{
  const effects=kind==='beat'?beatEffects():defaultEffects();
