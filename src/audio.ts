@@ -7,7 +7,7 @@ import {perfTier} from './perf';
 export type EffectKey = 'pitch'|'compressor'|'eq'|'echo'|'reverb'|'bass'|'chorus'|'gate'|'deesser'|'saturation'|'limiter'|'stereo'|'highpass'|'flanger'|'phaser'|'tremolo';
 export type EffectState = {enabled:boolean; amount:number; mix:number; preset:string; timeMs?:number; feedback?:number; strength?:number;retuneSpeedMs?:number};
 export type AudioClip = {id:string;buffer:AudioBuffer;offsetMs:number;effects?:Record<EffectKey,EffectState>;volume?:number;pan?:number;pitchSemitones?:number;dry?:AudioBuffer};
-export type Track = {id:string;name:string;kind:'vocal'|'beat'|'choir';color:string;buffer:AudioBuffer;clips?:AudioClip[];volume:number;pan:number;muted:boolean;solo:boolean;pitchSemitones?:number;offsetMs?:number;effects:Record<EffectKey,EffectState>;fxPresets?:string[];fxBase?:Record<EffectKey,EffectState>;createdAt:number};
+export type Track = {id:string;name:string;kind:'vocal'|'beat'|'choir';color:string;buffer:AudioBuffer;clips?:AudioClip[];volume:number;pan:number;muted:boolean;solo:boolean;pitchSemitones?:number;offsetMs?:number;effects:Record<EffectKey,EffectState>;fxPresets?:string[];fxBase?:Record<EffectKey,EffectState>;manualFx?:EffectKey[];createdAt:number};
 export function trackClips(t:Track):AudioClip[]{return t.clips?.length?t.clips:[{id:`${t.id}:main`,buffer:t.buffer,offsetMs:t.offsetMs||0}]};
 export const defaultEffects = ():Record<EffectKey,EffectState> => ({
  pitch:{enabled:false,amount:50,mix:100,preset:'Natural',strength:100,retuneSpeedMs:5},
