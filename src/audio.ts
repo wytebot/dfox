@@ -104,6 +104,11 @@ export class AudioStudio{
   // Opening the microphone can suspend/interrupt output on Android WebView and iOS; keep the beat running.
   this.ctx.onstatechange=()=>{if((this.playing||this.recording)&&this.ctx.state!=='running')void this.ctx.resume().catch(()=>{})};
  }
+ /** Peak of the live mic input (0..1) and an optional one-shot warning when the mic itself clips. */
+ inputPeak=0;clipWarned=false;onClip?:()=>void;
+ /** Fixed centre playhead: timeline position (s) while stopped, where recording started, and the active cursor. */
+ headSec=0;recordFrom=0;
+ cursor(){return this.playing?this.position():this.headSec}
  async prepareRecorder(){if(!(this.ctx.audioWorklet&&typeof AudioWorkletNode!=='undefined'))return;try{this.workletLoad??=this.ctx.audioWorklet.addModule('/audio-recorder.worklet.js');await this.workletLoad}catch{this.workletLoad=undefined}}
  async ready(){if(this.ctx.state!=='running')await this.ctx.resume()}
  /** Output level 0..1 (RMS-ish, for the meter). */
@@ -150,10 +155,11 @@ export class AudioStudio{
     const node=new AudioWorkletNode(this.ctx,'dfox-recorder',{numberOfInputs:1,numberOfOutputs:1,channelCount:1,channelCountMode:'explicit',outputChannelCount:[1]});
     const silent=this.ctx.createGain();silent.gain.value=0;
     const chunks:Float32Array[]=[];
+    this.clipWarned=false;this.inputPeak=0;
     const capture={source,node,silent,chunks,onStop,onError};
     node.port.onmessage=event=>{
      const data=event.data as {type:string;buffer?:ArrayBuffer};
-     if(data.type==='chunk'&&data.buffer)chunks.push(new Float32Array(data.buffer));
+     if(data.type==='chunk'&&data.buffer){const c=new Float32Array(data.buffer);chunks.push(c);let pk=0;for(let i=0;i<c.length;i++){const a=c[i]<0?-c[i]:c[i];if(a>pk)pk=a}this.inputPeak=Math.max(pk,this.inputPeak*.9);if(pk>=.98&&!this.clipWarned){this.clipWarned=true;this.onClip?.()}}
      if(data.type==='flushed'){
       try{
        const total=chunks.reduce((n,c)=>n+c.length,0);if(!total)throw new Error('Empty recording');
@@ -429,5 +435,56 @@ export function cleanVoiceBuffer(ctx:BaseAudioContext,src:AudioBuffer):AudioBuff
   const x=src.getChannelData(c),d=out.getChannelData(c);let mean=0;for(let i=0;i<x.length;i++)mean+=x[i];mean/=Math.max(1,x.length);
   for(let i=0;i<x.length;i++)d[i]=(x[i]-mean)*gains[i];
  }
+ return out;
+}
+
+/** Transparent look-ahead peak limiter (3 ms look-ahead, 120 ms release, channel-linked). Replaces waveshaping
+ * soft-clip so loud notes are turned down smoothly instead of being distorted. */
+export function limitBuffer(ctx:BaseAudioContext,src:AudioBuffer,ceiling=.89):AudioBuffer{
+ const n=src.length,ch=src.numberOfChannels,sr=src.sampleRate,L=Math.max(8,Math.round(sr*.003)),rel=1-Math.exp(-1/(sr*.12));
+ const req=new Float32Array(n).fill(1),data=[] as Float32Array[];
+ for(let c=0;c<ch;c++)data.push(src.getChannelData(c));
+ let peak=0;
+ for(let i=0;i<n;i++){let a=0;for(let c=0;c<ch;c++){const v=Math.abs(data[c][i]);if(v>a)a=v}if(a>peak)peak=a;req[i]=a>ceiling?ceiling/a:1}
+ const out=ctx.createBuffer(ch,n,sr);
+ if(peak<=ceiling){for(let c=0;c<ch;c++)out.getChannelData(c).set(data[c]);return out}
+ // sliding minimum of req over [i, i+L] (monotonic deque)
+ const mn=new Float32Array(n),dq=new Int32Array(n+1);let h=0,t=0;
+ for(let i=n-1;i>=-L;i--){
+  if(i>=0){while(t>h&&req[dq[t-1]]>=req[i])t--;dq[t++]=i}
+  const k=i<0?0:i;
+  while(t>h&&dq[h]>k+L)h++;
+  if(i>=0)mn[i]=req[dq[h]];
+ }
+ // causal box average over [i-L, i] keeps gain <= required gain at every sample, with a smooth attack ramp
+ const gain=new Float32Array(n);let sum=0,g=1;
+ for(let i=0;i<n;i++){
+  sum+=mn[i];if(i>L)sum-=mn[i-L-1];
+  const w=Math.min(i+1,L+1),sm=sum/w;
+  g=sm<g?sm:g+(1-g)*rel;if(g>sm)g=sm;
+  gain[i]=g;
+ }
+ for(let c=0;c<ch;c++){const d=out.getChannelData(c),x=data[c];for(let i=0;i<n;i++)d[i]=x[i]*gain[i]}
+ return out;
+}
+
+/** Seconds into the buffer where the voice first starts (first window clearly above the take's noise floor), or 0. */
+export function voiceOnsetSeconds(src:AudioBuffer):number{
+ const x=src.getChannelData(0),sr=src.sampleRate,win=Math.max(64,Math.floor(sr*.01)),r:number[]=[];
+ for(let o=0;o+win<=x.length;o+=win){let e=0;for(let i=o;i<o+win;i++)e+=x[i]*x[i];r.push(Math.sqrt(e/win))}
+ if(r.length<4)return 0;
+ const sorted=[...r].sort((a,b)=>a-b),floor=sorted[Math.floor(sorted.length*.1)],loud=sorted[Math.floor(sorted.length*.95)];
+ if(loud<.004)return 0;
+ const thr=Math.max(.004,floor*4,loud*.08);
+ // require 3 consecutive windows above threshold so a click or breath does not count as the start
+ for(let i=0;i+2<r.length;i++)if(r[i]>=thr&&r[i+1]>=thr&&r[i+2]>=thr)return i*win/sr;
+ return 0;
+}
+/** Copy of a buffer starting at `fromSec`. */
+export function sliceFrom(ctx:BaseAudioContext,src:AudioBuffer,fromSec:number):AudioBuffer{
+ const from=Math.max(0,Math.min(src.length-1,Math.floor(fromSec*src.sampleRate)));
+ if(!from)return src;
+ const out=ctx.createBuffer(src.numberOfChannels,src.length-from,src.sampleRate);
+ for(let c=0;c<src.numberOfChannels;c++)out.getChannelData(c).set(src.getChannelData(c).subarray(from));
  return out;
 }
