@@ -252,12 +252,12 @@ export function useStudio(){
      const tuned=proPolishBuffer(engine.ctx,limitBuffer(engine.ctx,await autoTuneBuffer(engine.ctx,safe,musicalKey.replace('♯','#'),musicalScale,100,5),.89),{clean:.7,power:.6,width:.6});
      const target=armedTrackId?tracksRef.current.find(x=>x.id===armedTrackId&&isEmptyTrack(x)):undefined;
      if(target){
-      updateTrack(target.id,t=>({...t,buffer:tuned,clips:[{id:uid(),buffer:tuned,offsetMs:recFrom*1000,dry:safe}],offsetMs:recFrom*1000,effects:{...t.effects,pitch:{...t.effects.pitch,strength:100,retuneSpeedMs:5},bass:{...t.effects.bass,enabled:true,amount:Math.max(t.effects.bass.amount,42),mix:Math.max(t.effects.bass.mix,55)}}}));
+      updateTrack(target.id,t=>({...t,buffer:tuned,clips:[{id:uid(),buffer:tuned,offsetMs:(recFrom+cutAt)*1000,dry:safe}],offsetMs:(recFrom+cutAt)*1000,effects:{...t.effects,pitch:{...t.effects.pitch,strength:100,retuneSpeedMs:5},bass:{...t.effects.bass,enabled:true,amount:Math.max(t.effects.bass.amount,42),mix:Math.max(t.effects.bass.mix,55)}}}));
       setSelected(target.id);
      }else{
       const n=tracksRef.current.filter(x=>x.kind==='vocal').length+1;
       const vocal=makeTrack(`Voice ${n}`,'vocal',tuned,TRACK_COLORS[(n-1)%TRACK_COLORS.length],takeId);
-      vocal.clips=[{id:uid(),buffer:tuned,offsetMs:recFrom*1000,dry:safe}];vocal.offsetMs=recFrom*1000;
+      vocal.clips=[{id:uid(),buffer:tuned,offsetMs:(recFrom+cutAt)*1000,dry:safe}];vocal.offsetMs=(recFrom+cutAt)*1000;
       vocal.effects.pitch={...vocal.effects.pitch,strength:100,retuneSpeedMs:5};vocal.effects.bass={...vocal.effects.bass,enabled:true,amount:Math.max(vocal.effects.bass.amount,42),mix:Math.max(vocal.effects.bass.mix,55)};
       updateProject(p=>({...p,tracks:[vocal,...p.tracks]}));
       setSelected(takeId);

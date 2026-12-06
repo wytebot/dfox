@@ -578,3 +578,6 @@ button,[role="button"],input[type="range"]{touch-action:manipulation}input,texta
 .playhead-fixed{pointer-events:none;touch-action:none}
 .playhead-fixed::before{content:"";position:absolute;top:0;bottom:0;left:-14px;width:30px;pointer-events:auto;cursor:ew-resize;touch-action:none}
 .playhead-fixed::after{content:"";position:absolute;top:6px;left:-6px;width:14px;height:14px;border-radius:50%;background:#fff;box-shadow:0 0 6px #fffa;pointer-events:none}
+
+/* Long-press lift: the clip follows the finger horizontally until released. */
+.clip.lifted{z-index:6;opacity:.92;box-shadow:0 8px 22px rgba(0,0,0,.45),0 0 0 2px rgba(255,255,255,.7);touch-action:none;cursor:grabbing}
