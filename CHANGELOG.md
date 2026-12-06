@@ -3,3 +3,7 @@
 - Removed the Add voice track row (still in the track menu, and new takes add a track automatically).
 - Shorter track rows.
 
+- Gap fix: clips can be snapped to the label with 'Snap to start' (clip menu / track actions, beats included); dragging within 0.25s of the start snaps to 0.
+- Toolbar: new 'Play from beginning' button (skip-back icon) restarts playback from 0:00.
+- Toolbar: new Auto Balance button (sparkles). Detects the beat's key, auto-tunes vocals to it, sets tone (EQ/de-esser/compressor) from the voice's brightness, and levels vocal, choir and instrumental so the voice sits clearly on top. One Undo reverts it.
+- Mic repair on every take (any device): rebuilds clipped/distorted peaks, removes DC + rumble, adds bass body (more on thin phone mics), tames harsh 3 kHz; warns when the mic is clipping. Bass boost now on by default for voices (Warmth, 42) and set on recorded / Auto Balanced vocals.
