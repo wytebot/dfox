@@ -573,3 +573,8 @@ button,[role="button"],input[type="range"]{touch-action:manipulation}input,texta
 
 /* Add layer: compact pill that scrolls with the labels instead of stretching across the whole timeline */
 .track-list>.add-track-row{align-self:flex-start;width:auto;margin:8px 0 8px 10px}
+
+/* Movable playhead: wide invisible grab strip + knob, drag it anywhere (tap the ruler or an empty lane spot works too) */
+.playhead-fixed{pointer-events:none;touch-action:none}
+.playhead-fixed::before{content:"";position:absolute;top:0;bottom:0;left:-14px;width:30px;pointer-events:auto;cursor:ew-resize;touch-action:none}
+.playhead-fixed::after{content:"";position:absolute;top:6px;left:-6px;width:14px;height:14px;border-radius:50%;background:#fff;box-shadow:0 0 6px #fffa;pointer-events:none}

@@ -18,7 +18,7 @@ export default function Studio({s}:{s:StudioState}){
  const len=useMemo(()=>{const m=Math.max(0,...tracks.map(t=>trackSpan(t).end));return Math.max(10,Math.ceil(m/5)*5)},[tracks]);
  const [pxPerSecond,setPxPerSecond]=useState(52);
  const lead=0,lowTier=perfTier()==='low';
- const centerPx=useRef(0);
+ const centerPx=useRef(0),anchorX=useRef(0),dragHead=useRef(false);
  const [lyricsMode,setLyricsMode]=useState(false);
  const [lyrics,setLyrics]=useState('');
  const [selectedClipId,setSelectedClipId]=useState<string|undefined>(undefined);
@@ -35,7 +35,13 @@ export default function Studio({s}:{s:StudioState}){
  const userScrollAt=useRef(0);
  const holdTimer=useRef<number|undefined>(undefined),longPressed=useRef(false);
  const clipGesture=useRef<{id:string;clipId?:string;mode:'move'|'left'|'right';startX:number;offset:number;duration:number;moved:boolean;t0:number;sx:number;sy:number}|null>(null);
- useEffect(()=>{const sc=timelineScrollRef.current;if(sc)sc.scrollLeft=Math.max(0,s.engine.headSec*pxPerSecond-centerPx.current)},[pxPerSecond,s.engine]);
+ useEffect(()=>{const sc=timelineScrollRef.current;if(sc)sc.scrollLeft=Math.max(0,s.engine.headSec*pxPerSecond-anchorX.current)},[pxPerSecond,s.engine]);
+ const moveHead=(clientX:number)=>{
+  const sc=timelineScrollRef.current;if(!sc)return;
+  const x=clientX-sc.getBoundingClientRect().left-104,vw=sc.clientWidth-104;
+  if(x<28&&sc.scrollLeft>0)sc.scrollLeft=Math.max(0,sc.scrollLeft-16);else if(x>vw-28)sc.scrollLeft+=16;
+  s.engine.headSec=Math.max(0,(Math.max(0,Math.min(vw,x))+sc.scrollLeft)/pxPerSecond);
+ };
  useEffect(()=>{
   const el=timelineScrollRef.current;if(!el)return;
   const f=()=>{centerPx.current=0};f();
@@ -45,16 +51,16 @@ export default function Studio({s}:{s:StudioState}){
   const e=s.engine;let raf=0,frameNo=0;
   const frame=()=>{
    frameNo++;const live=e.recording||e.playing,sc=timelineScrollRef.current;
-   // The white line is fixed in the middle. While live the tracks scroll under it; while stopped, scrolling sets the position.
-   const C=centerPx.current;let t:number,xh:number;
+   // The white line can sit anywhere: drag it, or tap the ruler / an empty lane spot. While playing or recording the tracks scroll
+   // under it so it stays where you put it; while stopped it simply marks the position and scrolls with the tracks.
+   const vw=sc?Math.max(60,sc.clientWidth-104):300;let t:number,xh:number;
    if(e.playing)t=e.position();
    else if(e.recording)t=e.recordFrom+(performance.now()-e.recordStart)/1000;
-   else if(sc&&sc.scrollLeft>0)t=(sc.scrollLeft+C)/pxPerSecond;
-   else t=Math.min(e.headSec,C/pxPerSecond);
+   else t=e.headSec;
    t=Math.max(0,t);e.headSec=t;
-   // Near the start the white line sits over the first moments of the clips; after that it stays fixed in the middle.
-   xh=live||!(sc&&sc.scrollLeft>0)?Math.min(t*pxPerSecond,C):C;
-   if(live&&sc){const target=Math.max(0,t*pxPerSecond-C);if(Math.abs(sc.scrollLeft-target)>.5)sc.scrollLeft=target}
+   if(live&&sc){const A=Math.min(anchorX.current,vw*.6),target=Math.max(0,t*pxPerSecond-A);if(Math.abs(sc.scrollLeft-target)>.5)sc.scrollLeft=target;xh=t*pxPerSecond-target}
+   else{xh=t*pxPerSecond-(sc?sc.scrollLeft:0);anchorX.current=Math.max(0,Math.min(vw,xh))}
+   xh=Math.max(0,Math.min(vw,xh));
    if(headRef.current)headRef.current.style.left=`${104+xh}px`;
    if(lowTier&&frameNo%3!==0){raf=requestAnimationFrame(frame);return}
    if(timeRef.current){const txt=fmtTime(t);if(timeRef.current.textContent!==txt)timeRef.current.textContent=txt}
@@ -87,14 +93,14 @@ export default function Studio({s}:{s:StudioState}){
   </section>
 
   <section className="timeline" aria-label="Timeline" onTouchStart={e=>{if(e.touches.length===2)pinch.current=Math.abs(e.touches[0].clientX-e.touches[1].clientX)}} onTouchMove={e=>{if(e.touches.length===2&&pinch.current!==null){const d=Math.abs(e.touches[0].clientX-e.touches[1].clientX);if(Math.abs(d-pinch.current)>18){setPxPerSecond(v=>Math.max(20,Math.min(120,v*(d>pinch.current! ? 1.08:.92))));pinch.current=d}}}} onTouchEnd={()=>{pinch.current=null}} style={{'--info-w':'104px','--timeline-width':`${timelineWidth}px`,'--lead':`${lead}px`} as CSSProperties}>
-   <div ref={headRef} className="playhead-fixed" aria-hidden="true"/>
+   <div ref={headRef} className="playhead-fixed" aria-hidden="true" onPointerDown={e=>{if(s.engine.playing||s.engine.recording)return;e.preventDefault();e.stopPropagation();(e.currentTarget as HTMLDivElement).setPointerCapture(e.pointerId);dragHead.current=true;moveHead(e.clientX)}} onPointerMove={e=>{if(dragHead.current)moveHead(e.clientX)}} onPointerUp={()=>{dragHead.current=false}} onPointerCancel={()=>{dragHead.current=false}}/>
    <div className="timeline-x" ref={timelineScrollRef} onTouchMove={()=>{userScrollAt.current=performance.now();setClipMenu(m=>m?null:m)}} onWheel={()=>{userScrollAt.current=performance.now();setClipMenu(m=>m?null:m)}}>
-   <div className="ruler" style={{width:timelineWidth+124+lead}}><div className="ruler-spacer"/><div className="ruler-scale" style={{width:timelineWidth}} onClick={e=>{if(s.engine.playing||s.engine.recording)return;const r=e.currentTarget.getBoundingClientRect(),t=Math.max(0,(e.clientX-r.left)/pxPerSecond),sc=timelineScrollRef.current;s.engine.headSec=t;if(sc)sc.scrollLeft=Math.max(0,t*pxPerSecond-centerPx.current)}}>{ticks.map(t=><span key={t} style={{left:`${t*pxPerSecond}px`}}>{fmtTime(t,false)}</span>)}</div></div>
+   <div className="ruler" style={{width:timelineWidth+124+lead}}><div className="ruler-spacer"/><div className="ruler-scale" style={{width:timelineWidth}} onClick={e=>{if(s.engine.playing||s.engine.recording)return;const r=e.currentTarget.getBoundingClientRect();s.engine.headSec=Math.max(0,(e.clientX-r.left)/pxPerSecond)}}>{ticks.map(t=><span key={t} style={{left:`${t*pxPerSecond}px`}}>{fmtTime(t,false)}</span>)}</div></div>
    <div className="track-scroll"><div className="track-list" style={{width:timelineWidth+124+lead}}>
     <button type="button" className="add-track-row" onClick={s.addLayer} aria-label="Add layer"><Plus size={18}/><span>Add layer</span></button>
     {displayTracks.map(t=>{
      const span=trackSpan(t),start=Math.max(0,span.offset),width=Math.max(1.5,(span.end-start)*pxPerSecond);
-     return <Fragment key={t.id}><div className={`track-row ${t.kind==='beat'?'is-beat':''} ${cur?.id===t.id?'selected':''} ${t.muted?'is-muted':''} ${s.mergeSelection.includes(t.id)?'merge-selected':''}`} onClick={e=>{const target=e.target as HTMLElement;if(longPressed.current){longPressed.current=false;return}if(target.closest('.clip,.track-buttons,.track-more,.track-mute'))return;s.setSelected(t.id)}} onPointerDown={()=>{longPressed.current=false;holdTimer.current=window.setTimeout(()=>{longPressed.current=true;s.setSelected(t.id);s.toggleMergeSelection(t);s.notify(s.mergeSelection.includes(t.id)?'Removed from merge selection':'Added to merge selection · long-press more clips to merge')},520)}} onPointerUp={()=>{if(holdTimer.current)window.clearTimeout(holdTimer.current)}} onPointerLeave={()=>{if(holdTimer.current)window.clearTimeout(holdTimer.current)}} onContextMenu={e=>e.preventDefault()} draggable onDragStart={e=>{e.dataTransfer.setData('text/plain',t.id);e.dataTransfer.effectAllowed='move'}} onDragOver={e=>e.preventDefault()} onDrop={e=>{e.preventDefault();const from=e.dataTransfer.getData('text/plain');if(from)s.reorderTrack(from,t.id)}}>
+     return <Fragment key={t.id}><div className={`track-row ${t.kind==='beat'?'is-beat':''} ${cur?.id===t.id?'selected':''} ${t.muted?'is-muted':''} ${s.mergeSelection.includes(t.id)?'merge-selected':''}`} onClick={e=>{const target=e.target as HTMLElement;if(longPressed.current){longPressed.current=false;return}if(target.closest('.clip,.track-buttons,.track-more,.track-mute'))return;if(!s.engine.playing&&!s.engine.recording){const lane=target.closest('.track-lane') as HTMLElement|null;if(lane)s.engine.headSec=Math.max(0,(e.clientX-lane.getBoundingClientRect().left)/pxPerSecond)}s.setSelected(t.id)}} onPointerDown={()=>{longPressed.current=false;holdTimer.current=window.setTimeout(()=>{longPressed.current=true;s.setSelected(t.id);s.toggleMergeSelection(t);s.notify(s.mergeSelection.includes(t.id)?'Removed from merge selection':'Added to merge selection · long-press more clips to merge')},520)}} onPointerUp={()=>{if(holdTimer.current)window.clearTimeout(holdTimer.current)}} onPointerLeave={()=>{if(holdTimer.current)window.clearTimeout(holdTimer.current)}} onContextMenu={e=>e.preventDefault()} draggable onDragStart={e=>{e.dataTransfer.setData('text/plain',t.id);e.dataTransfer.effectAllowed='move'}} onDragOver={e=>e.preventDefault()} onDrop={e=>{e.preventDefault();const from=e.dataTransfer.getData('text/plain');if(from)s.reorderTrack(from,t.id)}}>
       <div className="track-info">
        <span className="track-icon" style={{color:t.color}}>{t.kind==='beat'?<Music2 size={17}/>:t.kind==='choir'?<Layers size={17}/>:<Mic2 size={17}/>}</span>
        <div className="track-name"><b>{t.name}</b><small>{t.kind==='beat'?'Beat':t.kind==='choir'?`Choir ${semi(t)>0?'+':''}${semi(t)} st`:isEmptyTrack(t)?'Ready to record':'Voice'}</small></div>
