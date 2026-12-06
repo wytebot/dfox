@@ -85,6 +85,8 @@ export class AudioStudio{
  ctx:AudioContext;master:GainNode;analyser:AnalyserNode;safetyLimiter:DynamicsCompressorNode;
  stream?:MediaStream;recorder?:MediaRecorder;monitorNode?:MediaStreamAudioSourceNode;monitorGain?:GainNode;
  chunks:Blob[]=[];recording=false;recordStart=0;playing=false;startAt=0;duration=0;
+ private workletLoad?:Promise<void>;
+ private workletCapture?:{source:MediaStreamAudioSourceNode;node:AudioWorkletNode;silent:GainNode;chunks:Float32Array[];onStop:(buffer:AudioBuffer)=>void|Promise<void>;onError?:(e:unknown)=>void};
  private sources:AudioBufferSourceNode[]=[];private extras:AudioScheduledSourceNode[]=[];private live=new Map<string,Live>();
  private endTimer?:number;private meterBuf:Float32Array<ArrayBuffer>;
  constructor(){
@@ -118,8 +120,38 @@ export class AudioStudio{
    if(!this.recording){this.stream?.getTracks().forEach(t=>t.stop());this.stream=undefined}
   }
  }
- async record(onStop:(buffer:AudioBuffer)=>void,onError?:(e:unknown)=>void){
-  const stream=await this.requestMic();this.chunks=[];
+ async record(onStop:(buffer:AudioBuffer)=>void|Promise<void>,onError?:(e:unknown)=>void){
+  const stream=await this.requestMic();
+  // Prefer sample-accurate PCM capture. MediaRecorder's Opus encoder/decoder
+  // priming can shift a vocal take relative to a backing track on Android.
+  if(this.ctx.audioWorklet&&typeof AudioWorkletNode!=='undefined'){
+   try{
+    this.workletLoad??=this.ctx.audioWorklet.addModule('/audio-recorder.worklet.js');
+    await this.workletLoad;
+    const source=this.ctx.createMediaStreamSource(stream);
+    const node=new AudioWorkletNode(this.ctx,'dfox-recorder',{numberOfInputs:1,numberOfOutputs:1,channelCount:1,channelCountMode:'explicit',outputChannelCount:[1]});
+    const silent=this.ctx.createGain();silent.gain.value=0;
+    const chunks:Float32Array[]=[];
+    const capture={source,node,silent,chunks,onStop,onError};
+    node.port.onmessage=event=>{
+     const data=event.data as {type:string;buffer?:ArrayBuffer};
+     if(data.type==='chunk'&&data.buffer)chunks.push(new Float32Array(data.buffer));
+     if(data.type==='flushed'){
+      try{
+       const total=chunks.reduce((n,c)=>n+c.length,0);if(!total)throw new Error('Empty recording');
+       const buffer=this.ctx.createBuffer(1,total,this.ctx.sampleRate);const out=buffer.getChannelData(0);let at=0;
+       for(const chunk of chunks){out.set(chunk,at);at+=chunk.length}
+       source.disconnect();node.disconnect();silent.disconnect();this.workletCapture=undefined;
+       Promise.resolve(onStop(buffer)).catch(error=>onError?.(error));
+      }catch(error){source.disconnect();node.disconnect();silent.disconnect();this.workletCapture=undefined;onError?.(error)}
+      finally{this.recording=false;if(!this.monitorNode){stream.getTracks().forEach(t=>t.stop());this.stream=undefined}}
+     }
+    };
+    source.connect(node);node.connect(silent);silent.connect(this.ctx.destination);
+    this.workletCapture=capture;this.recording=true;this.recordStart=performance.now();return;
+   }catch{this.workletLoad=undefined}
+  }
+  this.chunks=[];
   const mime=['audio/webm;codecs=opus','audio/webm','audio/mp4'].find(x=>typeof MediaRecorder!=='undefined'&&MediaRecorder.isTypeSupported(x));
   const rec=new MediaRecorder(stream,mime?{mimeType:mime}:undefined);this.recorder=rec;
   rec.ondataavailable=e=>{if(e.data.size)this.chunks.push(e.data)};
@@ -128,7 +160,7 @@ export class AudioStudio{
    try{
     const blob=new Blob(this.chunks,{type:rec.mimeType||'audio/webm'});
     if(!blob.size)throw new Error('Empty recording');
-    onStop(await this.ctx.decodeAudioData(await blob.arrayBuffer()));
+    await onStop(await this.ctx.decodeAudioData(await blob.arrayBuffer()));
    }catch(e){onError?.(e)}
    finally{
     this.recording=false;
@@ -138,7 +170,10 @@ export class AudioStudio{
   };
   rec.start();this.recording=true;this.recordStart=performance.now();
  }
- stopRecord(){if(this.recorder&&this.recorder.state!=='inactive')this.recorder.stop();this.recording=false}
+ stopRecord(){
+  if(this.workletCapture){this.workletCapture.node.port.postMessage({type:'flush'});return}
+  if(this.recorder&&this.recorder.state!=='inactive')this.recorder.stop();this.recording=false;
+ }
  async importAudio(file:Blob){await this.ready();return this.ctx.decodeAudioData(await file.arrayBuffer())}
  private addTrack(track:Track,when:number,seek:number,audible:boolean){
   const liveNodes:Live=[];

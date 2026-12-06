@@ -1,6 +1,6 @@
 import {useEffect,useMemo,useRef,useState} from 'react';
 import type {CSSProperties} from 'react';
-import {ArrowLeft,AudioLines,Download,Headphones,Layers,Menu,Mic2,MoreHorizontal,Music2,Pause,Play,Plus,RotateCcw,Save,Search,SlidersHorizontal,Sparkles,Volume2,VolumeX,Package,Copy,Scissors,Move,Settings2,Clock3,Settings,AudioWaveform,Activity,ChevronDown} from 'lucide-react';
+import {ArrowLeft,AudioLines,Download,Headphones,Layers,Menu,Mic2,MoreHorizontal,Music2,Pause,Play,Plus,RotateCcw,Save,Search,SlidersHorizontal,Sparkles,Volume2,VolumeX,Package,Copy,Move,Settings2,Clock3,Settings,AudioWaveform,Activity,ChevronDown} from 'lucide-react';
 import type {Studio as StudioState} from '../useStudio';
 import {IconButton,Sheet,Control,Toggle,Waveform,Picker} from '../components/ui';
 import {EffectKey,EffectState,Track,defaultEffects,trackSpan,trackClips,trackRate,NUDGE_MIN,NUDGE_MAX} from '../audio';
@@ -13,6 +13,7 @@ const semi=(t:Track)=>t.pitchSemitones||0;
 export default function Studio({s}:{s:StudioState}){
  const p=s.project;
  const tracks=p?.tracks||[];
+ const displayTracks=[...tracks.filter(t=>t.kind!=='beat'),...tracks.filter(t=>t.kind==='beat')];
  const len=useMemo(()=>{const m=Math.max(0,...tracks.map(t=>trackSpan(t).end));return Math.max(10,Math.ceil(m/5)*5)},[tracks]);
  const [pxPerSecond,setPxPerSecond]=useState(52);
  const [lyricsMode,setLyricsMode]=useState(false);
@@ -25,7 +26,7 @@ export default function Studio({s}:{s:StudioState}){
  const tick=len<=40?5:len<=120?15:30;
  const ticks=useMemo(()=>{const a:number[]=[];for(let t=0;t<=len;t+=tick)a.push(t);return a},[len,tick]);
 
- const timeRef=useRef<HTMLSpanElement>(null),headRef=useRef<HTMLDivElement>(null),meterRef=useRef<HTMLDivElement>(null);
+ const timeRef=useRef<HTMLSpanElement>(null),headRef=useRef<HTMLDivElement>(null),meterRef=useRef<HTMLDivElement>(null),timelineScrollRef=useRef<HTMLDivElement>(null);
  const holdTimer=useRef<number|undefined>(undefined),longPressed=useRef(false);
  const clipGesture=useRef<{id:string;clipId?:string;mode:'move'|'left'|'right';startX:number;offset:number;duration:number;moved:boolean}|null>(null);
  useEffect(()=>{
@@ -34,7 +35,8 @@ export default function Studio({s}:{s:StudioState}){
    const live=e.recording||e.playing;
    const t=e.recording&&!e.playing?(performance.now()-e.recordStart)/1000:e.position();
    if(timeRef.current)timeRef.current.textContent=live?fmtTime(t):'00:00.0';
-   if(headRef.current){headRef.current.style.opacity='.78';headRef.current.style.left=`${t*pxPerSecond}px`}
+   if(headRef.current){headRef.current.style.opacity='1';headRef.current.style.left=`${t*pxPerSecond}px`}
+   if(live&&timelineScrollRef.current){const sc=timelineScrollRef.current;const x=t*pxPerSecond;const anchor=sc.clientWidth*.34;if(x>sc.scrollLeft+sc.clientWidth*.72||x<sc.scrollLeft+anchor*.25)sc.scrollLeft=Math.max(0,x-anchor)}
    if(meterRef.current)meterRef.current.style.transform=`scaleX(${live||s.monitorOn?e.level():0})`;
    raf=requestAnimationFrame(frame);
   };
@@ -43,10 +45,11 @@ export default function Studio({s}:{s:StudioState}){
 
  if(!p)return null;
  const cur=s.currentTrack;
- return <main className="page studio" onClick={e=>{const target=e.target as HTMLElement;if(!target.closest('button,input,textarea,select,.track-info,.clip,.track-buttons,.track-more'))s.setSelected(null)}}>
+ return <main className="page studio" onClick={e=>{const target=e.target as HTMLElement;if(!target.closest('button,input,textarea,select,.track-row,.track-info,.track-lane,.clip,.track-buttons,.track-more'))s.setSelected(null)}}>
   <header className="topbar studio-top reference-top">
    <IconButton label="Back to projects" onClick={s.goLibrary}><ArrowLeft/></IconButton>
    <div className="studio-mode-switch"><button type="button" className={!lyricsMode?'mode-active':''} aria-label="Main Studio" aria-pressed={!lyricsMode} onClick={()=>setLyricsMode(false)}><AudioWaveform/></button><button type="button" className={lyricsMode?'mode-active':''} aria-label="Lyrics Studio" aria-pressed={lyricsMode} onClick={()=>setLyricsMode(true)}><Mic2/></button></div>
+   <IconButton label="FX and Auto Tune" onClick={()=>{setLyricsMode(false);s.setEffectTab('pitch');s.setShowEffects(true)}}><Sparkles/></IconButton>
    <IconButton label="Studio settings" onClick={()=>s.setMenu(true)}><Settings/></IconButton>
   </header>
 
@@ -57,14 +60,14 @@ export default function Studio({s}:{s:StudioState}){
   </section>
 
   <section className="timeline" aria-label="Timeline" onTouchStart={e=>{if(e.touches.length===2)pinch.current=Math.abs(e.touches[0].clientX-e.touches[1].clientX)}} onTouchMove={e=>{if(e.touches.length===2&&pinch.current!==null){const d=Math.abs(e.touches[0].clientX-e.touches[1].clientX);if(Math.abs(d-pinch.current)>18){setPxPerSecond(v=>Math.max(20,Math.min(120,v*(d>pinch.current! ? 1.08:.92))));pinch.current=d}}}} onTouchEnd={()=>{pinch.current=null}} style={{'--info-w':'104px','--timeline-width':`${timelineWidth}px`} as CSSProperties}>
-   <div className="timeline-x">
+   <div className="timeline-x" ref={timelineScrollRef}>
    <div className="ruler" style={{width:timelineWidth+124}}><div className="ruler-spacer"/><div className="ruler-scale" style={{width:timelineWidth}}>{ticks.map(t=><span key={t} style={{left:`${t*pxPerSecond}px`}}>{fmtTime(t,false)}</span>)}</div></div>
    <div className="track-scroll"><div className="track-list" style={{width:timelineWidth+124}}>
     <button type="button" className="add-layer-row" onClick={s.pickBeat}><span>♛</span><b>Add Layer</b></button>
-    {tracks.map(t=>{
+    {displayTracks.map(t=>{
      const span=trackSpan(t),start=Math.max(0,span.offset),width=Math.max(1.5,(span.end-start)*pxPerSecond);
-     return <div key={t.id} className={`track-row ${cur?.id===t.id?'selected':''} ${t.muted?'is-muted':''} ${s.mergeSelection.includes(t.id)?'merge-selected':''}`} onPointerDown={()=>{longPressed.current=false;holdTimer.current=window.setTimeout(()=>{longPressed.current=true;s.setSelected(t.id);s.toggleMergeSelection(t);s.notify(s.mergeSelection.includes(t.id)?'Removed from merge selection':'Added to merge selection · long-press more clips to merge')},520)}} onPointerUp={()=>{if(holdTimer.current)window.clearTimeout(holdTimer.current)}} onPointerLeave={()=>{if(holdTimer.current)window.clearTimeout(holdTimer.current)}} onContextMenu={e=>{e.preventDefault();s.setSelected(t.id);s.trackActions(t)}} draggable onDragStart={e=>{e.dataTransfer.setData('text/plain',t.id);e.dataTransfer.effectAllowed='move'}} onDragOver={e=>e.preventDefault()} onDrop={e=>{e.preventDefault();const from=e.dataTransfer.getData('text/plain');if(from)s.reorderTrack(from,t.id)}}>
-      <div className="track-info" onClick={()=>{if(cur?.id===t.id){s.setSelected(null);setSelectedClipId(undefined)}else s.setSelected(t.id)}}>
+     return <div key={t.id} className={`track-row ${cur?.id===t.id?'selected':''} ${t.muted?'is-muted':''} ${s.mergeSelection.includes(t.id)?'merge-selected':''}`} onClick={e=>{const target=e.target as HTMLElement;if(longPressed.current){longPressed.current=false;return}if(target.closest('.clip,.track-buttons,.track-more'))return;if(s.engine.playing)void s.togglePlay();s.setSelected(t.id);s.trackActions(t)}} onPointerDown={()=>{longPressed.current=false;holdTimer.current=window.setTimeout(()=>{longPressed.current=true;s.setSelected(t.id);s.toggleMergeSelection(t);s.notify(s.mergeSelection.includes(t.id)?'Removed from merge selection':'Added to merge selection · long-press more clips to merge')},520)}} onPointerUp={()=>{if(holdTimer.current)window.clearTimeout(holdTimer.current)}} onPointerLeave={()=>{if(holdTimer.current)window.clearTimeout(holdTimer.current)}} onContextMenu={e=>{e.preventDefault();s.setSelected(t.id);s.trackActions(t)}} draggable onDragStart={e=>{e.dataTransfer.setData('text/plain',t.id);e.dataTransfer.effectAllowed='move'}} onDragOver={e=>e.preventDefault()} onDrop={e=>{e.preventDefault();const from=e.dataTransfer.getData('text/plain');if(from)s.reorderTrack(from,t.id)}}>
+      <div className="track-info">
        <span className="track-icon" style={{color:t.color}}>{t.kind==='beat'?<Music2 size={17}/>:t.kind==='choir'?<Layers size={17}/>:<Mic2 size={17}/>}</span>
        <div className="track-name"><b>{t.name}</b><small>{t.kind==='beat'?'Beat':t.kind==='choir'?`Choir ${semi(t)>0?'+':''}${semi(t)} st`:'Vocal'}</small></div>
        <button type="button" className="track-more" aria-label={`Actions for ${t.name}`} onClick={e=>{e.stopPropagation();s.setSelected(t.id);s.trackActions(t,selectedClipId)}}><MoreHorizontal size={16}/></button>
@@ -94,8 +97,9 @@ export default function Studio({s}:{s:StudioState}){
    <IconButton label="Undo" onClick={s.undo}><RotateCcw/></IconButton>
    <IconButton label="Redo" onClick={s.redo}><RotateCcw className="redo-icon"/></IconButton>
    <IconButton label={s.playing?'Pause tracks':'Play tracks'} pressed={s.playing} onClick={()=>void s.togglePlay()}>{s.playing?<Pause/>:<Play/>}</IconButton>
-   <IconButton label="Split at playhead" onClick={()=>cur?s.splitTrack(cur,undefined,selectedClipId):s.notify('Select a recording first')}><Scissors/></IconButton>
-   <IconButton label="Track effects" onClick={()=>{setLyricsMode(false);s.setShowEffects(true)}}><SlidersHorizontal/></IconButton>
+   <IconButton label="Compressor" onClick={()=>{setLyricsMode(false);s.setEffectTab('compressor');s.setShowEffects(true)}}><Activity/></IconButton>
+   <IconButton label="Equalizer" onClick={()=>{setLyricsMode(false);s.setEffectTab('eq');s.setShowEffects(true)}}><SlidersHorizontal/></IconButton>
+   <IconButton label="Echo" onClick={()=>{setLyricsMode(false);s.setEffectTab('echo');s.setShowEffects(true)}}><AudioWaveform/></IconButton>
    {selectedClipIds.length>1&&cur&&clipMergeTrackId===cur.id&&<IconButton label={`Merge ${selectedClipIds.length} selected clips`} onClick={()=>{void s.mergeClips(cur.id,selectedClipIds);setSelectedClipIds([]);setClipMergeTrackId(undefined)}}><Layers/></IconButton>}
    {s.mergeSelection.length>1&&<IconButton label={`Merge ${s.mergeSelection.length} selected tracks`} onClick={()=>void s.mergeSelectedTracks()}><Layers/></IconButton>}
   </section>
