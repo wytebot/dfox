@@ -1,9 +1,9 @@
-import {useEffect,useMemo,useRef,useState} from 'react';
+import {Fragment,useEffect,useMemo,useRef,useState} from 'react';
 import type {CSSProperties,ReactNode} from 'react';
 import {ArrowLeft,AudioLines,Download,Headphones,Layers,Menu,Mic2,MoreHorizontal,Music2,Pause,Play,Plus,RotateCcw,Save,Search,SlidersHorizontal,Sparkles,Volume2,VolumeX,Package,Copy,Move,Settings2,Clock3,Settings,AudioWaveform,Activity,ChevronDown,ArrowLeftRight,TrendingUp,Wand2,Trash2} from 'lucide-react';
 import type {Studio as StudioState} from '../useStudio';
 import {IconButton,Sheet,Control,Toggle,Waveform,Picker} from '../components/ui';
-import {EffectKey,EffectState,Track,defaultEffects,trackSpan,trackClips,trackRate,NUDGE_MIN,NUDGE_MAX} from '../audio';
+import {EffectKey,EffectState,Track,defaultEffects,trackSpan,trackClips,trackRate,isEmptyTrack,NUDGE_MIN,NUDGE_MAX} from '../audio';
 import {EFFECT_ART,EFFECT_ORDER,EFFECT_TAB,EFFECT_PRESETS,EFFECT_TITLE,AMOUNT_LABEL,PRESET_AMOUNT,CHOIR_SPEC,TRACK_COLORS,fmtTime,FX_GROUP,FX_CATEGORIES,categoryOf} from '../lib';
 
 const panFmt=(v:number)=>v===0?'Center':v<0?`L ${-v}`:`R ${v}`;
@@ -55,6 +55,8 @@ export default function Studio({s}:{s:StudioState}){
  },[clipMenu]);
  if(!p)return null;
  const cur=s.currentTrack;
+ const firstBeatId=displayTracks.find(t=>t.kind==='beat')?.id;
+ const addTrackRow=<button type="button" className="add-track-row" onClick={s.addVoiceTrack}><Plus size={16}/><b>Add voice track</b></button>;
  return <main className="page studio" onClick={e=>{const target=e.target as HTMLElement;if(!target.closest('button,input,textarea,select,.track-row,.track-info,.track-lane,.clip,.track-buttons,.track-more'))s.setSelected(null)}}>
   <header className="topbar studio-top reference-top">
    <IconButton label="Back to projects" onClick={s.goLibrary}><ArrowLeft/></IconButton>
@@ -74,10 +76,10 @@ export default function Studio({s}:{s:StudioState}){
    <div className="track-scroll"><div className="track-list" style={{width:timelineWidth+124}}>
     {displayTracks.map(t=>{
      const span=trackSpan(t),start=Math.max(0,span.offset),width=Math.max(1.5,(span.end-start)*pxPerSecond);
-     return <div key={t.id} className={`track-row ${cur?.id===t.id?'selected':''} ${t.muted?'is-muted':''} ${s.mergeSelection.includes(t.id)?'merge-selected':''}`} onClick={e=>{const target=e.target as HTMLElement;if(longPressed.current){longPressed.current=false;return}if(target.closest('.clip,.track-buttons,.track-more'))return;if(s.engine.playing)void s.togglePlay();s.setSelected(t.id);s.trackActions(t)}} onPointerDown={()=>{longPressed.current=false;holdTimer.current=window.setTimeout(()=>{longPressed.current=true;s.setSelected(t.id);s.toggleMergeSelection(t);s.notify(s.mergeSelection.includes(t.id)?'Removed from merge selection':'Added to merge selection · long-press more clips to merge')},520)}} onPointerUp={()=>{if(holdTimer.current)window.clearTimeout(holdTimer.current)}} onPointerLeave={()=>{if(holdTimer.current)window.clearTimeout(holdTimer.current)}} onContextMenu={e=>{e.preventDefault();s.setSelected(t.id);s.trackActions(t)}} draggable onDragStart={e=>{e.dataTransfer.setData('text/plain',t.id);e.dataTransfer.effectAllowed='move'}} onDragOver={e=>e.preventDefault()} onDrop={e=>{e.preventDefault();const from=e.dataTransfer.getData('text/plain');if(from)s.reorderTrack(from,t.id)}}>
+     return <Fragment key={t.id}>{t.id===firstBeatId&&<>{addTrackRow}<div className="track-spacer"/></>}<div className={`track-row ${cur?.id===t.id?'selected':''} ${t.muted?'is-muted':''} ${s.mergeSelection.includes(t.id)?'merge-selected':''}`} onClick={e=>{const target=e.target as HTMLElement;if(longPressed.current){longPressed.current=false;return}if(target.closest('.clip,.track-buttons,.track-more'))return;if(s.engine.playing)void s.togglePlay();s.setSelected(t.id);s.trackActions(t)}} onPointerDown={()=>{longPressed.current=false;holdTimer.current=window.setTimeout(()=>{longPressed.current=true;s.setSelected(t.id);s.toggleMergeSelection(t);s.notify(s.mergeSelection.includes(t.id)?'Removed from merge selection':'Added to merge selection · long-press more clips to merge')},520)}} onPointerUp={()=>{if(holdTimer.current)window.clearTimeout(holdTimer.current)}} onPointerLeave={()=>{if(holdTimer.current)window.clearTimeout(holdTimer.current)}} onContextMenu={e=>{e.preventDefault();s.setSelected(t.id);s.trackActions(t)}} draggable onDragStart={e=>{e.dataTransfer.setData('text/plain',t.id);e.dataTransfer.effectAllowed='move'}} onDragOver={e=>e.preventDefault()} onDrop={e=>{e.preventDefault();const from=e.dataTransfer.getData('text/plain');if(from)s.reorderTrack(from,t.id)}}>
       <div className="track-info">
        <span className="track-icon" style={{color:t.color}}>{t.kind==='beat'?<Music2 size={17}/>:t.kind==='choir'?<Layers size={17}/>:<Mic2 size={17}/>}</span>
-       <div className="track-name"><b>{t.name}</b><small>{t.kind==='beat'?'Beat':t.kind==='choir'?`Choir ${semi(t)>0?'+':''}${semi(t)} st`:'Vocal'}</small></div>
+       <div className="track-name"><b>{t.name}</b><small>{t.kind==='beat'?'Beat':t.kind==='choir'?`Choir ${semi(t)>0?'+':''}${semi(t)} st`:isEmptyTrack(t)?'Ready to record':'Voice'}</small></div>
        <button type="button" className="track-more" aria-label={`Actions for ${t.name}`} onClick={e=>{e.stopPropagation();s.setSelected(t.id);s.trackActions(t,selectedClipId)}}><MoreHorizontal size={16}/></button>
        <div className="track-buttons">
         <button type="button" className={t.muted?'on':''} aria-pressed={t.muted} aria-label={t.muted?`Unmute ${t.name}`:`Mute ${t.name}`} onClick={e=>{e.stopPropagation();s.updateTrack(t.id,x=>({...x,muted:!x.muted}))}}>{t.muted?<VolumeX size={14}/>:<Volume2 size={14}/>}</button>
@@ -85,7 +87,7 @@ export default function Studio({s}:{s:StudioState}){
         <button type="button" className={s.armedTrackId===t.id?'arm-on':''} aria-pressed={s.armedTrackId===t.id} aria-label={s.armedTrackId===t.id?`Disarm ${t.name}`:`Arm ${t.name} for a new take`} onClick={e=>{e.stopPropagation();s.setArmedTrackId(s.armedTrackId===t.id?null:t.id);s.setSelected(t.id)}}>{s.armedTrackId===t.id?'● ARM':'ARM'}</button>
        </div>
       </div>
-      <div className="track-lane">{trackClips(t).map(c=>{
+      <div className="track-lane">{trackClips(t).filter(c=>c.buffer.length>1).map(c=>{
        const rate=trackRate({...t,pitchSemitones:c.pitchSemitones??t.pitchSemitones,effects:c.effects||t.effects});
        const clipStart=Math.max(0,c.offsetMs/1000),clipWidth=Math.max(1.5,c.buffer.duration/rate*pxPerSecond);
        return <button key={c.id} type="button" className={`clip ${cur?.id===t.id&&selectedClipId===c.id?'clip-selected':''} ${selectedClipIds.includes(c.id)?'merge-selected':''}`} aria-label={`Select clip in ${t.name}`} aria-pressed={cur?.id===t.id&&selectedClipId===c.id} onPointerDown={e=>{e.stopPropagation();(e.currentTarget as HTMLButtonElement).setPointerCapture(e.pointerId);longPressed.current=false;const target=e.target as HTMLElement;const mode=target.closest('.clip-handle-left')?'left':target.closest('.clip-handle-right')?'right':'move';clipGesture.current={id:t.id,clipId:c.id,mode,startX:e.clientX,offset:c.offsetMs,duration:c.buffer.duration,moved:false};holdTimer.current=window.setTimeout(()=>{if(!clipGesture.current?.moved){longPressed.current=true;setClipMenu(null);s.setSelected(t.id);setSelectedClipId(c.id);setSelectedClipIds(old=>clipMergeTrackId===t.id?(old.includes(c.id)?old.filter(id=>id!==c.id):[...old,c.id]):[c.id]);setClipMergeTrackId(t.id);s.notify('Clip selection updated · long-press more clips on this track to merge')}},520)}} onPointerMove={e=>{const g=clipGesture.current;if(!g||g.id!==t.id||g.clipId!==c.id)return;const dx=e.clientX-g.startX;if(Math.abs(dx)>5){g.moved=true;setClipMenu(null);if(holdTimer.current)window.clearTimeout(holdTimer.current);const el=e.currentTarget as HTMLButtonElement;if(g.mode==='move')el.style.transform=`translateX(${dx}px)`;else if(g.mode==='left'){const d=Math.max(0,Math.min(g.duration-.01,dx/pxPerSecond));el.style.left=`${clipStart*pxPerSecond+d*pxPerSecond}px`;el.style.width=`${Math.max(1,(g.duration-d)*pxPerSecond)}px`}else{const d=Math.max(.01,Math.min(g.duration,g.duration+dx/pxPerSecond));el.style.width=`${Math.max(1,d*pxPerSecond)}px`}}}} onPointerUp={e=>{e.stopPropagation();if(holdTimer.current)window.clearTimeout(holdTimer.current);const g=clipGesture.current;clipGesture.current=null;if(g?.moved){const dx=e.clientX-g.startX,delta=dx/pxPerSecond;if(g.mode==='move')s.moveClip(t.id,delta,c.id);else if(g.mode==='left')s.trimTrack(t.id,Math.max(0,delta),g.duration,c.id);else s.trimTrack(t.id,0,Math.max(.01,g.duration+delta),c.id);(e.currentTarget as HTMLButtonElement).style.transform='';}else if(!longPressed.current){if(clipMenu?.clipId===c.id){setClipMenu(null)}else{const r=(e.currentTarget as HTMLButtonElement).getBoundingClientRect();s.setSelected(t.id);setSelectedClipId(c.id);setClipMenu({trackId:t.id,clipId:c.id,rect:{left:r.left,top:r.top,width:r.width,height:r.height}})}}(e.currentTarget as HTMLButtonElement).releasePointerCapture?.(e.pointerId)}} onPointerCancel={()=>{if(holdTimer.current)window.clearTimeout(holdTimer.current);clipGesture.current=null}} onClick={e=>{e.stopPropagation();if(longPressed.current)longPressed.current=false}} style={{left:`${clipStart*pxPerSecond}px`,width:`${clipWidth}px`,'--clip':t.color} as CSSProperties}>
@@ -93,8 +95,9 @@ export default function Studio({s}:{s:StudioState}){
         {cur?.id===t.id&&selectedClipId===c.id&&<><span className="clip-handle clip-handle-left"/><span className="clip-handle clip-handle-right"/><span className="clip-selection-line"/></>}
        </button>;
       })}</div>
-     </div>;
+     </div></Fragment>;
     })}
+    {tracks.length>0&&!firstBeatId&&addTrackRow}
     {!tracks.length&&<div className="timeline-empty"><AudioLines size={30}/><b>Your timeline is ready</b><span>Record a vocal or add a beat to begin.</span></div>}
     <div className="playhead-layer"><div ref={headRef} className="playhead"/></div>
    </div></div></div>
@@ -148,6 +151,7 @@ function effectGlyph(k:string){
 
 function EffectSheet({s}:{s:StudioState}){
  const t=s.currentTrack;
+ const tuneTimer=useRef<number|undefined>(undefined);
  return <Sheet title={t?.name||'No track selected'} eyebrow="Track processing" onClose={()=>s.setShowEffects(false)}
   actions={t&&<button type="button" className="btn subtle sm" onClick={()=>s.saveTrackSettings(t)}><Save size={14}/> Save</button>}>
   {!t?<div className="empty slim"><p>Record a vocal or add a beat, then select it to edit its mix and effects.</p></div>:<>
@@ -157,7 +161,8 @@ function EffectSheet({s}:{s:StudioState}){
     <Control label="Nudge (timing)" value={Math.round(t.offsetMs||0)} min={NUDGE_MIN} max={NUDGE_MAX} step={10} format={nudgeFmt} onChange={v=>s.updateTrack(t.id,x=>({...x,offsetMs:v}))}/>
    </div>
    <div className="tuning-settings">
-    <div className="tuning-head"><div><b>Auto-tune key settings</b><small>Set the musical key and scale used as your tuning reference</small></div><div className="row gap-8"><button type="button" className="btn primary sm" onClick={()=>void s.autoTune(t.effects.pitch.strength??72)}><Sparkles size={14}/> Apply Auto Tune</button><button type="button" className="btn subtle sm" onClick={()=>s.setShowTuneSettings(v=>!v)}><Settings2 size={15}/>{s.showTuneSettings?'Hide':'Settings'}</button></div></div>
+    <div className="tuning-head"><div><b>Auto Tune</b><small>Drag to set how strongly notes are pulled into the key</small></div><button type="button" className="btn subtle sm" onClick={()=>s.setShowTuneSettings(v=>!v)}><Settings2 size={15}/>{s.showTuneSettings?'Hide':'Key'}</button></div>
+    <Control label="Auto Tune strength" value={t.effects.pitch.strength??0} min={0} max={100} format={v=>v===0?'Off':`${v}%`} onChange={v=>{s.updateTrack(t.id,x=>({...x,effects:{...x.effects,pitch:{...x.effects.pitch,strength:v}}}));window.clearTimeout(tuneTimer.current);tuneTimer.current=window.setTimeout(()=>void s.autoTune(v),450)}}/>
     {s.showTuneSettings&&<div className="tuning-selects"><Picker label="Key" value={s.musicalKey} options={['C','C♯','D','D♯','E','F','F♯','G','G♯','A','A♯','B']} onChange={s.setMusicalKey}/><Picker label="Scale" value={s.musicalScale} options={['Major','Minor','Harmonic Minor','Pentatonic Major','Pentatonic Minor']} onChange={v=>s.setMusicalScale(v as any)}/></div>}
    </div>
    <nav className="fx-tabs" aria-label="Effect categories">{FX_CATEGORIES.map(c=><button type="button" key={c.id} className={`${categoryOf(s.effectTab)===c.id?'chosen':''}`} aria-pressed={categoryOf(s.effectTab)===c.id} onClick={()=>s.setEffectTab(c.id==='fx'?(categoryOf(s.effectTab)==='fx'?s.effectTab:'pitch'):c.id as EffectKey)}>{c.label}</button>)}</nav>
@@ -184,7 +189,6 @@ function EffectPanel({effect,state,onChange,onReset,onPreview,previewing=false}:
   <div className="chips">{EFFECT_PRESETS[effect].map(name=><button type="button" key={name} className={state.preset===name?'selected':''} onClick={()=>onChange({preset:name,enabled:true,amount:PRESET_AMOUNT[name]??state.amount})}>{name}</button>)}</div>
   {effect==='pitch'?<>
    <Control label="Pitch shift" value={state.amount} format={pitchFmt} onChange={v=>onChange({amount:v,enabled:true})}/>
-   <Control label="Correction amount" value={state.strength??70} onChange={v=>onChange({strength:v,enabled:true})}/>
    <Control label="Retune speed" value={state.retuneSpeedMs??55} min={5} max={500} step={5} format={v=>v<=20?`${v} ms · Fast`:`${v} ms · Smooth`} onChange={v=>onChange({retuneSpeedMs:v,enabled:true})}/>
   </>:<Control label={AMOUNT_LABEL[effect]} value={state.amount} onChange={v=>onChange({amount:v,enabled:true})}/>}
   {effect==='echo'&&<>
@@ -192,7 +196,7 @@ function EffectPanel({effect,state,onChange,onReset,onPreview,previewing=false}:
    <Control label="Feedback" value={state.feedback??32} onChange={v=>onChange({feedback:v,enabled:true})}/>
   </>}
   {effect!=='pitch'&&<Control label="Wet / dry mix" value={state.mix} onChange={v=>onChange({mix:v,enabled:true})}/>}
-  <p className="hint">{effect==='pitch'?'Auto Tune uses YIN pitch detection and pitch-synchronous formant-aware grain processing off the UI thread. It leaves unvoiced consonants and uncertain frames largely untouched. Choose a key and scale, set correction amount and retune speed, then Apply Auto Tune to render the correction into this recording.':'Preview the selected track with the current settings. The effect stays open while you listen.'}</p>
+  <p className="hint">{effect==='pitch'?'Auto Tune uses YIN pitch detection and pitch-synchronous formant-aware grain processing off the UI thread. It leaves unvoiced consonants and uncertain frames largely untouched. Set the strength with the Auto Tune slider (0 restores the original take), choose a key and scale, and adjust retune speed.':'Preview the selected track with the current settings. The effect stays open while you listen.'}</p>
  </article>;
 }
 
