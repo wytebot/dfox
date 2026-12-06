@@ -1,7 +1,7 @@
 import {useCallback,useEffect,useMemo,useRef,useState} from 'react';
 import {watchUser,googleSignIn,googleSignOut,type DfoxUser} from './firebase';
 import JSZip from 'jszip';
-import {AudioStudio,Track,AudioClip,defaultEffects,beatEffects,isEmptyTrack,presets,audioBufferToWavAsync,EffectKey,EffectState,renderHarmonyStackAsync,autoTuneBuffer,fadeBuffer,denoiseBuffer,cleanVoiceBuffer,trackRate,trackClips} from './audio';
+import {AudioStudio,Track,AudioClip,defaultEffects,beatEffects,isEmptyTrack,presets,audioBufferToWavAsync,EffectKey,EffectState,renderHarmonyStackAsync,autoTuneBuffer,limitBuffer,voiceOnsetSeconds,sliceFrom,trackSpan,fadeBuffer,denoiseBuffer,cleanVoiceBuffer,trackRate,trackClips} from './audio';
 import {saveProjectLocal,loadProjectsLocal,deleteProjectLocal} from './storage';
 import {Project,Screen,TrackSettings,TRACK_COLORS,tips,uid,safeName,downloadBlob,EFFECT_NAMES,CHOIR_SPEC,GENRE_EQ,GENRE_REVERB,GENRE_ECHO,GENRE_COMP} from './lib';
 
@@ -212,6 +212,7 @@ export function useStudio(){
   if(engine.recording||recording){engine.stopRecord();engine.stop();setRecording(false);setPlaying(false);setPreviewTrackId(null);return}
   if(!project)return;
   const takeId=uid();
+  const recFrom=engine.headSec>.05?engine.headSec:0;engine.recordFrom=recFrom;
   setPreviewTrackId(null);
   const backing=tracksRef.current.map(t=>({...t,solo:false}));
   try{
@@ -221,10 +222,11 @@ export function useStudio(){
    // Load the recorder worklet now so the mic starts the instant the beat does (no late start, no drift).
    await engine.prepareRecorder();
    if(backing.length){
-    const ok=await engine.play(backing,()=>setPlaying(false));setPlaying(ok);
+    const ok=await engine.play(backing,()=>setPlaying(false),recFrom);setPlaying(ok);
     if(!ok)notify('Beat not playing: unmute your beat track (and clear solo) to hear it while recording.');
     else if(engine.ctx.state!=='running'){await engine.ctx.resume().catch(()=>{})}
    }
+   engine.onClip=()=>notify('Mic is clipping: move back from the mic or lower your input volume');
    await engine.record(async rawBuffer=>{
     try{
      // Loudness-first input stage: clean up the noise floor, bring the voice to a strong level, then soft-limit peaks.
@@ -235,19 +237,24 @@ export function useStudio(){
      const ref=cleaned.getChannelData(0),win=Math.max(256,Math.floor(cleaned.sampleRate*.02));let loud=0,loudN=0,all=0;
      for(let o=0;o+win<=ref.length;o+=win){let e=0;for(let i=o;i<o+win;i++)e+=ref[i]*ref[i];e/=win;all+=e;if(e>0.00002){loud+=e;loudN++}}
      const frames=Math.max(1,Math.floor(ref.length/win)),rms=Math.sqrt(loudN?loud/loudN:all/frames);
-     const gain=rms>0?Math.min(12,.2/rms):1;
-     const soft=(x:number)=>{const a=Math.abs(x);return a<.7?x:Math.sign(x)*(.7+.29*Math.tanh((a-.7)/.29))};
-     for(let c=0;c<cleaned.numberOfChannels;c++){const src=cleaned.getChannelData(c),dst=boosted.getChannelData(c);for(let i=0;i<src.length;i++)dst[i]=soft(src[i]*gain)}
+     const gain=rms>0?Math.min(8,.2/rms):1;
+     for(let c=0;c<cleaned.numberOfChannels;c++){const src=cleaned.getChannelData(c),dst=boosted.getChannelData(c);for(let i=0;i<src.length;i++)dst[i]=src[i]*gain}
+     // Smooth look-ahead limiting instead of waveshaping: loud notes are turned down, never clipped or distorted.
+     const limited=limitBuffer(engine.ctx,boosted,.89);
+     // Bring the voice close to the beat: drop the dead air before the first word, keeping a short natural lead-in.
+     // Recording from the playhead keeps that exact position; only a take from the very start is pulled up to the beat.
+     const cutAt=recFrom>0?0:Math.max(0,voiceOnsetSeconds(limited)-.25);
+     const safe=cutAt>.3?sliceFrom(engine.ctx,limited,cutAt):limited;
      // Apply gentle, key-aware note correction on the worker after the take is complete.
-     const tuned=await autoTuneBuffer(engine.ctx,boosted,musicalKey.replace('♯','#'),musicalScale,62,80);
+     const tuned=limitBuffer(engine.ctx,await autoTuneBuffer(engine.ctx,safe,musicalKey.replace('♯','#'),musicalScale,62,80),.89);
      const target=armedTrackId?tracksRef.current.find(x=>x.id===armedTrackId&&isEmptyTrack(x)):undefined;
      if(target){
-      updateTrack(target.id,t=>({...t,buffer:tuned,clips:[{id:uid(),buffer:tuned,offsetMs:0,dry:boosted}],offsetMs:0,effects:{...t.effects,pitch:{...t.effects.pitch,strength:62}}}));
+      updateTrack(target.id,t=>({...t,buffer:tuned,clips:[{id:uid(),buffer:tuned,offsetMs:recFrom*1000,dry:safe}],offsetMs:recFrom*1000,effects:{...t.effects,pitch:{...t.effects.pitch,strength:62}}}));
       setSelected(target.id);
      }else{
       const n=tracksRef.current.filter(x=>x.kind==='vocal').length+1;
       const vocal=makeTrack(`Voice ${n}`,'vocal',tuned,TRACK_COLORS[(n-1)%TRACK_COLORS.length],takeId);
-      vocal.clips=[{id:uid(),buffer:tuned,offsetMs:0,dry:boosted}];
+      vocal.clips=[{id:uid(),buffer:tuned,offsetMs:recFrom*1000,dry:safe}];vocal.offsetMs=recFrom*1000;
       vocal.effects.pitch={...vocal.effects.pitch,strength:62};
       updateProject(p=>({...p,tracks:[vocal,...p.tracks]}));
       setSelected(takeId);
@@ -275,7 +282,8 @@ export function useStudio(){
   setPreviewTrackId(null);
   if(engine.playing){engine.stop();setPlaying(false);return}
   if(!project?.tracks.length){notify('Record a vocal or add a beat first');return}
-  const ok=await engine.play(project.tracks,()=>setPlaying(false));
+  const from=engine.headSec>=Math.max(0,...project.tracks.map(t=>trackSpan(t).end))-.05?0:engine.headSec;
+  const ok=await engine.play(project.tracks,()=>setPlaying(false),from);
   setPlaying(ok);if(!ok)notify('Nothing to play. Unmute a track or clear solo.');
  };
  const toggleMonitor=async()=>{
@@ -359,7 +367,7 @@ export function useStudio(){
   updateProject(p=>{const at=afterId?p.tracks.findIndex(x=>x.id===afterId):-1;const arr=[...p.tracks];arr.splice(at>=0?at+1:arr.length,0,c);return{...p,tracks:arr}});setSelected(c.id);notify('Track pasted');
  };
  const copyClip=(trackId:string,clipId?:string)=>{const t=tracksRef.current.find(x=>x.id===trackId);if(!t)return;const c=trackClips(t).find(x=>x.id===clipId)||trackClips(t)[0];if(!c)return;setClipClipboard({...c,id:uid(),effects:c.effects?clone(c.effects):undefined});notify('Clip copied. Paste it into a track at the playhead position.')};
- const pasteClip=(trackId:string,atSeconds=engine.position())=>{if(!clipClipboard){notify('Copy a clip first');return}const c:AudioClip={...clipClipboard,id:uid(),offsetMs:Math.max(0,atSeconds)*1000,effects:clipClipboard.effects?clone(clipClipboard.effects):undefined};updateTrack(trackId,t=>{const clips=[...trackClips(t),c].sort((a,b)=>a.offsetMs-b.offsetMs);return{...t,buffer:clips[0].buffer,clips,offsetMs:clips[0].offsetMs}});notify('Clip pasted at the playhead')};
+ const pasteClip=(trackId:string,atSeconds=engine.cursor())=>{if(!clipClipboard){notify('Copy a clip first');return}const c:AudioClip={...clipClipboard,id:uid(),offsetMs:Math.max(0,atSeconds)*1000,effects:clipClipboard.effects?clone(clipClipboard.effects):undefined};updateTrack(trackId,t=>{const clips=[...trackClips(t),c].sort((a,b)=>a.offsetMs-b.offsetMs);return{...t,buffer:clips[0].buffer,clips,offsetMs:clips[0].offsetMs}});notify('Clip pasted at the playhead')};
  const deleteClip=(trackId:string,clipId?:string)=>{const t=tracksRef.current.find(x=>x.id===trackId);if(!t)return;const targetId=clipId||trackClips(t)[0]?.id;const next=trackClips(t).filter(c=>c.id!==targetId);if(next.length===trackClips(t).length)return;if(!next.length){updateProject(p=>({...p,tracks:p.tracks.filter(x=>x.id!==trackId)}));if(selected===trackId)setSelected(null);notify('Last clip deleted; empty track removed');return}updateTrack(trackId,x=>({...x,buffer:next[0].buffer,clips:next,offsetMs:next[0].offsetMs}));notify('Clip deleted')};
  const moveTrack=(id:string,delta:number)=>updateProject(p=>{const a=[...p.tracks],i=a.findIndex(x=>x.id===id),j=Math.max(0,Math.min(a.length-1,i+delta));if(i<0||i===j)return p;const [v]=a.splice(i,1);a.splice(j,0,v);return{...p,tracks:a}});
  const reorderTrack=(sourceId:string,targetId:string)=>updateProject(p=>{const a=[...p.tracks],i=a.findIndex(x=>x.id===sourceId),j=a.findIndex(x=>x.id===targetId);if(i<0||j<0||i===j)return p;const [v]=a.splice(i,1);a.splice(j,0,v);return{...p,tracks:a}});
@@ -380,7 +388,7 @@ export function useStudio(){
  const splitTrack=(t:Track,atSeconds?:number,clipId?:string)=>{
   const clips=trackClips(t),target=clips.find(c=>c.id===clipId)||clips[0];if(!target)return;
   const rate=trackRate({...t,pitchSemitones:target.pitchSemitones??t.pitchSemitones,effects:target.effects||t.effects}),src=target.buffer;
-  const splitAt=atSeconds??(engine.playing?engine.position():(target.offsetMs/1000+src.duration/(2*rate))),localSeconds=Math.max(0,splitAt-target.offsetMs/1000),cut=Math.max(1,Math.min(src.length-1,Math.floor(localSeconds*src.sampleRate*rate)));
+  const head=engine.cursor(),inside=head>target.offsetMs/1000+.02&&head<target.offsetMs/1000+src.duration/rate-.02,splitAt=atSeconds??(inside?head:(target.offsetMs/1000+src.duration/(2*rate))),localSeconds=Math.max(0,splitAt-target.offsetMs/1000),cut=Math.max(1,Math.min(src.length-1,Math.floor(localSeconds*src.sampleRate*rate)));
   if(src.length<2||cut<=0||cut>=src.length){notify('Place the playhead inside the selected clip to split it');return}
   const makePart=(from:number,to:number)=>{const b=engine.ctx.createBuffer(src.numberOfChannels,to-from,src.sampleRate);for(let c=0;c<src.numberOfChannels;c++)b.getChannelData(c).set(src.getChannelData(c).subarray(from,to));return b};
   const first:AudioClip={...target,id:uid(),buffer:makePart(0,cut)},second:AudioClip={...target,id:uid(),buffer:makePart(cut,src.length),offsetMs:target.offsetMs+(cut/src.sampleRate/rate)*1000};
@@ -405,9 +413,20 @@ export function useStudio(){
  const findClip=(trackId:string,clipId:string)=>{const t=tracksRef.current.find(x=>x.id===trackId);return t?trackClips(t).find(c=>c.id===clipId):undefined};
  const shiftClip=(trackId:string,clipId:string,deltaMs:number)=>{patchClip(trackId,clipId,c=>({...c,offsetMs:Math.max(-1000,Math.min(600000,c.offsetMs+deltaMs))}));notify(deltaMs===0?'Clip timing unchanged':`Clip shifted ${deltaMs>0?'later':'earlier'} by ${Math.abs(Math.round(deltaMs))} ms`)};
  const fadeClip=(trackId:string,clipId:string,fadeIn:number,fadeOut:number)=>{const c=findClip(trackId,clipId);if(!c)return;if(fadeIn<=0&&fadeOut<=0){notify('Set a fade length first');return}try{const b=fadeBuffer(engine.ctx,c.buffer,fadeIn,fadeOut);patchClip(trackId,clipId,x=>({...x,buffer:b}));notify('Fade applied to clip')}catch{notify('Could not apply the fade')}};
- const denoiseClip=async(trackId:string,clipId:string)=>{const c=findClip(trackId,clipId);if(!c)return;notify('Reducing background noise…');try{const b=await denoiseBuffer(engine.ctx,c.buffer,.65);patchClip(trackId,clipId,x=>x.buffer===c.buffer?{...x,buffer:b}:x);notify('Noise reduced on this clip')}catch{notify('Could not denoise this clip on this device')}};
+ const denoiseClip=async(trackId:string,clipId:string,strength=.65)=>{const c=findClip(trackId,clipId);if(!c)return;notify('Reducing background noise…');try{const b=await denoiseBuffer(engine.ctx,c.buffer,Math.max(.05,Math.min(1,strength)));patchClip(trackId,clipId,x=>x.buffer===c.buffer?{...x,buffer:b}:x);notify('Noise reduced on this clip')}catch{notify('Could not denoise this clip on this device')}};
+ // Removes the silence before the first word of a track's first clip and moves that clip to the start of the timeline.
+ const bringToBeatStart=(trackId:string)=>{
+  const t=tracksRef.current.find(x=>x.id===trackId);if(!t)return;
+  const first=[...trackClips(t)].sort((a,b)=>a.offsetMs-b.offsetMs)[0];if(!first)return;
+  const cutAt=Math.max(0,voiceOnsetSeconds(first.buffer)-.25);
+  const shift=first.offsetMs;
+  if(cutAt<.05&&shift<50){notify('This track already starts at the beat');return}
+  patchClip(trackId,first.id,c=>({...c,buffer:cutAt>.05?sliceFrom(engine.ctx,c.buffer,cutAt):c.buffer,dry:c.dry&&cutAt>.05?sliceFrom(engine.ctx,c.dry,cutAt):c.dry,offsetMs:0}));
+  notify('Moved to the start of the beat · Undo to put it back');
+ };
  const trackActions=(t:Track,clipId?:string)=>setModal({kind:'actions',title:t.name,items:[
   {label:'Volume & FX controls',run:()=>{setSelected(t.id);setShowEffects(true)}},
+  {label:'Bring to beat start',disabled:t.kind==='beat',run:()=>bringToBeatStart(t.id)},
   {label:'Split selected clip',run:()=>splitTrack(t,undefined,clipId)},
   {label:'Delete selected clip',danger:true,run:()=>deleteClip(t.id,clipId)},
   {label:mergeSelection.includes(t.id)?'Remove from merge selection':'Select for merge',run:()=>{toggleMergeSelection(t);notify(mergeSelection.includes(t.id)?'Track removed from merge selection':'Track selected for merging')}},

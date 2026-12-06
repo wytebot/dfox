@@ -534,3 +534,20 @@ button,[role="button"],input[type="range"]{touch-action:manipulation}input,texta
 .clip-menu button svg{width:16px;height:16px}
 
 .tune-styles{margin:8px 0 4px}
+
+/* Fixed centre playhead: tracks scroll under the white line; the line marks the play / record / split position. */
+.timeline{position:relative}
+.playhead-fixed{position:absolute;top:0;bottom:0;left:calc(var(--info-w) + var(--lead,150px));width:2px;margin-left:-1px;background:#fff;box-shadow:0 0 5px #fffa;pointer-events:none;z-index:9}
+.track-row{grid-template-columns:var(--info-w) calc(var(--timeline-width) + var(--lead,0px))}
+.track-lane{width:calc(var(--timeline-width) + var(--lead,0px))}
+.ruler-scale{margin-left:var(--lead,0px)}
+.studio .timeline .track-info{position:sticky;left:0;z-index:6;background:#000}
+.studio .timeline .ruler-spacer{position:sticky;left:0;z-index:6;background:#000}
+.add-layer-row{width:calc(124px + var(--timeline-width) + var(--lead,0px))}
+
+/* Always-visible mute toggle on every track */
+.studio .timeline .track-info .track-mute{position:absolute;right:6px;bottom:6px;width:34px;height:34px;border-radius:50%;display:grid;place-items:center;background:rgba(255,255,255,.08);color:#e8e8ec;z-index:2;touch-action:manipulation}
+.studio .timeline .track-info .track-mute.on{background:#ff3b30;color:#fff}
+
+/* Tapping a clip only selects it and shows an Options chip; the menu opens when the chip (or the selected clip) is tapped */
+.clip-options-chip{position:absolute;top:2px;transform:translateX(-50%);z-index:7;display:flex;align-items:center;gap:4px;height:26px;padding:0 10px;border-radius:13px;background:#2f7bff;color:#fff;font-size:12px;font-weight:700;box-shadow:0 2px 8px #0008;touch-action:manipulation}
