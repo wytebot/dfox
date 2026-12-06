@@ -2,6 +2,11 @@ import {useCallback,useEffect,useMemo,useRef,useState} from 'react';
 import {watchUser,googleSignIn,googleSignOut,type DfoxUser} from './firebase';
 import JSZip from 'jszip';
 import {adaptiveClean,describeTake} from './voiceFeatures';
+import {applyChain,chainFor,DEFAULT_CHAIN_ID} from './autoChain';
+// Effects the user has changed by hand. Auto Balance never overwrites these.
+const ALL_FX=Object.keys(defaultEffects()) as EffectKey[];
+const addManual=(prev:EffectKey[]|undefined,keys:EffectKey[])=>[...new Set([...(prev??[]),...keys])];
+const changedFx=(a:Record<EffectKey,EffectState>,b:Record<EffectKey,EffectState>)=>ALL_FX.filter(k=>JSON.stringify(a[k])!==JSON.stringify(b[k]));
 import {analyseVoiceBuffer,matchedMicBuffer,RECORDING_DEFAULTS,blendBuffers,AudioStudio,Track,AudioClip,defaultEffects,beatEffects,isEmptyTrack,presets,audioBufferToWavAsync,EffectKey,EffectState,renderHarmonyStackAsync,autoTuneBuffer,limitBuffer,voiceOnsetSeconds,sliceFrom,trackSpan,fadeBuffer,denoiseBuffer,cleanVoiceBuffer,trackRate,trackClips,repairVoiceBuffer,activeLevel,spectralBrightness,detectKey,proPolishBuffer} from './audio';
 import {saveProjectLocal,loadProjectsLocal,deleteProjectLocal} from './storage';
 import {Project,Screen,TrackSettings,TRACK_COLORS,tips,uid,safeName,downloadBlob,EFFECT_NAMES,CHOIR_SPEC,GENRE_EQ,GENRE_REVERB,GENRE_ECHO,GENRE_COMP,GENRE_SAT,GENRE_LIMIT} from './lib';
@@ -336,22 +341,27 @@ export function useStudio(){
    let key=musicalKey,scale=musicalScale as string;
    if(beats.length){try{const k=detectKey(beats.reduce((a,b)=>b.buffer.length>a.buffer.length?b:a).buffer);key=k.key;scale=k.scale}catch{}}
    const TARGET=.13,patches=new Map<string,Partial<Track>>();
+   const chain=chainFor(DEFAULT_CHAIN_ID);
    for(const t of vox){
     const clips:AudioClip[]=[];let lv=0,bright=0,n=0;
     for(const c of trackClips(t)){
      let original=c.dry;
      if(!original){try{original=fadeBuffer(engine.ctx,cleanVoiceBuffer(engine.ctx,await denoiseBuffer(engine.ctx,c.buffer,.5)),.008,.04)}catch{original=c.buffer}}
-     const tuned=proPolishBuffer(engine.ctx,limitBuffer(engine.ctx,await autoTuneBuffer(engine.ctx,original,key.replace('♯','#'),scale,100,8),.89),{clean:.6,power:.5,width:.5});
+     const tuneWet=await autoTuneBuffer(engine.ctx,original,key.replace('♯','#'),scale,100,chain.retuneMs);
+     const tuned=proPolishBuffer(engine.ctx,limitBuffer(engine.ctx,blendBuffers(engine.ctx,original,tuneWet,chain.tuneMix),.89),{clean:.6,power:.5,width:.5});
      clips.push({...c,buffer:tuned,dry:original});lv+=activeLevel(tuned);bright+=spectralBrightness(tuned);n++;
     }
     lv/=Math.max(1,n);bright/=Math.max(1,n);
     const eqAmt=Math.round(Math.max(44,Math.min(74,58+(.08-bright)*140))),deAmt=bright>.14?58:bright<.05?32:45;
     const fx=clone(t.effects);
-    fx.highpass={...fx.highpass,enabled:true};fx.gate={...fx.gate,enabled:true};
-    fx.eq={...fx.eq,enabled:true,amount:eqAmt};fx.deesser={...fx.deesser,enabled:true,amount:deAmt};
-    fx.compressor={...fx.compressor,enabled:true,amount:Math.max(fx.compressor.amount,78)};fx.limiter={...fx.limiter,enabled:true};
-    fx.pitch={...fx.pitch,strength:100,retuneSpeedMs:8};fx.bass={...fx.bass,enabled:true,amount:Math.max(fx.bass.amount,58),mix:Math.max(fx.bass.mix,70)};fx.stereo={...fx.stereo,enabled:true,amount:Math.max(fx.stereo.amount,70),mix:Math.max(fx.stereo.mix,60)};
-    patches.set(t.id,{buffer:clips[0].buffer,clips,offsetMs:clips[0].offsetMs,fxPresets:undefined,fxBase:undefined,effects:fx,volume:lv>0?Math.max(.6,Math.min(2,TARGET/lv)):t.volume,pan:0,muted:false});
+    const manual=t.manualFx??[],auto=(k:EffectKey)=>!manual.includes(k);
+    if(auto('gate'))fx.gate={...fx.gate,enabled:true};
+    if(auto('limiter'))fx.limiter={...fx.limiter,enabled:true};
+    if(auto('pitch'))fx.pitch={...fx.pitch,strength:100,retuneSpeedMs:chain.retuneMs};
+    if(auto('bass'))fx.bass={...fx.bass,enabled:true,amount:Math.max(fx.bass.amount,58),mix:Math.max(fx.bass.mix,70)};
+    // The chain fills in every effect the user has not changed by hand. Brightness nudges EQ and de-essing around the chain values.
+    const fxFinal=applyChain(fx,chain,manual,{eq:eqAmt-58,deesser:deAmt-45});
+    patches.set(t.id,{buffer:clips[0].buffer,clips,offsetMs:clips[0].offsetMs,fxPresets:undefined,fxBase:undefined,effects:fxFinal,volume:lv>0?Math.max(.6,Math.min(2,TARGET/lv)):t.volume,pan:0,muted:false});
    }
    for(const [i,t] of choirs.entries()){
     const lc=trackClips(t).reduce((a,c)=>a+activeLevel(c.buffer),0)/Math.max(1,trackClips(t).length);
@@ -433,7 +443,7 @@ export function useStudio(){
  const onFilePicked=(f?:File)=>{if(!f)return;if(f.name.toLowerCase().endsWith('.dfox'))void importProject(f);else void importFile(f)};
 
  // ---------- editing ----------
- const setFx=(key:EffectKey,patch:Partial<EffectState>)=>{if(currentTrack)updateTrack(currentTrack.id,t=>({...t,effects:{...t.effects,[key]:{...t.effects[key],...patch}}}))};
+ const setFx=(key:EffectKey,patch:Partial<EffectState>)=>{if(currentTrack)updateTrack(currentTrack.id,t=>({...t,effects:{...t.effects,[key]:{...t.effects[key],...patch}},manualFx:addManual(t.manualFx,[key])}))};
  const removeTrack=(t:Track)=>setModal({kind:'confirm',title:'Remove track?',body:`“${t.name}” will be removed from this project.`,confirmLabel:'Remove',danger:true,onConfirm:()=>{
   updateProject(p=>({...p,tracks:p.tracks.filter(x=>x.id!==t.id),savedSettings:(p.savedSettings||[]).filter(x=>x.trackId!==t.id)}));
   if(selected===t.id)setSelected(null);
@@ -549,7 +559,7 @@ export function useStudio(){
   updateTrack(track.id,t=>{
    const base=t.fxBase??t.effects;
    const list=[...(t.fxPresets??[]).filter(n=>n!==preset.name),preset.name];
-   return{...t,fxBase:base,fxPresets:list,effects:rebuildFx(base,list)};
+   const next=rebuildFx(base,list);return{...t,fxBase:base,fxPresets:list,effects:next,manualFx:addManual(t.manualFx,changedFx(t.effects,next))};
   });
   notify(`${preset.name} added to ${track.name}`);
  };
@@ -558,7 +568,8 @@ export function useStudio(){
    if(!t.fxPresets?.includes(name))return t;
    const base=t.fxBase??t.effects;
    const list=t.fxPresets.filter(n=>n!==name);
-   return list.length?{...t,fxPresets:list,effects:rebuildFx(base,list)}:{...t,fxPresets:undefined,fxBase:undefined,effects:base};
+   if(!list.length)return{...t,fxPresets:undefined,fxBase:undefined,effects:base,manualFx:addManual(t.manualFx,changedFx(t.effects,base))};
+   const next=rebuildFx(base,list);return{...t,fxPresets:list,effects:next,manualFx:addManual(t.manualFx,changedFx(t.effects,next))};
   });
   notify(`${name} removed`);
  };
@@ -567,14 +578,14 @@ export function useStudio(){
  const removeEffects=(keys:EffectKey[],track:Track|null=currentTrack)=>{
   if(!track||!keys.length)return;
   const off=(e:Record<EffectKey,EffectState>)=>{const n={...e};for(const k of keys)n[k]={...n[k],enabled:false};return n};
-  updateTrack(track.id,t=>({...t,effects:off(t.effects),fxBase:t.fxBase?off(t.fxBase):undefined}));
+  updateTrack(track.id,t=>({...t,effects:off(t.effects),fxBase:t.fxBase?off(t.fxBase):undefined,manualFx:addManual(t.manualFx,keys)}));
   notify(keys.length===1?'Effect removed':`${keys.length} effects removed`);
  };
  /** Switches one effect on with its defaults. Callers check for duplicates first. */
  const addEffect=(key:EffectKey,track:Track|null=currentTrack)=>{
   if(!track)return;
   const on={...defaultEffects()[key],enabled:true};
-  updateTrack(track.id,t=>({...t,effects:{...t.effects,[key]:on},fxBase:t.fxBase?{...t.fxBase,[key]:on}:undefined}));
+  updateTrack(track.id,t=>({...t,effects:{...t.effects,[key]:on},fxBase:t.fxBase?{...t.fxBase,[key]:on}:undefined,manualFx:addManual(t.manualFx,[key])}));
  };
  const calibrateTiming=async()=>{
   if(engine.recording||engine.playing){notify('Stop playback first');return}
