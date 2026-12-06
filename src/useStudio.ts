@@ -201,7 +201,7 @@ export function useStudio(){
   notify(`${s.trackName} settings restored`);
  };
  const deleteSavedSettings=(id:string)=>updateProject(p=>({...p,savedSettings:(p.savedSettings||[]).filter(x=>x.id!==id)}));
- const resetTrackSettings=(trackId:string)=>updateTrack(trackId,t=>({...t,volume:1,pan:0,muted:false,solo:false,pitchSemitones:0,offsetMs:0,effects:t.kind==='beat'?beatEffects():defaultEffects()}));
+ const resetTrackSettings=(trackId:string)=>updateTrack(trackId,t=>({...t,volume:1,pan:0,muted:false,solo:false,pitchSemitones:0,offsetMs:0,fxPresets:undefined,fxBase:undefined,effects:t.kind==='beat'?beatEffects():defaultEffects()}));
  const resetAllTracks=()=>{
   if(!project?.tracks.length)return;
   setModal({kind:'confirm',title:'Reset all tracks?',body:'Every track in this project returns to default volume, pan, nudge and effects. Saved settings are kept so you can restore them.',confirmLabel:'Reset',danger:true,onConfirm:()=>{project.tracks.forEach(t=>resetTrackSettings(t.id));notify('All tracks reset to defaults')}});
@@ -322,7 +322,7 @@ export function useStudio(){
     for(const c of trackClips(t)){
      let original=c.dry;
      if(!original){try{original=fadeBuffer(engine.ctx,cleanVoiceBuffer(engine.ctx,await denoiseBuffer(engine.ctx,c.buffer,.5)),.008,.04)}catch{original=c.buffer}}
-     const tuned=proPolishBuffer(engine.ctx,limitBuffer(engine.ctx,await autoTuneBuffer(engine.ctx,original,key.replace('♯','#'),scale,85,20),.89),{clean:.6,power:.5,width:.5});
+     const tuned=proPolishBuffer(engine.ctx,limitBuffer(engine.ctx,await autoTuneBuffer(engine.ctx,original,key.replace('♯','#'),scale,100,8),.89),{clean:.6,power:.5,width:.5});
      clips.push({...c,buffer:tuned,dry:original});lv+=activeLevel(tuned);bright+=spectralBrightness(tuned);n++;
     }
     lv/=Math.max(1,n);bright/=Math.max(1,n);
@@ -330,9 +330,9 @@ export function useStudio(){
     const fx=clone(t.effects);
     fx.highpass={...fx.highpass,enabled:true};fx.gate={...fx.gate,enabled:true};
     fx.eq={...fx.eq,enabled:true,amount:eqAmt};fx.deesser={...fx.deesser,enabled:true,amount:deAmt};
-    fx.compressor={...fx.compressor,enabled:true,amount:Math.max(fx.compressor.amount,55)};fx.limiter={...fx.limiter,enabled:true};
-    fx.pitch={...fx.pitch,strength:85,retuneSpeedMs:20};fx.bass={...fx.bass,enabled:true,amount:Math.max(fx.bass.amount,42),mix:Math.max(fx.bass.mix,55)};
-    patches.set(t.id,{buffer:clips[0].buffer,clips,offsetMs:clips[0].offsetMs,effects:fx,volume:lv>0?Math.max(.6,Math.min(2,TARGET/lv)):t.volume,pan:0,muted:false});
+    fx.compressor={...fx.compressor,enabled:true,amount:Math.max(fx.compressor.amount,78)};fx.limiter={...fx.limiter,enabled:true};
+    fx.pitch={...fx.pitch,strength:100,retuneSpeedMs:8};fx.bass={...fx.bass,enabled:true,amount:Math.max(fx.bass.amount,58),mix:Math.max(fx.bass.mix,70)};fx.stereo={...fx.stereo,enabled:true,amount:Math.max(fx.stereo.amount,70),mix:Math.max(fx.stereo.mix,60)};
+    patches.set(t.id,{buffer:clips[0].buffer,clips,offsetMs:clips[0].offsetMs,fxPresets:undefined,fxBase:undefined,effects:fx,volume:lv>0?Math.max(.6,Math.min(2,TARGET/lv)):t.volume,pan:0,muted:false});
    }
    for(const [i,t] of choirs.entries()){
     const lc=trackClips(t).reduce((a,c)=>a+activeLevel(c.buffer),0)/Math.max(1,trackClips(t).length);
@@ -505,26 +505,45 @@ export function useStudio(){
  const previewTrack=async(t:Track)=>{if(engine.playing){engine.stop();setPlaying(false);setPreviewTrackId(null)}else{setPreviewTrackId(t.id);const ok=await engine.play([t],()=>{setPlaying(false);setPreviewTrackId(null)});setPlaying(ok);if(!ok){setPreviewTrackId(null);notify('Track preview is muted or empty')}}};
  const setMusicalKey=(musicalKey:string)=>updateProject(p=>({...p,musicalKey}));
  const setMusicalScale=(musicalScale:Project['musicalScale'])=>updateProject(p=>({...p,musicalScale}));
- const applyPreset=(preset:PresetDef,track:Track|null=currentTrack)=>{
+ /** Pure: the effect state a preset produces on top of `base`. */
+ const presetEffects=(base:Record<EffectKey,EffectState>,preset:PresetDef):Record<EffectKey,EffectState>=>{
+  const effects={...base},g=preset.genre;
+  // Stronger, audible presets: every preset also rebuilds the professional base chain, so switching presets really changes the sound.
+  const v={highpass:34,deesser:42,saturation:20,limiter:42,...preset.values} as Record<string,number>;
+  for(const [k,raw] of Object.entries(v) as [EffectKey,number][]){
+   const prev=effects[k];
+   // boost the preset's own numbers a little so differences between presets are obvious
+   const n=['compressor','eq','bass','saturation','deesser'].includes(k)&&raw>0?Math.min(95,Math.round(raw*1.18)):raw;
+   const name=k==='eq'?(GENRE_EQ[g]??'Vocal clarity'):k==='reverb'?(GENRE_REVERB[g]??'Small club'):k==='echo'?(GENRE_ECHO[g]??'Slapback'):k==='compressor'?(GENRE_COMP[g]??'Vocal'):k==='saturation'?(GENRE_SAT[g]??'Warm tape'):k==='limiter'?(GENRE_LIMIT[g]??'Transparent peak'):prev.preset;
+   effects[k]={...prev,enabled:n>0,amount:n,mix:['reverb','echo','chorus','stereo','saturation'].includes(k)?Math.min(70,Math.max(14,Math.round(n*(k==='saturation'?1.3:1.25)+6))):100,preset:name};
+  }
+  // effects the preset does not mention are tidied so presets do not inherit leftovers from a previous one
+  for(const k of ['chorus','stereo','echo','reverb','bass'] as EffectKey[])if(!(k in v))effects[k]={...effects[k],enabled:false};
+  return effects;
+ };
+ /** Effects for a track: its base with every listed preset applied in order. */
+ const rebuildFx=(base:Record<EffectKey,EffectState>,names:string[])=>names.reduce((eff,name)=>{const p=presets.find(x=>x.name===name);return p?presetEffects(eff,p):eff},base);
+ /** Adds a preset to a voice track. The track's own settings (from Auto Balance or manual edits) are kept as the base, so removing a preset returns to them. */
+ const addFxPreset=(preset:PresetDef,track:Track|null=currentTrack)=>{
   if(!track)return;
   if(track.kind==='beat'){notify('Voice presets are for voice tracks, not the beat');return}
   updateTrack(track.id,t=>{
-   const effects={...t.effects},g=preset.genre;
-   // Stronger, audible presets: every preset also rebuilds the professional base chain, so switching presets really changes the sound.
-   const v={highpass:34,deesser:42,saturation:20,limiter:42,...preset.values} as Record<string,number>;
-   for(const [k,raw] of Object.entries(v) as [EffectKey,number][]){
-    const prev=effects[k];
-    // boost the preset's own numbers a little so differences between presets are obvious
-    const n=['compressor','eq','bass','saturation','deesser'].includes(k)&&raw>0?Math.min(95,Math.round(raw*1.18)):raw;
-    const name=k==='eq'?(GENRE_EQ[g]??'Vocal clarity'):k==='reverb'?(GENRE_REVERB[g]??'Small club'):k==='echo'?(GENRE_ECHO[g]??'Slapback'):k==='compressor'?(GENRE_COMP[g]??'Vocal'):k==='saturation'?(GENRE_SAT[g]??'Warm tape'):k==='limiter'?(GENRE_LIMIT[g]??'Transparent peak'):prev.preset;
-    effects[k]={...prev,enabled:n>0,amount:n,mix:['reverb','echo','chorus','stereo','saturation'].includes(k)?Math.min(70,Math.max(14,Math.round(n*(k==='saturation'?1.3:1.25)+6))):100,preset:name};
-   }
-   // effects the preset does not mention are tidied so presets do not inherit leftovers from a previous one
-   for(const k of ['chorus','stereo','echo','reverb','bass'] as EffectKey[])if(!(k in v))effects[k]={...effects[k],enabled:false};
-   return{...t,effects};
+   const base=t.fxBase??t.effects;
+   const list=[...(t.fxPresets??[]).filter(n=>n!==preset.name),preset.name];
+   return{...t,fxBase:base,fxPresets:list,effects:rebuildFx(base,list)};
   });
-  notify(`${preset.name} applied to ${track.name}`);
+  notify(`${preset.name} added to ${track.name}`);
  };
+ const removeFxPreset=(name:string,trackId:string)=>{
+  updateTrack(trackId,t=>{
+   if(!t.fxPresets?.includes(name))return t;
+   const base=t.fxBase??t.effects;
+   const list=t.fxPresets.filter(n=>n!==name);
+   return list.length?{...t,fxPresets:list,effects:rebuildFx(base,list)}:{...t,fxPresets:undefined,fxBase:undefined,effects:base};
+  });
+  notify(`${name} removed`);
+ };
+ const applyPreset=addFxPreset;
  const applyAudioEdit=(mode:'normalize'|'fade-in'|'fade-out')=>{
   if(!currentTrack){notify('Select a track first');return}
   const source=currentTrack.buffer;
@@ -606,6 +625,6 @@ export function useStudio(){
  return{engine,user,authReady,authBusy,isPro,setIsPro,signInGoogle,signOutGoogle,previewUrl,previewBlob,premiumUsage,previewMix,exportMix,discardPreview,projects,project,screen,setScreen,menu,setMenu,selected,setSelected,armedTrackId,setArmedTrackId,recording,playing,monitorOn,modal,setModal,toast,query,setQuery,effectTab,setEffectTab,
   showEffects,setShowEffects,previewTrackId,showChoir,setShowChoir,showSearch,setShowSearch,showTuneSettings,setShowTuneSettings,musicalKey,musicalScale,setMusicalKey,setMusicalScale,loaded,fileRef,currentTrack,notify,run,showLegal,
   newProject,openProject,goLibrary,renameProject,deleteProject,projectActions,saveTrackSettings,saveAllSettings,restoreTrackSettings,deleteSavedSettings,resetTrackSettings,resetAllTracks,
-  toggleRecord,addVoiceTrack,addLayer,togglePlay,playFromStart,autoBalance,toggleMonitor,undo,redo,importFile,pickBeat,exportProject,importProject,onFilePicked,setFx,updateTrack,updateProject,removeTrack,trackActions,previewTrack,mergeSelection,toggleMergeSelection,mergeSelectedTracks,trackClipboard,clipClipboard,copyClip,pasteClip,deleteClip,mergeClips,shiftClip,fadeClip,denoiseClip,pasteTrack,moveTrack,reorderTrack,applyPreset,autoPolish,applyAudioEdit,splitTrack,moveClip,trimTrack,makeChoir,autoTune,searchItems};
+  toggleRecord,addVoiceTrack,addLayer,togglePlay,playFromStart,autoBalance,toggleMonitor,undo,redo,importFile,pickBeat,exportProject,importProject,onFilePicked,setFx,updateTrack,updateProject,removeTrack,trackActions,previewTrack,mergeSelection,toggleMergeSelection,mergeSelectedTracks,trackClipboard,clipClipboard,copyClip,pasteClip,deleteClip,mergeClips,shiftClip,fadeClip,denoiseClip,pasteTrack,moveTrack,reorderTrack,applyPreset,addFxPreset,removeFxPreset,autoPolish,applyAudioEdit,splitTrack,moveClip,trimTrack,makeChoir,autoTune,searchItems};
 }
 export type Studio=ReturnType<typeof useStudio>;

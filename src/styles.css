@@ -581,3 +581,24 @@ button,[role="button"],input[type="range"]{touch-action:manipulation}input,texta
 
 /* Long-press lift: the clip follows the finger horizontally until released. */
 .clip.lifted{z-index:6;opacity:.92;box-shadow:0 8px 22px rgba(0,0,0,.45),0 0 0 2px rgba(255,255,255,.7);touch-action:none;cursor:grabbing}
+
+/* FX: preset chips under the track, and the preset picker in the FX sheet. */
+.track-fx-chips{display:flex;flex-wrap:wrap;gap:4px;margin-top:4px}
+.track-fx-chip{display:inline-flex;align-items:center;gap:4px;font-size:10px;line-height:1;padding:3px 4px 3px 7px;border-radius:999px;background:color-mix(in srgb,#4d9bff 18%,transparent);color:#cfe3ff;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.track-fx-chip button{all:unset;cursor:pointer;width:14px;height:14px;display:grid;place-items:center;border-radius:50%;font-size:12px;opacity:.75}
+.track-fx-chip button:hover{opacity:1;background:rgba(255,255,255,.12)}
+.fx-presets{display:flex;flex-direction:column;gap:10px;margin-bottom:12px}
+.fx-presets-head{display:flex;flex-direction:column;gap:2px}
+.fx-presets-head small{opacity:.7}
+.fx-preset-list{display:flex;flex-direction:column;gap:6px;max-height:42vh;overflow:auto}
+.fx-preset-card{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 12px;border-radius:12px;background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.08)}
+.fx-preset-card.on{border-color:#4d9bff}
+.fx-preset-card div:first-child{display:flex;flex-direction:column;gap:2px;min-width:0}
+.fx-preset-card small{opacity:.7;font-size:11px}
+.fx-advanced{margin-top:10px}
+.fx-advanced summary{cursor:pointer;padding:8px 0;font-weight:600}
+
+/* Clip drag: vertical swipes still scroll the tracks, but horizontal drags stay with the app
+   so a long-press move is not cancelled by the browser taking over the gesture. */
+.studio .clip{touch-action:pan-y;-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
+.studio .clip.lifted{touch-action:none}
