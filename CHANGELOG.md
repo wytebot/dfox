@@ -1,3 +1,10 @@
+## Studio-clean vocal input
+- Mic is cleaned before it is recorded or monitored: OS/browser noise suppression on, 24 dB/oct high-pass at 85 Hz (rumble, handling, plosive thump) and hiss roll-off above 17 kHz.
+- After the take: stronger spectral denoise (0.7), downward expander, DC removal and click-free edge fades before level/tune.
+
+## Auto-saved track settings
+- Volume, pan, mute/solo, pitch, nudge and every effect are now saved automatically per track (debounced, no undo noise) and persist with the project. Values change only when you change them: sliders, presets, Reset or Restore.
+
 # Changelog
 
 ## 2026-12-05 — Safety and timeline pass
