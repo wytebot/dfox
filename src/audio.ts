@@ -397,3 +397,27 @@ export async function denoiseBuffer(ctx:BaseAudioContext,src:AudioBuffer,strengt
  }
  return out;
 }
+
+/** Studio-style tidy-up for a raw take: remove DC offset, then a smooth downward expander that
+ * lowers the room/breath floor between phrases without chopping word tails. Threshold is learned from the take. */
+export function cleanVoiceBuffer(ctx:BaseAudioContext,src:AudioBuffer):AudioBuffer{
+ const out=ctx.createBuffer(src.numberOfChannels,src.length,src.sampleRate),sr=src.sampleRate;
+ const ref=src.getChannelData(0),win=Math.max(128,Math.floor(sr*.02)),rmsList:number[]=[];
+ for(let o=0;o+win<=ref.length;o+=win){let e=0;for(let i=o;i<o+win;i++)e+=ref[i]*ref[i];rmsList.push(Math.sqrt(e/win))}
+ const sorted=[...rmsList].sort((a,b)=>a-b),floor=sorted.length?sorted[Math.floor(sorted.length*.1)]:0,loud=sorted.length?sorted[Math.floor(sorted.length*.9)]:0;
+ // Only expand when the take clearly has a noise floor well below the voice.
+ const thr=Math.max(.0015,floor*2.8),active=loud>thr*3;
+ const att=1-Math.exp(-1/(sr*.004)),rel=1-Math.exp(-1/(sr*.18)),envA=1-Math.exp(-1/(sr*.01)),minGain=.3;
+ let env=0,g=1;
+ const gains=new Float32Array(src.length);
+ for(let i=0;i<src.length;i++){
+  const a=Math.abs(ref[i]);env+=(a-env)*(a>env?att:envA*.25);
+  const target=!active||env>=thr?1:Math.max(minGain,Math.pow(env/thr,1.4));
+  g+=(target-g)*(target>g?att:rel);gains[i]=g;
+ }
+ for(let c=0;c<src.numberOfChannels;c++){
+  const x=src.getChannelData(c),d=out.getChannelData(c);let mean=0;for(let i=0;i<x.length;i++)mean+=x[i];mean/=Math.max(1,x.length);
+  for(let i=0;i<x.length;i++)d[i]=(x[i]-mean)*gains[i];
+ }
+ return out;
+}
