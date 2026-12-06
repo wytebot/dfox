@@ -1,7 +1,7 @@
 import {useCallback,useEffect,useMemo,useRef,useState} from 'react';
 import {watchUser,googleSignIn,googleSignOut,type DfoxUser} from './firebase';
 import JSZip from 'jszip';
-import {AudioStudio,Track,AudioClip,defaultEffects,beatEffects,isEmptyTrack,presets,audioBufferToWavAsync,EffectKey,EffectState,renderHarmonyStackAsync,autoTuneBuffer,fadeBuffer,denoiseBuffer,trackRate,trackClips} from './audio';
+import {AudioStudio,Track,AudioClip,defaultEffects,beatEffects,isEmptyTrack,presets,audioBufferToWavAsync,EffectKey,EffectState,renderHarmonyStackAsync,autoTuneBuffer,fadeBuffer,denoiseBuffer,cleanVoiceBuffer,trackRate,trackClips} from './audio';
 import {saveProjectLocal,loadProjectsLocal,deleteProjectLocal} from './storage';
 import {Project,Screen,TrackSettings,TRACK_COLORS,tips,uid,safeName,downloadBlob,EFFECT_NAMES,CHOIR_SPEC,GENRE_EQ,GENRE_REVERB,GENRE_ECHO,GENRE_COMP} from './lib';
 
@@ -16,7 +16,7 @@ function makeTrack(name:string,kind:Track['kind'],buffer:AudioBuffer,color:strin
  const effects=kind==='beat'?beatEffects():defaultEffects();
  effects.pitch={...effects.pitch,strength:0};
  // Keep the default voice polish light; expensive convolution reverb is opt-in.
- if(kind==='vocal'){effects.compressor={enabled:true,amount:38,mix:100,preset:'Vocal'};effects.eq={enabled:true,amount:52,mix:100,preset:'Vocal clarity'};effects.reverb={enabled:true,amount:26,mix:17,preset:'Medium room'};effects.highpass={enabled:true,amount:14,mix:100,preset:'Vocal rumble cut'};effects.bass={enabled:true,amount:36,mix:100,preset:'Warmth'}}
+ if(kind==='vocal'){effects.compressor={enabled:true,amount:38,mix:100,preset:'Vocal'};effects.eq={enabled:true,amount:52,mix:100,preset:'Vocal clarity'};effects.reverb={enabled:true,amount:26,mix:17,preset:'Medium room'};effects.highpass={enabled:true,amount:14,mix:100,preset:'Vocal rumble cut'};effects.bass={enabled:true,amount:36,mix:100,preset:'Warmth'};effects.deesser={enabled:true,amount:30,mix:100,preset:'Soft S control'}}
  return{id,name,kind,buffer,color,volume:kind==='vocal'?1.4:1,pan:0,muted:false,solo:false,pitchSemitones:0,offsetMs:0,effects,createdAt:Date.now()};
 }
 const clone=<T,>(x:T):T=>JSON.parse(JSON.stringify(x));
@@ -205,7 +205,7 @@ export function useStudio(){
     try{
      // Loudness-first input stage: clean up the noise floor, bring the voice to a strong level, then soft-limit peaks.
      let cleaned=rawBuffer;
-     try{cleaned=await denoiseBuffer(engine.ctx,rawBuffer,.4)}catch{}
+     try{cleaned=cleanVoiceBuffer(engine.ctx,await denoiseBuffer(engine.ctx,rawBuffer,.6))}catch{}
      const boosted=new AudioBuffer({length:cleaned.length,numberOfChannels:cleaned.numberOfChannels,sampleRate:cleaned.sampleRate});
      // Measure loudness on the voiced parts only so pauses don't make the take look quieter than it is.
      const ref=cleaned.getChannelData(0),win=Math.max(256,Math.floor(cleaned.sampleRate*.02));let loud=0,loudN=0,all=0;
@@ -215,16 +215,16 @@ export function useStudio(){
      const soft=(x:number)=>{const a=Math.abs(x);return a<.7?x:Math.sign(x)*(.7+.29*Math.tanh((a-.7)/.29))};
      for(let c=0;c<cleaned.numberOfChannels;c++){const src=cleaned.getChannelData(c),dst=boosted.getChannelData(c);for(let i=0;i<src.length;i++)dst[i]=soft(src[i]*gain)}
      // Apply gentle, key-aware note correction on the worker after the take is complete.
-     const tuned=await autoTuneBuffer(engine.ctx,boosted,musicalKey.replace('♯','#'),musicalScale,38,110);
+     const tuned=await autoTuneBuffer(engine.ctx,boosted,musicalKey.replace('♯','#'),musicalScale,62,80);
      const target=armedTrackId?tracksRef.current.find(x=>x.id===armedTrackId&&isEmptyTrack(x)):undefined;
      if(target){
-      updateTrack(target.id,t=>({...t,buffer:tuned,clips:[{id:uid(),buffer:tuned,offsetMs:0,dry:boosted}],offsetMs:0,effects:{...t.effects,pitch:{...t.effects.pitch,strength:38}}}));
+      updateTrack(target.id,t=>({...t,buffer:tuned,clips:[{id:uid(),buffer:tuned,offsetMs:0,dry:boosted}],offsetMs:0,effects:{...t.effects,pitch:{...t.effects.pitch,strength:62}}}));
       setSelected(target.id);
      }else{
       const n=tracksRef.current.filter(x=>x.kind==='vocal').length+1;
       const vocal=makeTrack(`Voice ${n}`,'vocal',tuned,TRACK_COLORS[(n-1)%TRACK_COLORS.length],takeId);
       vocal.clips=[{id:uid(),buffer:tuned,offsetMs:0,dry:boosted}];
-      vocal.effects.pitch={...vocal.effects.pitch,strength:38};
+      vocal.effects.pitch={...vocal.effects.pitch,strength:62};
       updateProject(p=>({...p,tracks:[vocal,...p.tracks]}));
       setSelected(takeId);
      }
