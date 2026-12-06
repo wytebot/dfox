@@ -1,7 +1,7 @@
 import {useCallback,useEffect,useMemo,useRef,useState} from 'react';
 import {watchUser,googleSignIn,googleSignOut,type DfoxUser} from './firebase';
 import JSZip from 'jszip';
-import {AudioStudio,Track,AudioClip,defaultEffects,beatEffects,isEmptyTrack,presets,audioBufferToWavAsync,EffectKey,EffectState,renderHarmonyStackAsync,autoTuneBuffer,limitBuffer,voiceOnsetSeconds,sliceFrom,trackSpan,fadeBuffer,denoiseBuffer,cleanVoiceBuffer,trackRate,trackClips,repairVoiceBuffer,activeLevel,spectralBrightness,detectKey} from './audio';
+import {AudioStudio,Track,AudioClip,defaultEffects,beatEffects,isEmptyTrack,presets,audioBufferToWavAsync,EffectKey,EffectState,renderHarmonyStackAsync,autoTuneBuffer,limitBuffer,voiceOnsetSeconds,sliceFrom,trackSpan,fadeBuffer,denoiseBuffer,cleanVoiceBuffer,trackRate,trackClips,repairVoiceBuffer,activeLevel,spectralBrightness,detectKey,proPolishBuffer} from './audio';
 import {saveProjectLocal,loadProjectsLocal,deleteProjectLocal} from './storage';
 import {Project,Screen,TrackSettings,TRACK_COLORS,tips,uid,safeName,downloadBlob,EFFECT_NAMES,CHOIR_SPEC,GENRE_EQ,GENRE_REVERB,GENRE_ECHO,GENRE_COMP,GENRE_SAT,GENRE_LIMIT} from './lib';
 
@@ -249,7 +249,7 @@ export function useStudio(){
      const cutAt=recFrom>0?0:Math.max(0,voiceOnsetSeconds(limited)-.25);
      const safe=cutAt>.3?sliceFrom(engine.ctx,limited,cutAt):limited;
      // Apply gentle, key-aware note correction on the worker after the take is complete.
-     const tuned=limitBuffer(engine.ctx,await autoTuneBuffer(engine.ctx,safe,musicalKey.replace('♯','#'),musicalScale,100,5),.89);
+     const tuned=proPolishBuffer(engine.ctx,limitBuffer(engine.ctx,await autoTuneBuffer(engine.ctx,safe,musicalKey.replace('♯','#'),musicalScale,100,5),.89),{clean:.7,power:.6,width:.6});
      const target=armedTrackId?tracksRef.current.find(x=>x.id===armedTrackId&&isEmptyTrack(x)):undefined;
      if(target){
       updateTrack(target.id,t=>({...t,buffer:tuned,clips:[{id:uid(),buffer:tuned,offsetMs:recFrom*1000,dry:safe}],offsetMs:recFrom*1000,effects:{...t.effects,pitch:{...t.effects.pitch,strength:100,retuneSpeedMs:5},bass:{...t.effects.bass,enabled:true,amount:Math.max(t.effects.bass.amount,42),mix:Math.max(t.effects.bass.mix,55)}}}));
@@ -322,7 +322,7 @@ export function useStudio(){
     for(const c of trackClips(t)){
      let original=c.dry;
      if(!original){try{original=fadeBuffer(engine.ctx,cleanVoiceBuffer(engine.ctx,await denoiseBuffer(engine.ctx,c.buffer,.5)),.008,.04)}catch{original=c.buffer}}
-     const tuned=limitBuffer(engine.ctx,await autoTuneBuffer(engine.ctx,original,key.replace('♯','#'),scale,85,20),.89);
+     const tuned=proPolishBuffer(engine.ctx,limitBuffer(engine.ctx,await autoTuneBuffer(engine.ctx,original,key.replace('♯','#'),scale,85,20),.89),{clean:.6,power:.5,width:.5});
      clips.push({...c,buffer:tuned,dry:original});lv+=activeLevel(tuned);bright+=spectralBrightness(tuned);n++;
     }
     lv/=Math.max(1,n);bright/=Math.max(1,n);
