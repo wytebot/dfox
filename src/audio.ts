@@ -3,7 +3,7 @@ import {perfTier} from './perf';
 export type EffectKey = 'pitch'|'compressor'|'eq'|'echo'|'reverb'|'bass'|'chorus'|'gate'|'deesser'|'saturation'|'limiter'|'stereo'|'highpass'|'flanger'|'phaser'|'tremolo';
 export type EffectState = {enabled:boolean; amount:number; mix:number; preset:string; timeMs?:number; feedback?:number; strength?:number;retuneSpeedMs?:number};
 export type AudioClip = {id:string;buffer:AudioBuffer;offsetMs:number;effects?:Record<EffectKey,EffectState>;volume?:number;pan?:number;pitchSemitones?:number;dry?:AudioBuffer};
-export type Track = {id:string;name:string;kind:'vocal'|'beat'|'choir';color:string;buffer:AudioBuffer;clips?:AudioClip[];volume:number;pan:number;muted:boolean;solo:boolean;pitchSemitones?:number;offsetMs?:number;effects:Record<EffectKey,EffectState>;createdAt:number};
+export type Track = {id:string;name:string;kind:'vocal'|'beat'|'choir';color:string;buffer:AudioBuffer;clips?:AudioClip[];volume:number;pan:number;muted:boolean;solo:boolean;pitchSemitones?:number;offsetMs?:number;effects:Record<EffectKey,EffectState>;fxPresets?:string[];fxBase?:Record<EffectKey,EffectState>;createdAt:number};
 export function trackClips(t:Track):AudioClip[]{return t.clips?.length?t.clips:[{id:`${t.id}:main`,buffer:t.buffer,offsetMs:t.offsetMs||0}]};
 export const defaultEffects = ():Record<EffectKey,EffectState> => ({
  pitch:{enabled:false,amount:50,mix:100,preset:'Natural',strength:100,retuneSpeedMs:5},
@@ -130,7 +130,7 @@ export function connectTrackEffects(ctx:BaseAudioContext,source:AudioNode,fx:Rec
   else ch=series(ctx,(EQ_SPEC[p]||EQ_SPEC['Vocal clarity']).map(([t,f,q,g])=>bq(ctx,t,f,q,g*k)));
   add('eq',ch.input,ch.output)}
  // ---- Bass: low shelf for weight plus a low-mid body bump ----
- if(fx.bass.enabled){const p=fx.bass.preset,g=fx.bass.amount*.15;const ch=p==='Deep bass'?series(ctx,[bq(ctx,'lowshelf',70,.7,g*1.1),bq(ctx,'peaking',50,1,g*.4)]):p==='Bass lift'?series(ctx,[bq(ctx,'lowshelf',95,.7,g),bq(ctx,'peaking',150,.9,g*.35)]):series(ctx,[bq(ctx,'lowshelf',125,.7,g),bq(ctx,'peaking',220,.8,g*.3)]);add('bass',ch.input,ch.output)}
+ if(fx.bass.enabled){const p=fx.bass.preset,g=fx.bass.amount*.18;const ch=p==='Deep bass'?series(ctx,[bq(ctx,'lowshelf',70,.7,g*1.1),bq(ctx,'peaking',50,1,g*.4)]):p==='Bass lift'?series(ctx,[bq(ctx,'lowshelf',95,.7,g),bq(ctx,'peaking',150,.9,g*.35)]):series(ctx,[bq(ctx,'lowshelf',125,.7,g),bq(ctx,'peaking',220,.8,g*.3)]);add('bass',ch.input,ch.output)}
  // ---- De-esser: split-band (Linkwitz-Riley) so only the sibilant band is compressed, and only when it spikes ----
  if(fx.deesser.enabled){
   const p=fx.deesser.preset,fc=p==='Air control'?9000:p==='Strong S control'?5400:6500,a=fx.deesser.amount;
@@ -141,7 +141,7 @@ export function connectTrackEffects(ctx:BaseAudioContext,source:AudioNode,fx:Rec
   add('deesser',inp,out)}
  // ---- Compressor: per-preset threshold / ratio / knee / attack / release with make-up gain handled ----
  if(fx.compressor.enabled){const sp=COMP_SPEC[fx.compressor.preset]||COMP_SPEC['Vocal'],a=fx.compressor.amount;
-  const d=dynamics(ctx,{thr:sp.thr-(a-50)*.15,ratio:sp.ratio*(.75+a/200),knee:sp.knee,att:sp.att,rel:sp.rel,netDb:2+a*.06});add('compressor',d.input,d.output)}
+  const d=dynamics(ctx,{thr:sp.thr-(a-50)*.25,ratio:sp.ratio*(.75+a/100),knee:sp.knee,att:sp.att,rel:sp.rel,netDb:3+a*.08});add('compressor',d.input,d.output)}
  // ---- Saturation: analogue-style colour with level compensation and tone shaping per preset ----
  if(fx.saturation.enabled){
   const p=fx.saturation.preset,drive=1+fx.saturation.amount*(p==='Vintage drive'?.14:p==='Tube colour'?.1:.08),n=4096,curve=new Float32Array(n),bias=p==='Tube colour'?.22:0;
@@ -175,7 +175,7 @@ export function connectTrackEffects(ctx:BaseAudioContext,source:AudioNode,fx:Rec
  if(fx.stereo.enabled&&!lite('stereo')){
   const up=ctx.createGain();up.channelCount=2;up.channelCountMode='explicit';up.channelInterpretation='speakers';last.connect(up);
   const split=ctx.createChannelSplitter(2),merge=ctx.createChannelMerger(2),out=ctx.createGain();up.connect(split);
-  const pr=fx.stereo.preset,width=pr==='Narrow centre'?.25:pr==='Wide vocal'?1.8:1.25,hs=pr==='Narrow centre'?0:pr==='Wide vocal'?.016:.009,a=(1+width)/2,b=(1-width)/2;
+  const pr=fx.stereo.preset,width=Math.min(2,(pr==='Narrow centre'?.25:pr==='Wide vocal'?1.8:1.25)*(.75+fx.stereo.amount/100)),hs=pr==='Narrow centre'?0:pr==='Wide vocal'?.016:.009,a=(1+width)/2,b=(1-width)/2;
   const dly=ctx.createDelay(.05);dly.delayTime.value=hs;
   const ll=ctx.createGain(),lr=ctx.createGain(),rl=ctx.createGain(),rr=ctx.createGain();ll.gain.value=a;lr.gain.value=b;rl.gain.value=b;rr.gain.value=a;
   split.connect(ll,0);split.connect(lr,0);split.connect(dly,1);dly.connect(rl);dly.connect(rr);ll.connect(merge,0,0);rl.connect(merge,0,0);lr.connect(merge,0,1);rr.connect(merge,0,1);merge.connect(out);
