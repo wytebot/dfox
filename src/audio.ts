@@ -77,6 +77,7 @@ const REVERB_SPEC:Record<string,{t:number;pre:number;damp:number;early:number;de
  'Long and narrow':{t:2.8,pre:.018,damp:.62,early:5,dens:.65},'Stereo width':{t:2.0,pre:.012,damp:.45,early:10,dens:.85}
 };
 function impulse(ctx:BaseAudioContext,amount:number,preset:string){
+ amount=Math.round(Math.max(0,Math.min(100,amount))/10)*10; // steps of 10: a slider drag reuses cached impulses instead of generating a new one per step
  const cache=impulseCache.get(ctx)||new Map<string,AudioBuffer>();if(!impulseCache.has(ctx))impulseCache.set(ctx,cache);
  const live=typeof OfflineAudioContext==='undefined'||!(ctx instanceof OfflineAudioContext);
  const cacheKey=`${ctx.sampleRate}:${amount}:${preset}:${live?'live'+perfTier():'full'}`;const cached=cache.get(cacheKey);if(cached)return cached;
