@@ -10,3 +10,7 @@
 - Android compatibility / smooth audio: device-tier detection (perf.ts) → bigger audio buffers + start margin and a lighter LIVE effect chain on weaker phones (export stays full quality); screen wake-lock + audio auto-resume while playing/recording; waveform canvas capped so long clips no longer lag or blank; UI updates throttled on low-end; build targets older Android WebViews (Chrome 70+). Override: localStorage 'dfox.perf' = high|mid|low.
 - Playhead (white line): drag the knob/line anywhere, tap the ruler or an empty spot in a track lane to place it. It stays where you put it during play/record (tracks scroll under it). Zoom keeps it in place.
 - Deploy safety: 'npm run build' no longer blocked by type errors (use build:strict to typecheck); Settings shows the build time; service worker v3 reloads automatically on a new deploy.
+
+## Clip long-press moves clips
+- Long-pressing a clip (about 0.36 s, finger still) lifts it and it follows the finger horizontally; lifting the finger drops it at the new position on the same track.
+- Long-press no longer picks clips for merging. Merge is now "Merge with other clips" in the clip menu; then tap clips on that track and use the Merge button.
