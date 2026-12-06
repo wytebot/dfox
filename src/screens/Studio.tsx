@@ -1,9 +1,9 @@
 import {Fragment,useEffect,useMemo,useRef,useState} from 'react';
 import type {CSSProperties,ReactNode} from 'react';
-import {ArrowLeft,AudioLines,Download,Headphones,Layers,Menu,Mic2,MoreHorizontal,Music2,Pause,Play,Plus,RotateCcw,Save,Search,SlidersHorizontal,Sparkles,Volume2,VolumeX,Package,Copy,Move,Settings2,Clock3,Settings,AudioWaveform,Activity,ChevronDown,ArrowLeftRight,TrendingUp,Wand2,Trash2} from 'lucide-react';
+import {ArrowLeft,AudioLines,Download,Headphones,Layers,Menu,Mic2,MoreHorizontal,Music2,Pause,Play,Plus,RotateCcw,Save,Search,SlidersHorizontal,Sparkles,Volume2,VolumeX,Package,Copy,Move,Settings2,Clock3,Settings,AudioWaveform,Activity,ChevronDown,ArrowLeftRight,TrendingUp,Wand2,Trash2,Send} from 'lucide-react';
 import type {Studio as StudioState} from '../useStudio';
 import {IconButton,Sheet,Control,Toggle,Waveform,Picker} from '../components/ui';
-import {EffectKey,EffectState,Track,defaultEffects,trackSpan,trackClips,trackRate,isEmptyTrack,NUDGE_MIN,NUDGE_MAX} from '../audio';
+import {EffectKey,EffectState,Track,pitchSemitones,defaultEffects,trackSpan,trackClips,trackRate,isEmptyTrack,NUDGE_MIN,NUDGE_MAX} from '../audio';
 import {EFFECT_ART,EFFECT_ORDER,EFFECT_TAB,EFFECT_PRESETS,EFFECT_TITLE,AMOUNT_LABEL,PRESET_AMOUNT,CHOIR_SPEC,TRACK_COLORS,fmtTime,FX_GROUP,FX_CATEGORIES,categoryOf} from '../lib';
 
 const panFmt=(v:number)=>v===0?'Center':v<0?`L ${-v}`:`R ${v}`;
@@ -16,7 +16,8 @@ export default function Studio({s}:{s:StudioState}){
  const displayTracks=[...tracks.filter(t=>t.kind!=='beat'),...tracks.filter(t=>t.kind==='beat')];
  const len=useMemo(()=>{const m=Math.max(0,...tracks.map(t=>trackSpan(t).end));return Math.max(10,Math.ceil(m/5)*5)},[tracks]);
  const [pxPerSecond,setPxPerSecond]=useState(52);
- const [lead,setLead]=useState(150);
+ const lead=0;
+ const centerPx=useRef(120);
  const [lyricsMode,setLyricsMode]=useState(false);
  const [lyrics,setLyrics]=useState('');
  const [selectedClipId,setSelectedClipId]=useState<string|undefined>(undefined);
@@ -33,10 +34,10 @@ export default function Studio({s}:{s:StudioState}){
  const userScrollAt=useRef(0);
  const holdTimer=useRef<number|undefined>(undefined),longPressed=useRef(false);
  const clipGesture=useRef<{id:string;clipId?:string;mode:'move'|'left'|'right';startX:number;offset:number;duration:number;moved:boolean;t0:number;sx:number;sy:number}|null>(null);
- useEffect(()=>{const sc=timelineScrollRef.current;if(sc)sc.scrollLeft=s.engine.headSec*pxPerSecond},[pxPerSecond,s.engine]);
+ useEffect(()=>{const sc=timelineScrollRef.current;if(sc)sc.scrollLeft=Math.max(0,s.engine.headSec*pxPerSecond-centerPx.current)},[pxPerSecond,s.engine]);
  useEffect(()=>{
   const el=timelineScrollRef.current;if(!el)return;
-  const f=()=>setLead(Math.max(60,Math.floor((el.clientWidth-104)/2)));f();
+  const f=()=>{centerPx.current=Math.max(40,Math.floor((el.clientWidth-104)/2))};f();
   const ro=new ResizeObserver(f);ro.observe(el);return()=>ro.disconnect();
  },[p?.id,lyricsMode]);
  useEffect(()=>{
@@ -44,12 +45,16 @@ export default function Studio({s}:{s:StudioState}){
   const frame=()=>{
    frameNo++;const live=e.recording||e.playing,sc=timelineScrollRef.current;
    // The white line is fixed in the middle. While live the tracks scroll under it; while stopped, scrolling sets the position.
-   let t:number;
+   const C=centerPx.current;let t:number,xh:number;
    if(e.playing)t=e.position();
    else if(e.recording)t=e.recordFrom+(performance.now()-e.recordStart)/1000;
-   else t=sc?sc.scrollLeft/pxPerSecond:e.headSec;
+   else if(sc&&sc.scrollLeft>0)t=(sc.scrollLeft+C)/pxPerSecond;
+   else t=Math.min(e.headSec,C/pxPerSecond);
    t=Math.max(0,t);e.headSec=t;
-   if(live&&sc){const target=t*pxPerSecond;if(Math.abs(sc.scrollLeft-target)>.5)sc.scrollLeft=target}
+   // Near the start the white line sits over the first moments of the clips; after that it stays fixed in the middle.
+   xh=live||!(sc&&sc.scrollLeft>0)?Math.min(t*pxPerSecond,C):C;
+   if(live&&sc){const target=Math.max(0,t*pxPerSecond-C);if(Math.abs(sc.scrollLeft-target)>.5)sc.scrollLeft=target}
+   if(headRef.current)headRef.current.style.left=`${104+xh}px`;
    if(timeRef.current){const txt=fmtTime(t);if(timeRef.current.textContent!==txt)timeRef.current.textContent=txt}
    if(meterRef.current)meterRef.current.style.transform=`scaleX(${live||s.monitorOn?e.level():0})`;
    raf=requestAnimationFrame(frame);
@@ -66,13 +71,11 @@ export default function Studio({s}:{s:StudioState}){
  },[clipMenu]);
  if(!p)return null;
  const cur=s.currentTrack;
- const firstBeatId=displayTracks.find(t=>t.kind==='beat')?.id;
- const addTrackRow=<button type="button" className="add-track-row" onClick={s.addVoiceTrack}><Plus size={16}/><b>Add voice track</b></button>;
  return <main className="page studio" onClick={e=>{const target=e.target as HTMLElement;if(!target.closest('button,input,textarea,select,.track-row,.track-info,.track-lane,.clip,.track-buttons,.track-more'))s.setSelected(null)}}>
   <header className="topbar studio-top reference-top">
    <IconButton label="Back to projects" onClick={s.goLibrary}><ArrowLeft/></IconButton>
    <div className="studio-mode-switch"><button type="button" className={!lyricsMode?'mode-active':''} aria-label="Main Studio" aria-pressed={!lyricsMode} onClick={()=>setLyricsMode(false)}><AudioWaveform/></button><button type="button" className={lyricsMode?'mode-active':''} aria-label="Lyrics Studio" aria-pressed={lyricsMode} onClick={()=>setLyricsMode(true)}><Mic2/></button></div>
-   <IconButton label="Studio settings" onClick={()=>s.setMenu(true)}><Settings/></IconButton>
+   <div className="top-actions"><IconButton label="Export project" onClick={()=>{void s.exportProject()}}><Send/></IconButton><IconButton label="Studio settings" onClick={()=>s.setMenu(true)}><Settings/></IconButton></div>
   </header>
 
   <section className="transport-readout" aria-label="Transport">
@@ -84,11 +87,11 @@ export default function Studio({s}:{s:StudioState}){
   <section className="timeline" aria-label="Timeline" onTouchStart={e=>{if(e.touches.length===2)pinch.current=Math.abs(e.touches[0].clientX-e.touches[1].clientX)}} onTouchMove={e=>{if(e.touches.length===2&&pinch.current!==null){const d=Math.abs(e.touches[0].clientX-e.touches[1].clientX);if(Math.abs(d-pinch.current)>18){setPxPerSecond(v=>Math.max(20,Math.min(120,v*(d>pinch.current! ? 1.08:.92))));pinch.current=d}}}} onTouchEnd={()=>{pinch.current=null}} style={{'--info-w':'104px','--timeline-width':`${timelineWidth}px`,'--lead':`${lead}px`} as CSSProperties}>
    <div ref={headRef} className="playhead-fixed" aria-hidden="true"/>
    <div className="timeline-x" ref={timelineScrollRef} onTouchMove={()=>{userScrollAt.current=performance.now();setClipMenu(m=>m?null:m)}} onWheel={()=>{userScrollAt.current=performance.now();setClipMenu(m=>m?null:m)}}>
-   <div className="ruler" style={{width:timelineWidth+124+lead}}><div className="ruler-spacer"/><div className="ruler-scale" style={{width:timelineWidth}}>{ticks.map(t=><span key={t} style={{left:`${t*pxPerSecond}px`}}>{fmtTime(t,false)}</span>)}</div></div>
+   <div className="ruler" style={{width:timelineWidth+124+lead}}><div className="ruler-spacer"/><div className="ruler-scale" style={{width:timelineWidth}} onClick={e=>{if(s.engine.playing||s.engine.recording)return;const r=e.currentTarget.getBoundingClientRect(),t=Math.max(0,(e.clientX-r.left)/pxPerSecond),sc=timelineScrollRef.current;s.engine.headSec=t;if(sc)sc.scrollLeft=Math.max(0,t*pxPerSecond-centerPx.current)}}>{ticks.map(t=><span key={t} style={{left:`${t*pxPerSecond}px`}}>{fmtTime(t,false)}</span>)}</div></div>
    <div className="track-scroll"><div className="track-list" style={{width:timelineWidth+124+lead}}>
     {displayTracks.map(t=>{
      const span=trackSpan(t),start=Math.max(0,span.offset),width=Math.max(1.5,(span.end-start)*pxPerSecond);
-     return <Fragment key={t.id}>{t.id===firstBeatId&&<><div className="track-spacer"/>{addTrackRow}</>}<div className={`track-row ${cur?.id===t.id?'selected':''} ${t.muted?'is-muted':''} ${s.mergeSelection.includes(t.id)?'merge-selected':''}`} onClick={e=>{const target=e.target as HTMLElement;if(longPressed.current){longPressed.current=false;return}if(target.closest('.clip,.track-buttons,.track-more,.track-mute'))return;s.setSelected(t.id)}} onPointerDown={()=>{longPressed.current=false;holdTimer.current=window.setTimeout(()=>{longPressed.current=true;s.setSelected(t.id);s.toggleMergeSelection(t);s.notify(s.mergeSelection.includes(t.id)?'Removed from merge selection':'Added to merge selection · long-press more clips to merge')},520)}} onPointerUp={()=>{if(holdTimer.current)window.clearTimeout(holdTimer.current)}} onPointerLeave={()=>{if(holdTimer.current)window.clearTimeout(holdTimer.current)}} onContextMenu={e=>e.preventDefault()} draggable onDragStart={e=>{e.dataTransfer.setData('text/plain',t.id);e.dataTransfer.effectAllowed='move'}} onDragOver={e=>e.preventDefault()} onDrop={e=>{e.preventDefault();const from=e.dataTransfer.getData('text/plain');if(from)s.reorderTrack(from,t.id)}}>
+     return <Fragment key={t.id}><div className={`track-row ${cur?.id===t.id?'selected':''} ${t.muted?'is-muted':''} ${s.mergeSelection.includes(t.id)?'merge-selected':''}`} onClick={e=>{const target=e.target as HTMLElement;if(longPressed.current){longPressed.current=false;return}if(target.closest('.clip,.track-buttons,.track-more,.track-mute'))return;s.setSelected(t.id)}} onPointerDown={()=>{longPressed.current=false;holdTimer.current=window.setTimeout(()=>{longPressed.current=true;s.setSelected(t.id);s.toggleMergeSelection(t);s.notify(s.mergeSelection.includes(t.id)?'Removed from merge selection':'Added to merge selection · long-press more clips to merge')},520)}} onPointerUp={()=>{if(holdTimer.current)window.clearTimeout(holdTimer.current)}} onPointerLeave={()=>{if(holdTimer.current)window.clearTimeout(holdTimer.current)}} onContextMenu={e=>e.preventDefault()} draggable onDragStart={e=>{e.dataTransfer.setData('text/plain',t.id);e.dataTransfer.effectAllowed='move'}} onDragOver={e=>e.preventDefault()} onDrop={e=>{e.preventDefault();const from=e.dataTransfer.getData('text/plain');if(from)s.reorderTrack(from,t.id)}}>
       <div className="track-info">
        <span className="track-icon" style={{color:t.color}}>{t.kind==='beat'?<Music2 size={17}/>:t.kind==='choir'?<Layers size={17}/>:<Mic2 size={17}/>}</span>
        <div className="track-name"><b>{t.name}</b><small>{t.kind==='beat'?'Beat':t.kind==='choir'?`Choir ${semi(t)>0?'+':''}${semi(t)} st`:isEmptyTrack(t)?'Ready to record':'Voice'}</small></div>
@@ -103,14 +106,13 @@ export default function Studio({s}:{s:StudioState}){
       <div className="track-lane">{trackClips(t).filter(c=>c.buffer.length>1).map(c=>{
        const rate=trackRate({...t,pitchSemitones:c.pitchSemitones??t.pitchSemitones,effects:c.effects||t.effects});
        const clipStart=Math.max(0,c.offsetMs/1000),clipWidth=Math.max(1.5,c.buffer.duration/rate*pxPerSecond);
-       return <Fragment key={c.id}><button type="button" className={`clip ${cur?.id===t.id&&selectedClipId===c.id?'clip-selected':''} ${selectedClipIds.includes(c.id)?'merge-selected':''}`} aria-label={`Select clip in ${t.name}`} aria-pressed={cur?.id===t.id&&selectedClipId===c.id} onPointerDown={e=>{e.stopPropagation();(e.currentTarget as HTMLButtonElement).setPointerCapture(e.pointerId);longPressed.current=false;const target=e.target as HTMLElement;const mode=target.closest('.clip-handle-left')?'left':target.closest('.clip-handle-right')?'right':'move';clipGesture.current={id:t.id,clipId:c.id,mode,startX:e.clientX,offset:c.offsetMs,duration:c.buffer.duration,moved:false,t0:performance.now(),sx:timelineScrollRef.current?.scrollLeft||0,sy:timelineScrollRef.current?.scrollTop||0};holdTimer.current=window.setTimeout(()=>{if(!clipGesture.current?.moved){longPressed.current=true;setClipMenu(null);s.setSelected(t.id);setSelectedClipId(c.id);setSelectedClipIds(old=>clipMergeTrackId===t.id?(old.includes(c.id)?old.filter(id=>id!==c.id):[...old,c.id]):[c.id]);setClipMergeTrackId(t.id);s.notify('Clip selection updated · long-press more clips on this track to merge')}},520)}} onPointerMove={e=>{const g=clipGesture.current;if(!g||g.id!==t.id||g.clipId!==c.id)return;const dx=e.clientX-g.startX;const isSel=cur?.id===t.id&&selectedClipId===c.id;if(g.mode==='move'&&!isSel)return;if(Math.abs(dx)>14){g.moved=true;setClipMenu(null);if(holdTimer.current)window.clearTimeout(holdTimer.current);const el=e.currentTarget as HTMLButtonElement;if(g.mode==='move')el.style.transform=`translateX(${dx}px)`;else if(g.mode==='left'){const d=Math.max(0,Math.min(g.duration-.01,dx/pxPerSecond));el.style.left=`calc(var(--lead, 0px) + ${clipStart*pxPerSecond+d*pxPerSecond}px)`;el.style.width=`${Math.max(1,(g.duration-d)*pxPerSecond)}px`}else{const d=Math.max(.01,Math.min(g.duration,g.duration+dx/pxPerSecond));el.style.width=`${Math.max(1,d*pxPerSecond)}px`}}}} onPointerUp={e=>{e.stopPropagation();if(holdTimer.current)window.clearTimeout(holdTimer.current);const g=clipGesture.current;clipGesture.current=null;if(g?.moved){const dx=e.clientX-g.startX,delta=dx/pxPerSecond;if(g.mode==='move')s.moveClip(t.id,delta,c.id);else if(g.mode==='left')s.trimTrack(t.id,Math.max(0,delta),g.duration,c.id);else s.trimTrack(t.id,0,Math.max(.01,g.duration+delta),c.id);(e.currentTarget as HTMLButtonElement).style.transform='';}else if(!longPressed.current){if(s.engine.playing||s.engine.recording){if(g&&performance.now()-g.t0<500&&Math.abs(e.clientX-g.startX)<=10)s.notify('Pause to edit clips');(e.currentTarget as HTMLButtonElement).releasePointerCapture?.(e.pointerId);return}const sc=timelineScrollRef.current,real=g&&performance.now()-g.t0<500&&Math.abs((sc?.scrollLeft||0)-g.sx)<4&&Math.abs((sc?.scrollTop||0)-g.sy)<4&&Math.abs(e.clientX-g.startX)<=10;if(!real){(e.currentTarget as HTMLButtonElement).releasePointerCapture?.(e.pointerId);return}if(clipMenu?.clipId===c.id){setClipMenu(null)}else{const r=(e.currentTarget as HTMLButtonElement).getBoundingClientRect();s.setSelected(t.id);setSelectedClipId(c.id);setClipMenu({trackId:t.id,clipId:c.id,rect:{left:r.left,top:r.top,width:r.width,height:r.height}})}}(e.currentTarget as HTMLButtonElement).releasePointerCapture?.(e.pointerId)}} onPointerCancel={()=>{if(holdTimer.current)window.clearTimeout(holdTimer.current);clipGesture.current=null}} onClick={e=>{e.stopPropagation();if(longPressed.current)longPressed.current=false}} style={{left:`calc(var(--lead, 0px) + ${clipStart*pxPerSecond}px)`,width:`${clipWidth}px`,'--clip':t.color} as CSSProperties}>
+       return <Fragment key={c.id}><button type="button" className={`clip ${cur?.id===t.id&&selectedClipId===c.id?'clip-selected':''} ${selectedClipIds.includes(c.id)?'merge-selected':''}`} aria-label={`Select clip in ${t.name}`} aria-pressed={cur?.id===t.id&&selectedClipId===c.id} onPointerDown={e=>{e.stopPropagation();(e.currentTarget as HTMLButtonElement).setPointerCapture(e.pointerId);longPressed.current=false;const target=e.target as HTMLElement;const mode=target.closest('.clip-handle-left')?'left':target.closest('.clip-handle-right')?'right':'move';clipGesture.current={id:t.id,clipId:c.id,mode,startX:e.clientX,offset:c.offsetMs,duration:c.buffer.duration,moved:false,t0:performance.now(),sx:timelineScrollRef.current?.scrollLeft||0,sy:timelineScrollRef.current?.scrollTop||0};holdTimer.current=window.setTimeout(()=>{if(!clipGesture.current?.moved){longPressed.current=true;setClipMenu(null);s.setSelected(t.id);const picked=clipMergeTrackId===t.id?selectedClipIds:[];if(picked.includes(c.id)){const rest=picked.filter(id=>id!==c.id);setSelectedClipIds(rest);if(!rest.length)setClipMergeTrackId(undefined);s.notify(rest.length?'Clip unpicked':'Merge cancelled')}else if(picked.length>=1){void s.mergeClips(t.id,[...picked,c.id]);setSelectedClipIds([]);setClipMergeTrackId(undefined)}else{setSelectedClipId(c.id);setSelectedClipIds([c.id]);setClipMergeTrackId(t.id);s.notify('Clip picked · long-press another clip on this track to merge')}}},520)}} onPointerMove={e=>{const g=clipGesture.current;if(!g||g.id!==t.id||g.clipId!==c.id)return;const dx=e.clientX-g.startX;const isSel=cur?.id===t.id&&selectedClipId===c.id;if(g.mode==='move'&&!isSel)return;if(Math.abs(dx)>14){g.moved=true;setClipMenu(null);if(holdTimer.current)window.clearTimeout(holdTimer.current);const el=e.currentTarget as HTMLButtonElement;if(g.mode==='move'){const cdx=Math.max((-1000-g.offset)/1000*pxPerSecond,Math.min((600000-g.offset)/1000*pxPerSecond,dx));(g as any).dx=cdx;el.style.transform=`translateX(${cdx}px)`;}else if(g.mode==='left'){const d=Math.max(0,Math.min(g.duration-.01,dx/pxPerSecond));el.style.left=`calc(var(--lead, 0px) + ${clipStart*pxPerSecond+d*pxPerSecond}px)`;el.style.width=`${Math.max(1,(g.duration-d)*pxPerSecond)}px`}else{const d=Math.max(.01,Math.min(g.duration,g.duration+dx/pxPerSecond));el.style.width=`${Math.max(1,d*pxPerSecond)}px`}}}} onPointerUp={e=>{e.stopPropagation();if(holdTimer.current)window.clearTimeout(holdTimer.current);const g=clipGesture.current;clipGesture.current=null;if(g?.moved){const dx=g.mode==='move'&&(g as any).dx!==undefined?(g as any).dx:e.clientX-g.startX,delta=dx/pxPerSecond;if(g.mode==='move')s.moveClip(t.id,delta,c.id);else if(g.mode==='left')s.trimTrack(t.id,Math.max(0,delta),g.duration,c.id);else s.trimTrack(t.id,0,Math.max(.01,g.duration+delta),c.id);(e.currentTarget as HTMLButtonElement).style.transform='';}else if(!longPressed.current){if(s.engine.playing||s.engine.recording){if(g&&performance.now()-g.t0<500&&Math.abs(e.clientX-g.startX)<=10)s.notify('Pause to edit clips');(e.currentTarget as HTMLButtonElement).releasePointerCapture?.(e.pointerId);return}const sc=timelineScrollRef.current,real=g&&performance.now()-g.t0<500&&Math.abs((sc?.scrollLeft||0)-g.sx)<4&&Math.abs((sc?.scrollTop||0)-g.sy)<4&&Math.abs(e.clientX-g.startX)<=10;if(!real){(e.currentTarget as HTMLButtonElement).releasePointerCapture?.(e.pointerId);return}if(clipMenu?.clipId===c.id){setClipMenu(null)}else{const r=(e.currentTarget as HTMLButtonElement).getBoundingClientRect();s.setSelected(t.id);setSelectedClipId(c.id);setClipMenu({trackId:t.id,clipId:c.id,rect:{left:r.left,top:r.top,width:r.width,height:r.height}})}}(e.currentTarget as HTMLButtonElement).releasePointerCapture?.(e.pointerId)}} onPointerCancel={()=>{if(holdTimer.current)window.clearTimeout(holdTimer.current);clipGesture.current=null}} onClick={e=>{e.stopPropagation();if(longPressed.current)longPressed.current=false}} style={{left:`calc(var(--lead, 0px) + ${clipStart*pxPerSecond}px)`,width:`${clipWidth}px`,'--clip':t.color} as CSSProperties}>
         <Waveform buffer={c.buffer} color={t.color}/>
         {cur?.id===t.id&&selectedClipId===c.id&&<><span className="clip-handle clip-handle-left"/><span className="clip-handle clip-handle-right"/><span className="clip-selection-line"/></>}
        </button></Fragment>;
       })}</div>
      </div></Fragment>;
     })}
-    {tracks.length>0&&!firstBeatId&&<><div className="track-spacer"/>{addTrackRow}</>}
     {!tracks.length&&<div className="timeline-empty"><AudioLines size={30}/><b>Your timeline is ready</b><span>Record a vocal or add a beat to begin.</span></div>}
    </div></div></div>
   </section>
@@ -190,7 +192,7 @@ function EffectSheet({s}:{s:StudioState}){
 }
 
 function EffectPanel({effect,state,onChange,onReset,onPreview,previewing=false}:{effect:EffectKey;state:EffectState;onChange:(p:Partial<EffectState>)=>void;onReset:()=>void;onPreview:()=>void;previewing?:boolean}){
- const pitchFmt=(v:number)=>{const st=(v-50)*.24;return `${st>0?'+':''}${st.toFixed(1)} st`};
+ const pitchFmt=(v:number)=>{const st=pitchSemitones(v,state.strength??70);return `${st>0?'+':''}${st.toFixed(1)} st`};
  return <article className={`fx-panel ${state.enabled?'fx-active':''}`}>
   <div className="fx-head">
    <div className="fx-thumb" style={{backgroundImage:`url(/images/studio-${EFFECT_ART[effect]}.webp)`}}/>
@@ -232,7 +234,8 @@ function ClipMenu({s,menu,onClose,onTool,onRemoved}:{s:StudioState;menu:{trackId
   {label:'Time Shift',icon:<ArrowLeftRight size={16}/>,run:()=>onTool('shift')},
   {label:'Fade',icon:<TrendingUp size={16}/>,run:()=>onTool('fade')},
   {label:'Copy',icon:<Copy size={16}/>,run:()=>{s.copyClip(t.id,menu.clipId);onClose()}},
-  {label:'Paste here',icon:<Layers size={16}/>,hide:!s.clipClipboard,run:()=>{s.pasteClip(t.id);onClose()}},
+  {label:'Paste at playhead',icon:<Layers size={16}/>,run:()=>{s.pasteClip(t.id);onClose()}},
+  {label:'Paste after this clip',icon:<Layers size={16}/>,hide:!s.clipClipboard,run:()=>{const cl=trackClips(t).find(x=>x.id===menu.clipId);s.pasteClip(t.id,cl?cl.offsetMs/1000+cl.buffer.duration:undefined,'after this clip');onClose()}},
   {label:'Denoise Voice',icon:<Wand2 size={16}/>,hide:isBeat,run:()=>onTool('denoise')},
   {label:'Remove',icon:<Trash2 size={15}/>,danger:true,run:()=>{s.deleteClip(t.id,menu.clipId);onRemoved();onClose()}},
  ];
@@ -252,8 +255,8 @@ function ClipToolSheet({s,tool,onClose}:{s:StudioState;tool:{kind:'shift'|'fade'
  const dur=clip.buffer.duration;
  if(tool.kind==='shift')return <Sheet title="Time Shift" eyebrow={t.name} subtitle="Move this clip earlier or later without changing its audio." onClose={onClose}>
   <div className="card">
-   <Control label="Shift" value={delta} min={-1000} max={1000} step={5} format={nudgeFmt} onChange={setDelta}/>
-   <div className="row gap-8 pad-top">{[-100,-10,10,100].map(v=><button type="button" key={v} className="btn subtle sm" onClick={()=>setDelta(d=>Math.max(-1000,Math.min(1000,d+v)))}>{v>0?'+':''}{v} ms</button>)}<button type="button" className="btn ghost sm" onClick={()=>setDelta(0)}>Reset</button></div>
+   <Control label="Shift" value={delta} min={-300} max={300} step={1} format={nudgeFmt} onChange={setDelta}/>
+   <div className="row gap-8 pad-top">{[-50,-10,10,50].map(v=><button type="button" key={v} className="btn subtle sm" onClick={()=>setDelta(d=>Math.max(-300,Math.min(300,d+v)))}>{v>0?'+':''}{v} ms</button>)}<button type="button" className="btn ghost sm" onClick={()=>setDelta(0)}>Reset</button></div>
    <p className="hint">Clip starts at {(clip.offsetMs/1000).toFixed(2)}s{delta?` → ${((clip.offsetMs+delta)/1000).toFixed(2)}s`:''}. Negative values pull it earlier to fix latency.</p>
   </div>
   <button type="button" className="btn primary lg full" onClick={()=>{s.shiftClip(t.id,clip.id,delta);onClose()}}>Apply shift</button>
