@@ -1,11 +1,15 @@
 export type EffectKey = 'pitch'|'compressor'|'eq'|'echo'|'reverb'|'bass'|'chorus'|'gate'|'deesser'|'saturation'|'limiter'|'stereo'|'highpass'|'flanger'|'phaser'|'tremolo';
 export type EffectState = {enabled:boolean; amount:number; mix:number; preset:string; timeMs?:number; feedback?:number; strength?:number;retuneSpeedMs?:number};
-export type AudioClip = {id:string;buffer:AudioBuffer;offsetMs:number;effects?:Record<EffectKey,EffectState>;volume?:number;pan?:number;pitchSemitones?:number};
+export type AudioClip = {id:string;buffer:AudioBuffer;offsetMs:number;effects?:Record<EffectKey,EffectState>;volume?:number;pan?:number;pitchSemitones?:number;dry?:AudioBuffer};
 export type Track = {id:string;name:string;kind:'vocal'|'beat'|'choir';color:string;buffer:AudioBuffer;clips?:AudioClip[];volume:number;pan:number;muted:boolean;solo:boolean;pitchSemitones?:number;offsetMs?:number;effects:Record<EffectKey,EffectState>;createdAt:number};
 export function trackClips(t:Track):AudioClip[]{return t.clips?.length?t.clips:[{id:`${t.id}:main`,buffer:t.buffer,offsetMs:t.offsetMs||0}]};
 export const defaultEffects = ():Record<EffectKey,EffectState> => ({
  pitch:{enabled:false,amount:50,mix:100,preset:'Natural',strength:70,retuneSpeedMs:55}, compressor:{enabled:true,amount:35,mix:100,preset:'Vocal'}, eq:{enabled:true,amount:50,mix:100,preset:'Vocal clarity'}, echo:{enabled:false,amount:25,mix:24,preset:'8th note bounce',timeMs:240,feedback:32}, reverb:{enabled:false,amount:18,mix:12,preset:'Small club'}, bass:{enabled:false,amount:35,mix:35,preset:'Warmth'}, chorus:{enabled:false,amount:25,mix:25,preset:'Subtle double'}, gate:{enabled:false,amount:25,mix:100,preset:'Gentle'}, deesser:{enabled:false,amount:35,mix:100,preset:'Soft S control'}, saturation:{enabled:false,amount:18,mix:22,preset:'Warm tape'}, limiter:{enabled:false,amount:35,mix:100,preset:'Transparent peak'}, stereo:{enabled:false,amount:45,mix:45,preset:'Natural width'}, highpass:{enabled:true,amount:28,mix:100,preset:'Vocal rumble cut'}, flanger:{enabled:false,amount:35,mix:22,preset:'Classic sweep'}, phaser:{enabled:false,amount:38,mix:28,preset:'Warm phase'}, tremolo:{enabled:false,amount:28,mix:55,preset:'Soft pulse'}
 });
+/** Beats are instrumentals: every voice effect starts bypassed (still fully editable by hand). */
+export const beatEffects=():Record<EffectKey,EffectState>=>{const e=defaultEffects();(Object.keys(e) as EffectKey[]).forEach(k=>{e[k]={...e[k],enabled:false}});return e};
+/** A voice track waiting for its first recording holds a one-sample silent buffer. */
+export const isEmptyTrack=(t:Track)=>trackClips(t).every(c=>c.buffer.length<=1);
 export const NUDGE_MIN=-1000,NUDGE_MAX=2000;
 export function trackRate(t:Pick<Track,'pitchSemitones'|'effects'>){const semis=(t.pitchSemitones||0)+(t.effects.pitch?.enabled?(t.effects.pitch.amount-50)*.24*((t.effects.pitch.strength??70)/100):0);return Math.pow(2,semis/12)}
 export function trackSpan(t:Track){const clips=trackClips(t);const rates=clips.map(c=>trackRate({...t,pitchSemitones:c.pitchSemitones??t.pitchSemitones,effects:c.effects||t.effects}));const offset=Math.min(...clips.map(c=>c.offsetMs/1000));const end=Math.max(0,...clips.map((c,i)=>c.offsetMs/1000+c.buffer.duration/rates[i]));return{rate:rates[0]||1,offset,end}}
