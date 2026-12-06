@@ -114,15 +114,25 @@ export class AudioStudio{
   await this.ready();
   if(this.stream?.active)return this.stream;
   if(!navigator.mediaDevices?.getUserMedia)throw new Error('Microphone unavailable');
-  this.stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false,channelCount:1},video:false});
+  this.stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:true,autoGainControl:false,channelCount:1},video:false});
   return this.stream;
+ }
+ /** Studio input stage: rumble/handling-noise cut (24 dB/oct high-pass at 85 Hz), hiss roll-off above 17 kHz.
+  * Everything the mic hears goes through this BEFORE it is recorded or monitored, so the raw take is already clean. */
+ inputChain(source:AudioNode){
+  const hp1=this.ctx.createBiquadFilter(),hp2=this.ctx.createBiquadFilter(),lp=this.ctx.createBiquadFilter();
+  hp1.type='highpass';hp1.frequency.value=85;hp1.Q.value=.707;
+  hp2.type='highpass';hp2.frequency.value=85;hp2.Q.value=.707;
+  lp.type='lowpass';lp.frequency.value=17000;lp.Q.value=.707;
+  source.connect(hp1);hp1.connect(hp2);hp2.connect(lp);
+  return {out:lp as AudioNode,nodes:[hp1,hp2,lp] as AudioNode[]};
  }
  async setMonitor(enabled:boolean){
   if(enabled){
    const stream=await this.requestMic();
    this.monitorNode?.disconnect();this.monitorGain?.disconnect();
    this.monitorNode=this.ctx.createMediaStreamSource(stream);this.monitorGain=this.ctx.createGain();this.monitorGain.gain.value=.18;
-   this.monitorNode.connect(this.monitorGain);this.monitorGain.connect(this.master);
+   const mc=this.inputChain(this.monitorNode);mc.out.connect(this.monitorGain);this.monitorGain.connect(this.master);
   }else{
    this.monitorNode?.disconnect();this.monitorGain?.disconnect();this.monitorNode=undefined;this.monitorGain=undefined;
    if(!this.recording){this.stream?.getTracks().forEach(t=>t.stop());this.stream=undefined}
@@ -149,13 +159,13 @@ export class AudioStudio{
        const total=chunks.reduce((n,c)=>n+c.length,0);if(!total)throw new Error('Empty recording');
        const buffer=this.ctx.createBuffer(1,total,this.ctx.sampleRate);const out=buffer.getChannelData(0);let at=0;
        for(const chunk of chunks){out.set(chunk,at);at+=chunk.length}
-       source.disconnect();node.disconnect();silent.disconnect();this.workletCapture=undefined;
+       source.disconnect();chain.nodes.forEach(n=>n.disconnect());node.disconnect();silent.disconnect();this.workletCapture=undefined;
        Promise.resolve(onStop(buffer)).catch(error=>onError?.(error));
-      }catch(error){source.disconnect();node.disconnect();silent.disconnect();this.workletCapture=undefined;onError?.(error)}
+      }catch(error){source.disconnect();chain.nodes.forEach(n=>n.disconnect());node.disconnect();silent.disconnect();this.workletCapture=undefined;onError?.(error)}
       finally{this.recording=false;if(!this.monitorNode){stream.getTracks().forEach(t=>t.stop());this.stream=undefined}}
      }
     };
-    source.connect(node);node.connect(silent);silent.connect(this.ctx.destination);
+    const chain=this.inputChain(source);chain.out.connect(node);node.connect(silent);silent.connect(this.ctx.destination);
     this.workletCapture=capture;this.recording=true;this.recordStart=performance.now();return;
    }catch{this.workletLoad=undefined}
   }
