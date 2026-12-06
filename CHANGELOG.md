@@ -65,3 +65,18 @@
 - Live reverb uses a shorter impulse response (about 40% less convolution work per track); exports still use the full-length reverb.
 - Waveforms no longer redraw on unrelated screen updates; the playhead loop avoids a layout read on every frame.
 - Noise reduction after a take yields to the UI more often.
+
+## Beats and voice tracks
+- Beats added with Add Beat are treated as beats: all voice effects start bypassed (the old default high-pass was cutting beat bass), voice presets are refused on them, and Reset returns them to bypassed. All controls stay editable by hand.
+- First recording goes to "Voice 1". "Add voice track" (bottom of the track list) creates an empty, armed Voice 2, 3... ready to record onto; recording with one armed fills that track instead of making a new one.
+
+## Beat docked to bottom
+- The beat track now sits at the bottom of the track space, just above the toolbar; voice tracks and "Add voice track" stack above it.
+
+## Auto Tune strength slider
+- "Apply Auto Tune" is replaced by a horizontal Auto Tune strength slider (0 = off). Releasing the slider re-tunes automatically after a short pause.
+- Tuning is non-destructive: each clip keeps its untouched take, so every change re-tunes from the original and 0 restores it. New takes start at 24%, the light correction they already received. The original is kept in memory for the session and is not saved with the project, so after reopening the project the current tuning becomes the new baseline.
+- Removed the duplicate "Correction amount" slider from the Pitch panel.
+
+## Warmer, less raw new vocals
+- New vocal tracks start with a Bass Boost "Warmth" stage on (about +5 dB low shelf), a slightly lower rumble cut so the added low end survives, a little more room reverb (amount 26, mix 17) and Auto Tune at 38% with a 110 ms retune speed. All of it remains adjustable per track.
