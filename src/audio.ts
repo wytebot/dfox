@@ -4,14 +4,33 @@ export type AudioClip = {id:string;buffer:AudioBuffer;offsetMs:number;effects?:R
 export type Track = {id:string;name:string;kind:'vocal'|'beat'|'choir';color:string;buffer:AudioBuffer;clips?:AudioClip[];volume:number;pan:number;muted:boolean;solo:boolean;pitchSemitones?:number;offsetMs?:number;effects:Record<EffectKey,EffectState>;createdAt:number};
 export function trackClips(t:Track):AudioClip[]{return t.clips?.length?t.clips:[{id:`${t.id}:main`,buffer:t.buffer,offsetMs:t.offsetMs||0}]};
 export const defaultEffects = ():Record<EffectKey,EffectState> => ({
- pitch:{enabled:false,amount:50,mix:100,preset:'Natural',strength:70,retuneSpeedMs:55}, compressor:{enabled:true,amount:35,mix:100,preset:'Vocal'}, eq:{enabled:true,amount:50,mix:100,preset:'Vocal clarity'}, echo:{enabled:false,amount:25,mix:24,preset:'8th note bounce',timeMs:240,feedback:32}, reverb:{enabled:false,amount:18,mix:12,preset:'Small club'}, bass:{enabled:false,amount:35,mix:35,preset:'Warmth'}, chorus:{enabled:false,amount:25,mix:25,preset:'Subtle double'}, gate:{enabled:false,amount:25,mix:100,preset:'Gentle'}, deesser:{enabled:false,amount:35,mix:100,preset:'Soft S control'}, saturation:{enabled:false,amount:18,mix:22,preset:'Warm tape'}, limiter:{enabled:false,amount:35,mix:100,preset:'Transparent peak'}, stereo:{enabled:false,amount:45,mix:45,preset:'Natural width'}, highpass:{enabled:true,amount:28,mix:100,preset:'Vocal rumble cut'}, flanger:{enabled:false,amount:35,mix:22,preset:'Classic sweep'}, phaser:{enabled:false,amount:38,mix:28,preset:'Warm phase'}, tremolo:{enabled:false,amount:28,mix:55,preset:'Soft pulse'}
+ pitch:{enabled:false,amount:50,mix:100,preset:'Natural',strength:70,retuneSpeedMs:55},
+ // Professional vocal chain, on by default: clean low end -> tone shaping -> de-ess -> levelling -> warmth -> space -> peak safety.
+ highpass:{enabled:true,amount:30,mix:100,preset:'Vocal rumble cut'},
+ gate:{enabled:false,amount:30,mix:100,preset:'Gentle'},
+ eq:{enabled:true,amount:58,mix:100,preset:'Vocal clarity'},
+ bass:{enabled:false,amount:38,mix:45,preset:'Warmth'},
+ deesser:{enabled:true,amount:45,mix:100,preset:'Soft S control'},
+ compressor:{enabled:true,amount:50,mix:100,preset:'Vocal'},
+ saturation:{enabled:true,amount:24,mix:30,preset:'Warm tape'},
+ chorus:{enabled:false,amount:30,mix:28,preset:'Subtle double'},
+ echo:{enabled:false,amount:30,mix:22,preset:'8th note bounce',timeMs:240,feedback:30},
+ reverb:{enabled:true,amount:30,mix:14,preset:'Small club'},
+ stereo:{enabled:false,amount:45,mix:45,preset:'Natural width'},
+ flanger:{enabled:false,amount:35,mix:25,preset:'Classic sweep'},
+ phaser:{enabled:false,amount:38,mix:30,preset:'Warm phase'},
+ tremolo:{enabled:false,amount:28,mix:55,preset:'Soft pulse'},
+ limiter:{enabled:true,amount:40,mix:100,preset:'Transparent peak'}
 });
 /** Beats are instrumentals: every voice effect starts bypassed (still fully editable by hand). */
 export const beatEffects=():Record<EffectKey,EffectState>=>{const e=defaultEffects();(Object.keys(e) as EffectKey[]).forEach(k=>{e[k]={...e[k],enabled:false}});return e};
 /** A voice track waiting for its first recording holds a one-sample silent buffer. */
 export const isEmptyTrack=(t:Track)=>trackClips(t).every(c=>c.buffer.length<=1);
 export const NUDGE_MIN=-1000,NUDGE_MAX=2000;
-export function trackRate(t:Pick<Track,'pitchSemitones'|'effects'>){const semis=(t.pitchSemitones||0)+(t.effects.pitch?.enabled?(t.effects.pitch.amount-50)*.24*((t.effects.pitch.strength??70)/100):0);return Math.pow(2,semis/12)}
+/** Soft pitch/speed curve: small slider moves give tiny changes (about 0.5 semitone for 10 steps off centre),
+ *  and only the far ends reach a big shift. Curve is quadratic so fine control sits around the centre. */
+export function pitchSemitones(amount:number,strength=70){const d=Math.max(-1,Math.min(1,(amount-50)/50));return Math.sign(d)*d*d*12*(strength/100)}
+export function trackRate(t:Pick<Track,'pitchSemitones'|'effects'>){const semis=(t.pitchSemitones||0)+(t.effects.pitch?.enabled?pitchSemitones(t.effects.pitch.amount,t.effects.pitch.strength??70):0);return Math.pow(2,semis/12)}
 export function trackSpan(t:Track){const clips=trackClips(t);const rates=clips.map(c=>trackRate({...t,pitchSemitones:c.pitchSemitones??t.pitchSemitones,effects:c.effects||t.effects}));const offset=Math.min(...clips.map(c=>c.offsetMs/1000));const end=Math.max(0,...clips.map((c,i)=>c.offsetMs/1000+c.buffer.duration/rates[i]));return{rate:rates[0]||1,offset,end}}
 export const presets = [
  {name:'Afrobeats Lead',genre:'Afrobeats',desc:'Forward, warm lead with controlled ambience',values:{compressor:48,eq:55,reverb:18,echo:14,bass:28}},
@@ -32,50 +51,144 @@ export const presets = [
  {name:'Bright Female Pop',genre:'Pop',desc:'Clear presence, smooth sibilance and controlled air',values:{compressor:48,eq:72,reverb:20,echo:14,bass:14,deesser:48,limiter:42}},
  {name:'Afro Soul',genre:'Afro Soul',desc:'Warm rounded vocal with organic ambience',values:{compressor:40,eq:54,reverb:30,echo:18,bass:38,saturation:24,stereo:38}}
 ];
-function effectMix(ctx:BaseAudioContext,last:AudioNode,node:AudioNode,state:EffectState):AudioNode {
+function effectMix(ctx:BaseAudioContext,last:AudioNode,node:AudioNode,state:EffectState,out?:AudioNode):AudioNode {
  const wet=ctx.createGain(),dry=ctx.createGain(),sum=ctx.createGain();
  const mix=Math.max(0,Math.min(1,state.mix/100));wet.gain.value=mix;dry.gain.value=1-mix;
- last.connect(dry);dry.connect(sum);last.connect(node);node.connect(wet);wet.connect(sum);return sum;
+ last.connect(dry);dry.connect(sum);last.connect(node);(out||node).connect(wet);wet.connect(sum);return sum;
 }
+const dbToGain=(db:number)=>Math.pow(10,db/20);
+const clamp=(v:number,lo:number,hi:number)=>Math.max(lo,Math.min(hi,v));
+const bq=(ctx:BaseAudioContext,type:BiquadFilterType,f:number,q=.707,gain=0)=>{const n=ctx.createBiquadFilter();n.type=type;n.frequency.value=f;n.Q.value=q;n.gain.value=gain;return n};
+/** Chain nodes in series and return {input,output}. */
+const series=(ctx:BaseAudioContext,nodes:AudioNode[])=>{const input=ctx.createGain(),output=ctx.createGain();let p:AudioNode=input;for(const n of nodes){p.connect(n);p=n}p.connect(output);return{input,output}};
 const impulseCache=new WeakMap<BaseAudioContext,Map<string,AudioBuffer>>();
+/** Studio-style reverb tail: pre-delay, discrete early reflections, dense decorrelated late field,
+ *  frequency-dependent decay (highs die faster, like real rooms/plates) and a gentle fade-in so it never smears the consonants. */
+const REVERB_SPEC:Record<string,{t:number;pre:number;damp:number;early:number;dens:number}>={
+ 'Small club':{t:.95,pre:.008,damp:.55,early:7,dens:.7},'Medium room':{t:1.5,pre:.014,damp:.5,early:8,dens:.75},
+ 'Large hall':{t:3.4,pre:.026,damp:.42,early:9,dens:.9},'Cathedral':{t:5.6,pre:.038,damp:.36,early:6,dens:.95},
+ 'Long and narrow':{t:2.8,pre:.018,damp:.62,early:5,dens:.65},'Stereo width':{t:2.0,pre:.012,damp:.45,early:10,dens:.85}
+};
 function impulse(ctx:BaseAudioContext,amount:number,preset:string){
  const cache=impulseCache.get(ctx)||new Map<string,AudioBuffer>();if(!impulseCache.has(ctx))impulseCache.set(ctx,cache);
  const live=typeof OfflineAudioContext==='undefined'||!(ctx instanceof OfflineAudioContext);
  const cacheKey=`${ctx.sampleRate}:${amount}:${preset}:${live?'live':'full'}`;const cached=cache.get(cacheKey);if(cached)return cached;
- const duration=preset==='Large hall'?3.8:preset==='Cathedral'?5.2:preset==='Long and narrow'?2.6:preset==='Stereo width'?1.8:preset==='Small club'?.9:preset==='Medium room'?1.35:1.1;
- const length=Math.max(1,Math.floor(ctx.sampleRate*duration*(.65+amount/180)*(live?.6:1))),b=ctx.createBuffer(2,length,ctx.sampleRate);
- for(let c=0;c<2;c++){const d=b.getChannelData(c);for(let i=0;i<length;i++){const z=Math.sin((i+1)*127.1+(c+1)*311.7)*43758.5453;const noise=(z-Math.floor(z))*2-1;d[i]=noise*Math.pow(1-i/length,2.2)*(c===0?1:.94)}}cache.set(cacheKey,b);return b;
+ const sp=REVERB_SPEC[preset]||REVERB_SPEC['Small club'];
+ const sr=ctx.sampleRate,decay=sp.t*(.7+amount/160)*(live?.7:1),length=Math.max(64,Math.floor(sr*(decay+sp.pre))),b=ctx.createBuffer(2,length,sr);
+ const pre=Math.floor(sp.pre*sr);
+ for(let c=0;c<2;c++){
+  const d=b.getChannelData(c);let seed=(c+1)*2654435761>>>0;const rnd=()=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296*2-1};
+  let lp=0;
+  for(let i=pre;i<length;i++){
+   const t=(i-pre)/sr,env=Math.exp(-6.91*t/decay);            // -60 dB at the decay time
+   const fade=Math.min(1,t/.012);                            // soft onset keeps words intelligible
+   // high frequencies decay faster: one-pole low-pass whose cutoff falls with time
+   const k=clamp(.9-sp.damp*Math.min(1,t/decay)*.85,.08,.95);
+   lp+= (rnd()-lp)*k;
+   d[i]=lp*env*fade*(.55+sp.dens*.45);
+  }
+  // discrete early reflections (different for L and R for width)
+  for(let e=0;e<sp.early;e++){const pos=pre+Math.floor((.004+Math.abs(rnd())*.05+e*.006)*sr);if(pos<length)d[pos]+=(rnd()>0?1:-1)*(.9-e*.08)*(c===0?1:.92)}
+ }
+ cache.set(cacheKey,b);return b;
 }
+/** Dynamics helper. Chrome's DynamicsCompressor adds automatic make-up gain; this returns the node plus a trim gain that
+ *  cancels it (so presets change dynamics/tone, not random loudness) and applies the net gain the preset wants. */
+function dynamics(ctx:BaseAudioContext,o:{thr:number;ratio:number;knee:number;att:number;rel:number;netDb?:number}){
+ const c=ctx.createDynamicsCompressor();c.threshold.value=clamp(o.thr,-100,0);c.knee.value=clamp(o.knee,0,40);c.ratio.value=clamp(o.ratio,1,20);c.attack.value=clamp(o.att,0,1);c.release.value=clamp(o.rel,0,1);
+ const outAt0=c.threshold.value*(1-1/c.ratio.value),makeupDb=-.6*outAt0,trim=ctx.createGain();trim.gain.value=dbToGain(-makeupDb+(o.netDb||0));
+ c.connect(trim);return{input:c as AudioNode,output:trim as AudioNode};
+}
+const COMP_SPEC:Record<string,{thr:number;ratio:number;knee:number;att:number;rel:number}>={
+ 'Gentle':{thr:-20,ratio:2.2,knee:24,att:.02,rel:.25},'Vocal':{thr:-26,ratio:3.6,knee:16,att:.008,rel:.16},
+ 'Rap punch':{thr:-30,ratio:5.5,knee:8,att:.004,rel:.1},'Heavy':{thr:-36,ratio:10,knee:3,att:.002,rel:.07}
+};
+type Band=[BiquadFilterType,number,number,number];
+const EQ_SPEC:Record<string,Band[]>={
+ 'Vocal clarity':[['peaking',280,1,-3],['peaking',3200,.9,3.5],['highshelf',10500,.7,3]],
+ 'Brightness':[['peaking',220,.9,-1.5],['peaking',5000,.8,3],['highshelf',9500,.7,5]],
+ 'Mid-range scoop':[['lowshelf',90,.7,2],['peaking',700,.8,-6],['peaking',3500,1,2],['highshelf',10000,.7,2.5]],
+ 'Low and high boost':[['lowshelf',110,.7,5],['peaking',400,1,-2],['highshelf',9000,.7,5]]
+};
+function gateCurve(thr:number,power:number){const n=65537,c=new Float32Array(n);for(let i=0;i<n;i++){const x=i*2/(n-1)-1,ax=Math.abs(x);c[i]=ax>=thr?x:x*Math.pow(ax/thr,power)}return c}
 export function connectTrackEffects(ctx:BaseAudioContext,source:AudioNode,fx:Record<EffectKey,EffectState>,when=0,stoppables:AudioScheduledSourceNode[]=[]){
  let last=source;
- const add=(key:EffectKey,node:AudioNode)=>{if(fx[key]?.enabled)last=effectMix(ctx,last,node,fx[key])};
- if(fx.highpass.enabled){const f=ctx.createBiquadFilter();f.type='highpass';f.frequency.value=fx.highpass.preset==='Plosive cleanup'?150:fx.highpass.preset==='Thin radio'?240:55+fx.highpass.amount*1.15;f.Q.value=.707;add('highpass',f)}
- if(fx.gate.enabled){const n=ctx.createDynamicsCompressor();n.threshold.value=-58+fx.gate.amount*.32;n.knee.value=4;n.ratio.value=fx.gate.preset==='Strong gate'?12:5;n.attack.value=.003;n.release.value=.09;add('gate',n)}
- if(fx.eq.enabled){const f=ctx.createBiquadFilter();const p=fx.eq.preset;f.type=p==='Telephone'?'bandpass':p==='Brightness'?'highshelf':p==='Low and high boost'?'lowshelf':'peaking';f.frequency.value=p==='Telephone'?1450:p==='Brightness'?4200:p==='Mid-range scoop'?650:p==='Low and high boost'?180:2800;f.Q.value=p==='Telephone'?1.15:.85;f.gain.value=p==='Mid-range scoop'?-3-fx.eq.amount*.07:p==='Low and high boost'?fx.eq.amount*.08:(fx.eq.amount-45)*.22;add('eq',f)}
- if(fx.bass.enabled){const f=ctx.createBiquadFilter();f.type='lowshelf';f.frequency.value=fx.bass.preset==='Deep bass'?65:fx.bass.preset==='Bass lift'?95:125;f.gain.value=fx.bass.amount*.14;add('bass',f)}
- if(fx.deesser.enabled){const f=ctx.createBiquadFilter();f.type='highshelf';f.frequency.value=fx.deesser.preset==='Air control'?9000:6200;f.gain.value=-(2+fx.deesser.amount*.13);add('deesser',f)}
- if(fx.compressor.enabled){const c=ctx.createDynamicsCompressor();c.threshold.value=-8-fx.compressor.amount*.42;c.knee.value=fx.compressor.preset==='Heavy'?4:18;c.ratio.value=fx.compressor.preset==='Gentle'?2:fx.compressor.preset==='Heavy'?8:fx.compressor.preset==='Rap punch'?6:2+fx.compressor.amount/16;c.attack.value=.003+(.03*(1-fx.compressor.amount/100));c.release.value=.08+fx.compressor.amount*.002;add('compressor',c)}
- if(fx.saturation.enabled){const sh=ctx.createWaveShaper();const curve=new Float32Array(2048);const drive=1+fx.saturation.amount*.09;for(let i=0;i<curve.length;i++){const x=i*2/(curve.length-1)-1;curve[i]=Math.tanh(x*drive)/Math.tanh(drive)}sh.curve=curve;sh.oversample='4x';add('saturation',sh)}
+ const add=(key:EffectKey,node:AudioNode,out?:AudioNode)=>{if(fx[key]?.enabled)last=effectMix(ctx,last,node,fx[key],out)};
+ // ---- High-pass: two cascaded 12 dB stages = 24 dB/oct, a proper studio low-cut ----
+ if(fx.highpass.enabled){const p=fx.highpass.preset,f=p==='Plosive cleanup'?130+fx.highpass.amount*.6:p==='Thin radio'?300+fx.highpass.amount*1.2:60+fx.highpass.amount*.95;const ch=series(ctx,[bq(ctx,'highpass',f,.54),bq(ctx,'highpass',f,1.3)]);add('highpass',ch.input,ch.output)}
+ // ---- Gate: downward expander (quiet noise is pulled down, anything above the threshold is untouched) ----
+ if(fx.gate.enabled){const p=fx.gate.preset,thr=dbToGain(-62+fx.gate.amount*.42+(p==='Room noise'?6:p==='Strong gate'?9:0)),sh=ctx.createWaveShaper();sh.curve=gateCurve(Math.min(.5,thr),p==='Strong gate'?3.2:p==='Room noise'?2:1.2);sh.oversample='none';add('gate',sh)}
+ // ---- EQ: multi-band curves per preset, scaled by the amount control ----
+ if(fx.eq.enabled){const p=fx.eq.preset,k=clamp(fx.eq.amount/50,.2,2);let ch;
+  if(p==='Telephone')ch=series(ctx,[bq(ctx,'highpass',450,.8),bq(ctx,'lowpass',3400,.8),bq(ctx,'peaking',1500,1.2,2+4*k)]);
+  else ch=series(ctx,(EQ_SPEC[p]||EQ_SPEC['Vocal clarity']).map(([t,f,q,g])=>bq(ctx,t,f,q,g*k)));
+  add('eq',ch.input,ch.output)}
+ // ---- Bass: low shelf for weight plus a low-mid body bump ----
+ if(fx.bass.enabled){const p=fx.bass.preset,g=fx.bass.amount*.15;const ch=p==='Deep bass'?series(ctx,[bq(ctx,'lowshelf',70,.7,g*1.1),bq(ctx,'peaking',50,1,g*.4)]):p==='Bass lift'?series(ctx,[bq(ctx,'lowshelf',95,.7,g),bq(ctx,'peaking',150,.9,g*.35)]):series(ctx,[bq(ctx,'lowshelf',125,.7,g),bq(ctx,'peaking',220,.8,g*.3)]);add('bass',ch.input,ch.output)}
+ // ---- De-esser: split-band (Linkwitz-Riley) so only the sibilant band is compressed, and only when it spikes ----
+ if(fx.deesser.enabled){
+  const p=fx.deesser.preset,fc=p==='Air control'?9000:p==='Strong S control'?5400:6500,a=fx.deesser.amount;
+  const inp=ctx.createGain(),out=ctx.createGain();
+  const lo=series(ctx,[bq(ctx,'lowpass',fc,.5)]),hi=series(ctx,[bq(ctx,'highpass',fc,.5)]);
+  const dyn=dynamics(ctx,{thr:-24-a*.28-(p==='Strong S control'?6:0),ratio:4+a/10+(p==='Strong S control'?4:0),knee:6,att:.001,rel:.045}),inv=ctx.createGain();inv.gain.value=-1;
+  inp.connect(lo.input);lo.output.connect(out);inp.connect(hi.input);hi.output.connect(dyn.input);dyn.output.connect(inv);inv.connect(out);
+  add('deesser',inp,out)}
+ // ---- Compressor: per-preset threshold / ratio / knee / attack / release with make-up gain handled ----
+ if(fx.compressor.enabled){const sp=COMP_SPEC[fx.compressor.preset]||COMP_SPEC['Vocal'],a=fx.compressor.amount;
+  const d=dynamics(ctx,{thr:sp.thr-(a-50)*.15,ratio:sp.ratio*(.75+a/200),knee:sp.knee,att:sp.att,rel:sp.rel,netDb:2+a*.06});add('compressor',d.input,d.output)}
+ // ---- Saturation: analogue-style colour with level compensation and tone shaping per preset ----
+ if(fx.saturation.enabled){
+  const p=fx.saturation.preset,drive=1+fx.saturation.amount*(p==='Vintage drive'?.14:p==='Tube colour'?.1:.08),n=4096,curve=new Float32Array(n),bias=p==='Tube colour'?.22:0;
+  const norm=Math.tanh(drive*(1+bias))-Math.tanh(drive*bias),ref=Math.max(1e-3,norm);
+  for(let i=0;i<n;i++){const x=i*2/(n-1)-1;curve[i]=p==='Vintage drive'?Math.max(-1,Math.min(1,(1.5*x*drive/(1+Math.abs(x*drive)))/(1.5*drive/(1+drive)))):(Math.tanh(drive*(x+bias))-Math.tanh(drive*bias))/ref}
+  const sh=ctx.createWaveShaper();sh.curve=curve;sh.oversample='4x';
+  const comp=ctx.createGain();comp.gain.value=dbToGain(-.55*20*Math.log10(Math.max(1,drive/Math.tanh(drive))));
+  const tone=p==='Warm tape'?bq(ctx,'highshelf',7000,.7,-3.5):p==='Vintage drive'?bq(ctx,'lowpass',9500,.7):bq(ctx,'highshelf',9000,.7,-1.5);
+  const ch=series(ctx,[sh,comp,tone]);add('saturation',ch.input,ch.output)}
+ // ---- Chorus / doubler ----
  if(fx.chorus.enabled){
-  // Two independently modulated, panned delay voices create a real one-track doubler.
   const sum=ctx.createGain();
   for(let i=0;i<2;i++){const d=ctx.createDelay(.06),lfo=ctx.createOscillator(),depth=ctx.createGain(),pan=ctx.createStereoPanner();d.delayTime.value=i===0?.014:.022;lfo.frequency.value=(fx.chorus.preset==='Wide chorus'?.52:fx.chorus.preset==='Thick vocal'?.24:.31)*(i===0?1:1.37);depth.gain.value=.0007+fx.chorus.amount*.00009;lfo.connect(depth);depth.connect(d.delayTime);pan.pan.value=i===0?-.58:.58;last.connect(d);d.connect(pan);pan.connect(sum);lfo.start(when);stoppables.push(lfo)}
   last=effectMix(ctx,last,sum,fx.chorus);
  }
- if(fx.echo.enabled){const d=ctx.createDelay(1.5),fb=ctx.createGain();const presetTime=fx.echo.preset==='Right to left'?420:fx.echo.preset==='8th note bounce'?240:fx.echo.preset==='Resonant buzz'?90:fx.echo.preset==='Slinky'?310:fx.echo.preset==='Coin drop'?160:fx.echo.preset==='Slapback'?110:fx.echo.preset==='Dotted quarter'?360:fx.echo.preset==='Ping-pong'?430:fx.echo.preset==='Triplet bounce'?320:180;d.delayTime.value=Math.max(.02,Math.min(1.5,(fx.echo.timeMs??presetTime)/1000));fb.gain.value=Math.min(.78,Math.max(0,(fx.echo.feedback??Math.min(72,8+fx.echo.amount*.5))/100));d.connect(fb);fb.connect(d);add('echo',d)}
- if(fx.reverb.enabled){const c=ctx.createConvolver();c.buffer=impulse(ctx,fx.reverb.amount,fx.reverb.preset);add('reverb',c)}
+ // ---- Echo: filtered feedback (repeats get darker and thinner like tape/analogue delays), true ping-pong for the stereo presets ----
+ if(fx.echo.enabled){
+  const pr=fx.echo.preset,presetTime=pr==='Right to left'?420:pr==='8th note bounce'?240:pr==='Resonant buzz'?90:pr==='Slinky'?310:pr==='Coin drop'?160:pr==='Slapback'?110:pr==='Dotted quarter'?360:pr==='Ping-pong'?430:pr==='Triplet bounce'?320:180;
+  const t=clamp((fx.echo.timeMs??presetTime)/1000,.02,1.4),fbv=clamp((fx.echo.feedback??Math.min(72,8+fx.echo.amount*.5))/100,0,.78),pp=pr==='Ping-pong'||pr==='Right to left';
+  const loop=()=>series(ctx,[bq(ctx,'highpass',230,.7),bq(ctx,'lowpass',pr==='Resonant buzz'?7000:4600,.7)]);
+  if(!pp){const d=ctx.createDelay(1.5),fb=ctx.createGain(),f=loop();d.delayTime.value=t;fb.gain.value=fbv;last.connect(d);d.connect(f.input);f.output.connect(fb);fb.connect(d);const outG=ctx.createGain();outG.gain.value=1;f.output.connect(outG);last=effectMix(ctx,last,d,fx.echo,outG)}
+  else{
+   const dl=ctx.createDelay(1.5),dr=ctx.createDelay(1.5),fl=loop(),fr=loop(),g1=ctx.createGain(),g2=ctx.createGain(),pl=ctx.createStereoPanner(),prr=ctx.createStereoPanner(),out=ctx.createGain(),inp=ctx.createGain();
+   dl.delayTime.value=t;dr.delayTime.value=t;g1.gain.value=Math.max(.35,fbv);g2.gain.value=Math.max(.35,fbv);pl.pan.value=-.85;prr.pan.value=.85;
+   inp.connect(dl);dl.connect(pl);pl.connect(out);dl.connect(fl.input);fl.output.connect(g1);g1.connect(dr);dr.connect(prr);prr.connect(out);dr.connect(fr.input);fr.output.connect(g2);g2.connect(dl);
+   last=effectMix(ctx,last,inp,fx.echo,out)}
+ }
+ // ---- Reverb: designed room/plate/hall tail, high- and low-cut so the vocal stays clear ----
+ if(fx.reverb.enabled){const c=ctx.createConvolver();c.buffer=impulse(ctx,fx.reverb.amount,fx.reverb.preset);const boost=ctx.createGain();boost.gain.value=1.7;const ch=series(ctx,[c,bq(ctx,'highpass',240,.7),bq(ctx,'lowpass',fx.reverb.preset==='Cathedral'||fx.reverb.preset==='Large hall'?6500:8500,.7),boost]);add('reverb',ch.input,ch.output)}
+ // ---- Stereo: decorrelated widening (works on mono vocals) with a mid/side width matrix ----
  if(fx.stereo.enabled){
   const up=ctx.createGain();up.channelCount=2;up.channelCountMode='explicit';up.channelInterpretation='speakers';last.connect(up);
   const split=ctx.createChannelSplitter(2),merge=ctx.createChannelMerger(2),out=ctx.createGain();up.connect(split);
-  const width=fx.stereo.preset==='Narrow centre'?.25:fx.stereo.preset==='Wide vocal'?1.8:.7;const a=(1+width)/2,b=(1-width)/2;
+  const pr=fx.stereo.preset,width=pr==='Narrow centre'?.25:pr==='Wide vocal'?1.8:1.25,hs=pr==='Narrow centre'?0:pr==='Wide vocal'?.016:.009,a=(1+width)/2,b=(1-width)/2;
+  const dly=ctx.createDelay(.05);dly.delayTime.value=hs;
   const ll=ctx.createGain(),lr=ctx.createGain(),rl=ctx.createGain(),rr=ctx.createGain();ll.gain.value=a;lr.gain.value=b;rl.gain.value=b;rr.gain.value=a;
-  split.connect(ll,0);split.connect(lr,0);split.connect(rl,1);split.connect(rr,1);ll.connect(merge,0,0);rl.connect(merge,0,0);lr.connect(merge,0,1);rr.connect(merge,0,1);merge.connect(out);
+  split.connect(ll,0);split.connect(lr,0);split.connect(dly,1);dly.connect(rl);dly.connect(rr);ll.connect(merge,0,0);rl.connect(merge,0,0);lr.connect(merge,0,1);rr.connect(merge,0,1);merge.connect(out);
   const wet=ctx.createGain(),dry=ctx.createGain(),sum=ctx.createGain(),mix=fx.stereo.mix/100;wet.gain.value=mix;dry.gain.value=1-mix;out.connect(wet);wet.connect(sum);last.connect(dry);dry.connect(sum);last=sum;
  }
- if(fx.flanger.enabled){const d=ctx.createDelay(.05),lfo=ctx.createOscillator(),depth=ctx.createGain();d.delayTime.value=.006;lfo.frequency.value=.12+fx.flanger.amount*.012;depth.gain.value=.001+fx.flanger.amount*.00008;lfo.connect(depth);depth.connect(d.delayTime);lfo.start(when);stoppables.push(lfo);add('flanger',d)}
- if(fx.phaser.enabled){let chain:AudioNode=last;const lfo=ctx.createOscillator(),mod=ctx.createGain();lfo.frequency.value=.08+fx.phaser.amount*.006;mod.gain.value=120+fx.phaser.amount*8;lfo.connect(mod);for(let i=0;i<4;i++){const a=ctx.createBiquadFilter();a.type='allpass';a.frequency.value=500+i*420;mod.connect(a.frequency);chain.connect(a);chain=a}lfo.start(when);stoppables.push(lfo);last=effectMix(ctx,last,chain,fx.phaser)}
- if(fx.tremolo.enabled){const g=ctx.createGain(),lfo=ctx.createOscillator(),depth=ctx.createGain();g.gain.value=1;lfo.frequency.value=.8+fx.tremolo.amount*.08;depth.gain.value=.05+fx.tremolo.amount*.004;lfo.connect(depth);depth.connect(g.gain);lfo.start(when);stoppables.push(lfo);add('tremolo',g)}
- if(fx.limiter.enabled){const c=ctx.createDynamicsCompressor();c.threshold.value=-2-fx.limiter.amount*.12;c.knee.value=0;c.ratio.value=20;c.attack.value=.001;c.release.value=.06;add('limiter',c)}
+ // ---- Flanger with regeneration ----
+ if(fx.flanger.enabled){const pr=fx.flanger.preset,rate=pr==='Jet plane'?.12:pr==='Subtle width'?.4:.25,fbv=pr==='Jet plane'?.72:pr==='Subtle width'?.2:.45,k=.4+fx.flanger.amount/100*1.2;
+  const d=ctx.createDelay(.05),lfo=ctx.createOscillator(),depth=ctx.createGain(),fb=ctx.createGain();d.delayTime.value=.004;lfo.frequency.value=rate*(.6+fx.flanger.amount/100);depth.gain.value=Math.min(.0035,.0022*k);fb.gain.value=fbv;lfo.connect(depth);depth.connect(d.delayTime);d.connect(fb);fb.connect(d);lfo.start(when);stoppables.push(lfo);add('flanger',d)}
+ // ---- Phaser: 6-stage all-pass sweep ----
+ if(fx.phaser.enabled){const pr=fx.phaser.preset,rate=pr==='Deep sweep'?.12:pr==='Vintage swirl'?.6:.3,span=(pr==='Deep sweep'?650:pr==='Vintage swirl'?420:280)*(.5+fx.phaser.amount/100);
+  const inp=ctx.createGain();let chain:AudioNode=inp;const lfo=ctx.createOscillator(),mod=ctx.createGain();lfo.frequency.value=rate;mod.gain.value=span;lfo.connect(mod);
+  const stages=pr==='Vintage swirl'?4:6;for(let i=0;i<stages;i++){const ap=ctx.createBiquadFilter();ap.type='allpass';ap.Q.value=.9;ap.frequency.value=450+i*380;mod.connect(ap.frequency);chain.connect(ap);chain=ap}
+  lfo.start(when);stoppables.push(lfo);add('phaser',inp,chain)}
+ // ---- Tremolo: depth and waveform per preset ----
+ if(fx.tremolo.enabled){const pr=fx.tremolo.preset,d=clamp(fx.tremolo.amount/100*(pr==='Hard chop'?1:pr==='Vintage tremolo'?.8:.55),.05,.95);
+  const g=ctx.createGain(),lfo=ctx.createOscillator(),depth=ctx.createGain();lfo.type=pr==='Hard chop'?'square':pr==='Vintage tremolo'?'triangle':'sine';lfo.frequency.value=pr==='Hard chop'?8:pr==='Vintage tremolo'?5.5:4.2;g.gain.value=1-d/2;depth.gain.value=d/2;lfo.connect(depth);depth.connect(g.gain);lfo.start(when);stoppables.push(lfo);add('tremolo',g)}
+ // ---- Limiter: drive into a fast ceiling, level-trimmed so the output sits just under full scale ----
+ if(fx.limiter.enabled){const pr=fx.limiter.preset,a=fx.limiter.amount,driveDb=(pr==='Firm ceiling'?4:pr==='Loudness catch'?2:0)+a*.04,drive=ctx.createGain();drive.gain.value=dbToGain(driveDb);
+  const d=dynamics(ctx,{thr:pr==='Firm ceiling'?-4:pr==='Loudness catch'?-3:-2,ratio:20,knee:0,att:.001,rel:pr==='Transparent peak'?.14:.08,netDb:-.5});drive.connect(d.input);add('limiter',drive,d.output)}
  return last;
 }
 type Live={gain:GainNode;pan:StereoPannerNode;clipVolume:number;clipPan:number}[];
