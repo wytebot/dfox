@@ -96,10 +96,10 @@ export const Waveform=memo(function Waveform({buffer,color}:{buffer:AudioBuffer;
   const c=ref.current;if(!c)return;
   const draw=()=>{
    const w=c.clientWidth,h=c.clientHeight,dpr=window.devicePixelRatio||1;if(!w||!h)return;
-   c.width=Math.round(w*dpr);c.height=Math.round(h*dpr);
+   const sc=Math.max(.25,Math.min(dpr,2,4096/w));c.width=Math.max(1,Math.round(w*sc));c.height=Math.max(1,Math.round(h*sc));
    const g=c.getContext('2d');if(!g)return;
-   g.setTransform(dpr,0,0,dpr,0,0);g.clearRect(0,0,w,h);
-   const bars=Math.max(8,Math.floor(w/3)),peaks=getPeaks(buffer,bars);
+   g.setTransform(c.width/w,0,0,c.height/h,0,0);g.clearRect(0,0,w,h);
+   const bars=Math.max(8,Math.min(1400,Math.floor(w/3))),peaks=getPeaks(buffer,bars);
    let max=.05;for(const p of peaks)if(p>max)max=p;
    g.fillStyle=color;const mid=h/2;
    for(let i=0;i<bars;i++){const a=Math.max(1,(peaks[i]/max)*(h-6)/2);g.fillRect(i*(w/bars),mid-a,Math.max(1.5,w/bars-1.2),a*2)}

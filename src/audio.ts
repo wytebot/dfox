@@ -1,3 +1,4 @@
+import {perfTier} from './perf';
 export type EffectKey = 'pitch'|'compressor'|'eq'|'echo'|'reverb'|'bass'|'chorus'|'gate'|'deesser'|'saturation'|'limiter'|'stereo'|'highpass'|'flanger'|'phaser'|'tremolo';
 export type EffectState = {enabled:boolean; amount:number; mix:number; preset:string; timeMs?:number; feedback?:number; strength?:number;retuneSpeedMs?:number};
 export type AudioClip = {id:string;buffer:AudioBuffer;offsetMs:number;effects?:Record<EffectKey,EffectState>;volume?:number;pan?:number;pitchSemitones?:number;dry?:AudioBuffer};
@@ -32,7 +33,8 @@ export const NUDGE_MIN=-1000,NUDGE_MAX=2000;
 export function pitchSemitones(amount:number,strength=70){const d=Math.max(-1,Math.min(1,(amount-50)/50));return Math.sign(d)*d*d*12*(strength/100)}
 export function trackRate(t:Pick<Track,'pitchSemitones'|'effects'>){const semis=(t.pitchSemitones||0)+(t.effects.pitch?.enabled?pitchSemitones(t.effects.pitch.amount,t.effects.pitch.strength??70):0);return Math.pow(2,semis/12)}
 export function trackSpan(t:Track){const clips=trackClips(t);const rates=clips.map(c=>trackRate({...t,pitchSemitones:c.pitchSemitones??t.pitchSemitones,effects:c.effects||t.effects}));const offset=Math.min(...clips.map(c=>c.offsetMs/1000));const end=Math.max(0,...clips.map((c,i)=>c.offsetMs/1000+c.buffer.duration/rates[i]));return{rate:rates[0]||1,offset,end}}
-export const presets = [
+export type PresetDef={name:string;genre:string;desc:string;values:Record<string,number>};
+export const presets:PresetDef[] = [
  {name:'Afrobeats Lead',genre:'Afrobeats',desc:'Forward, warm lead with controlled ambience',values:{compressor:48,eq:55,reverb:18,echo:14,bass:28}},
  {name:'Amapiano Smooth',genre:'Amapiano',desc:'Soft top end, round low mids and space',values:{compressor:34,eq:42,reverb:32,echo:24,bass:36}},
  {name:'Rap Presence',genre:'Rap',desc:'Dry, present vocal with firm dynamics',values:{compressor:66,eq:65,reverb:8,echo:6,bass:18}},
@@ -72,9 +74,9 @@ const REVERB_SPEC:Record<string,{t:number;pre:number;damp:number;early:number;de
 function impulse(ctx:BaseAudioContext,amount:number,preset:string){
  const cache=impulseCache.get(ctx)||new Map<string,AudioBuffer>();if(!impulseCache.has(ctx))impulseCache.set(ctx,cache);
  const live=typeof OfflineAudioContext==='undefined'||!(ctx instanceof OfflineAudioContext);
- const cacheKey=`${ctx.sampleRate}:${amount}:${preset}:${live?'live':'full'}`;const cached=cache.get(cacheKey);if(cached)return cached;
+ const cacheKey=`${ctx.sampleRate}:${amount}:${preset}:${live?'live'+perfTier():'full'}`;const cached=cache.get(cacheKey);if(cached)return cached;
  const sp=REVERB_SPEC[preset]||REVERB_SPEC['Small club'];
- const sr=ctx.sampleRate,decay=sp.t*(.7+amount/160)*(live?.7:1),length=Math.max(64,Math.floor(sr*(decay+sp.pre))),b=ctx.createBuffer(2,length,sr);
+ const sr=ctx.sampleRate,decay=sp.t*(.7+amount/160)*(live?(perfTier()==='low'?.45:perfTier()==='mid'?.6:.7):1),length=Math.max(64,Math.floor(sr*(decay+sp.pre))),b=ctx.createBuffer(2,length,sr);
  const pre=Math.floor(sp.pre*sr);
  for(let c=0;c<2;c++){
   const d=b.getChannelData(c);let seed=(c+1)*2654435761>>>0;const rnd=()=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296*2-1};
@@ -113,6 +115,9 @@ const EQ_SPEC:Record<string,Band[]>={
 function gateCurve(thr:number,power:number){const n=65537,c=new Float32Array(n);for(let i=0;i<n;i++){const x=i*2/(n-1)-1,ax=Math.abs(x);c[i]=ax>=thr?x:x*Math.pow(ax/thr,power)}return c}
 export function connectTrackEffects(ctx:BaseAudioContext,source:AudioNode,fx:Record<EffectKey,EffectState>,when=0,stoppables:AudioScheduledSourceNode[]=[]){
  let last=source;
+ const liveCtx=typeof OfflineAudioContext==='undefined'||!(ctx instanceof OfflineAudioContext),tier=perfTier();
+ // On weak devices the LIVE chain drops purely decorative modulation effects (the exported mix keeps everything).
+ const lite=(k:string)=>liveCtx&&tier==='low'&&(k==='chorus'||k==='flanger'||k==='phaser'||k==='tremolo'||k==='stereo');
  const add=(key:EffectKey,node:AudioNode,out?:AudioNode)=>{if(fx[key]?.enabled)last=effectMix(ctx,last,node,fx[key],out)};
  // ---- High-pass: two cascaded 12 dB stages = 24 dB/oct, a proper studio low-cut ----
  if(fx.highpass.enabled){const p=fx.highpass.preset,f=p==='Plosive cleanup'?130+fx.highpass.amount*.6:p==='Thin radio'?300+fx.highpass.amount*1.2:60+fx.highpass.amount*.95;const ch=series(ctx,[bq(ctx,'highpass',f,.54),bq(ctx,'highpass',f,1.3)]);add('highpass',ch.input,ch.output)}
@@ -141,12 +146,12 @@ export function connectTrackEffects(ctx:BaseAudioContext,source:AudioNode,fx:Rec
   const p=fx.saturation.preset,drive=1+fx.saturation.amount*(p==='Vintage drive'?.14:p==='Tube colour'?.1:.08),n=4096,curve=new Float32Array(n),bias=p==='Tube colour'?.22:0;
   const norm=Math.tanh(drive*(1+bias))-Math.tanh(drive*bias),ref=Math.max(1e-3,norm);
   for(let i=0;i<n;i++){const x=i*2/(n-1)-1;curve[i]=p==='Vintage drive'?Math.max(-1,Math.min(1,(1.5*x*drive/(1+Math.abs(x*drive)))/(1.5*drive/(1+drive)))):(Math.tanh(drive*(x+bias))-Math.tanh(drive*bias))/ref}
-  const sh=ctx.createWaveShaper();sh.curve=curve;sh.oversample='4x';
+  const sh=ctx.createWaveShaper();sh.curve=curve;sh.oversample=liveCtx&&tier!=='high'?(tier==='low'?'none':'2x'):'4x';
   const comp=ctx.createGain();comp.gain.value=dbToGain(-.55*20*Math.log10(Math.max(1,drive/Math.tanh(drive))));
   const tone=p==='Warm tape'?bq(ctx,'highshelf',7000,.7,-3.5):p==='Vintage drive'?bq(ctx,'lowpass',9500,.7):bq(ctx,'highshelf',9000,.7,-1.5);
   const ch=series(ctx,[sh,comp,tone]);add('saturation',ch.input,ch.output)}
  // ---- Chorus / doubler ----
- if(fx.chorus.enabled){
+ if(fx.chorus.enabled&&!lite('chorus')){
   const sum=ctx.createGain();
   for(let i=0;i<2;i++){const d=ctx.createDelay(.06),lfo=ctx.createOscillator(),depth=ctx.createGain(),pan=ctx.createStereoPanner();d.delayTime.value=i===0?.014:.022;lfo.frequency.value=(fx.chorus.preset==='Wide chorus'?.52:fx.chorus.preset==='Thick vocal'?.24:.31)*(i===0?1:1.37);depth.gain.value=.0007+fx.chorus.amount*.00009;lfo.connect(depth);depth.connect(d.delayTime);pan.pan.value=i===0?-.58:.58;last.connect(d);d.connect(pan);pan.connect(sum);lfo.start(when);stoppables.push(lfo)}
   last=effectMix(ctx,last,sum,fx.chorus);
@@ -166,7 +171,7 @@ export function connectTrackEffects(ctx:BaseAudioContext,source:AudioNode,fx:Rec
  // ---- Reverb: designed room/plate/hall tail, high- and low-cut so the vocal stays clear ----
  if(fx.reverb.enabled){const c=ctx.createConvolver();c.buffer=impulse(ctx,fx.reverb.amount,fx.reverb.preset);const boost=ctx.createGain();boost.gain.value=1.7;const ch=series(ctx,[c,bq(ctx,'highpass',240,.7),bq(ctx,'lowpass',fx.reverb.preset==='Cathedral'||fx.reverb.preset==='Large hall'?6500:8500,.7),boost]);add('reverb',ch.input,ch.output)}
  // ---- Stereo: decorrelated widening (works on mono vocals) with a mid/side width matrix ----
- if(fx.stereo.enabled){
+ if(fx.stereo.enabled&&!lite('stereo')){
   const up=ctx.createGain();up.channelCount=2;up.channelCountMode='explicit';up.channelInterpretation='speakers';last.connect(up);
   const split=ctx.createChannelSplitter(2),merge=ctx.createChannelMerger(2),out=ctx.createGain();up.connect(split);
   const pr=fx.stereo.preset,width=pr==='Narrow centre'?.25:pr==='Wide vocal'?1.8:1.25,hs=pr==='Narrow centre'?0:pr==='Wide vocal'?.016:.009,a=(1+width)/2,b=(1-width)/2;
@@ -176,15 +181,15 @@ export function connectTrackEffects(ctx:BaseAudioContext,source:AudioNode,fx:Rec
   const wet=ctx.createGain(),dry=ctx.createGain(),sum=ctx.createGain(),mix=fx.stereo.mix/100;wet.gain.value=mix;dry.gain.value=1-mix;out.connect(wet);wet.connect(sum);last.connect(dry);dry.connect(sum);last=sum;
  }
  // ---- Flanger with regeneration ----
- if(fx.flanger.enabled){const pr=fx.flanger.preset,rate=pr==='Jet plane'?.12:pr==='Subtle width'?.4:.25,fbv=pr==='Jet plane'?.72:pr==='Subtle width'?.2:.45,k=.4+fx.flanger.amount/100*1.2;
+ if(fx.flanger.enabled&&!lite('flanger')){const pr=fx.flanger.preset,rate=pr==='Jet plane'?.12:pr==='Subtle width'?.4:.25,fbv=pr==='Jet plane'?.72:pr==='Subtle width'?.2:.45,k=.4+fx.flanger.amount/100*1.2;
   const d=ctx.createDelay(.05),lfo=ctx.createOscillator(),depth=ctx.createGain(),fb=ctx.createGain();d.delayTime.value=.004;lfo.frequency.value=rate*(.6+fx.flanger.amount/100);depth.gain.value=Math.min(.0035,.0022*k);fb.gain.value=fbv;lfo.connect(depth);depth.connect(d.delayTime);d.connect(fb);fb.connect(d);lfo.start(when);stoppables.push(lfo);add('flanger',d)}
  // ---- Phaser: 6-stage all-pass sweep ----
- if(fx.phaser.enabled){const pr=fx.phaser.preset,rate=pr==='Deep sweep'?.12:pr==='Vintage swirl'?.6:.3,span=(pr==='Deep sweep'?650:pr==='Vintage swirl'?420:280)*(.5+fx.phaser.amount/100);
+ if(fx.phaser.enabled&&!lite('phaser')){const pr=fx.phaser.preset,rate=pr==='Deep sweep'?.12:pr==='Vintage swirl'?.6:.3,span=(pr==='Deep sweep'?650:pr==='Vintage swirl'?420:280)*(.5+fx.phaser.amount/100);
   const inp=ctx.createGain();let chain:AudioNode=inp;const lfo=ctx.createOscillator(),mod=ctx.createGain();lfo.frequency.value=rate;mod.gain.value=span;lfo.connect(mod);
   const stages=pr==='Vintage swirl'?4:6;for(let i=0;i<stages;i++){const ap=ctx.createBiquadFilter();ap.type='allpass';ap.Q.value=.9;ap.frequency.value=450+i*380;mod.connect(ap.frequency);chain.connect(ap);chain=ap}
   lfo.start(when);stoppables.push(lfo);add('phaser',inp,chain)}
  // ---- Tremolo: depth and waveform per preset ----
- if(fx.tremolo.enabled){const pr=fx.tremolo.preset,d=clamp(fx.tremolo.amount/100*(pr==='Hard chop'?1:pr==='Vintage tremolo'?.8:.55),.05,.95);
+ if(fx.tremolo.enabled&&!lite('tremolo')){const pr=fx.tremolo.preset,d=clamp(fx.tremolo.amount/100*(pr==='Hard chop'?1:pr==='Vintage tremolo'?.8:.55),.05,.95);
   const g=ctx.createGain(),lfo=ctx.createOscillator(),depth=ctx.createGain();lfo.type=pr==='Hard chop'?'square':pr==='Vintage tremolo'?'triangle':'sine';lfo.frequency.value=pr==='Hard chop'?8:pr==='Vintage tremolo'?5.5:4.2;g.gain.value=1-d/2;depth.gain.value=d/2;lfo.connect(depth);depth.connect(g.gain);lfo.start(when);stoppables.push(lfo);add('tremolo',g)}
  // ---- Limiter: drive into a fast ceiling, level-trimmed so the output sits just under full scale ----
  if(fx.limiter.enabled){const pr=fx.limiter.preset,a=fx.limiter.amount,driveDb=(pr==='Firm ceiling'?4:pr==='Loudness catch'?2:0)+a*.04,drive=ctx.createGain();drive.gain.value=dbToGain(driveDb);
@@ -208,7 +213,9 @@ export class AudioStudio{
  private sources:AudioBufferSourceNode[]=[];private extras:AudioScheduledSourceNode[]=[];private live=new Map<string,Live>();
  private endTimer?:number;private meterBuf:Float32Array<ArrayBuffer>;
  constructor(){
-  this.ctx=new AudioContext({latencyHint:'balanced'});
+  this.ctx=new AudioContext({latencyHint:perfTier()==='low'?'playback':'balanced'});
+  // Android can suspend audio when the app is backgrounded/foregrounded or the screen dims: recover instead of going silent.
+  if(typeof document!=='undefined')document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&(this.playing||this.recording)){if(this.ctx.state!=='running')void this.ctx.resume().catch(()=>{});void this.holdAwake()}});
   this.master=this.ctx.createGain();this.master.gain.value=.82;
   this.analyser=this.ctx.createAnalyser();this.analyser.fftSize=1024;this.meterBuf=new Float32Array(this.analyser.fftSize) as Float32Array<ArrayBuffer>;
   this.safetyLimiter=this.ctx.createDynamicsCompressor();
@@ -224,6 +231,9 @@ export class AudioStudio{
  cursor(){return this.playing?this.position():this.headSec}
  async prepareRecorder(){if(!(this.ctx.audioWorklet&&typeof AudioWorkletNode!=='undefined'))return;try{this.workletLoad??=this.ctx.audioWorklet.addModule('/audio-recorder.worklet.js');await this.workletLoad}catch{this.workletLoad=undefined}}
  async ready(){if(this.ctx.state!=='running')await this.ctx.resume()}
+ private wake?:{release?:()=>Promise<void>};
+ async holdAwake(){try{const wl=(navigator as any).wakeLock;if(wl&&!this.wake)this.wake=await wl.request('screen')}catch{}}
+ releaseAwake(){try{void this.wake?.release?.()}catch{}this.wake=undefined}
  /** Output level 0..1 (RMS-ish, for the meter). */
  level(){this.analyser.getFloatTimeDomainData(this.meterBuf);let s=0;for(let i=0;i<this.meterBuf.length;i++)s+=this.meterBuf[i]*this.meterBuf[i];return Math.min(1,Math.sqrt(s/this.meterBuf.length)*3.2)}
  /** Seconds since playback started (0 when stopped). */
@@ -305,7 +315,7 @@ export class AudioStudio{
     if(!this.monitorNode){stream.getTracks().forEach(t=>t.stop());this.stream=undefined}
    }
   };
-  rec.start();this.recording=true;this.recordStart=performance.now();
+  rec.start();this.recording=true;void this.holdAwake();this.recordStart=performance.now();
  }
  stopRecord(){
   if(this.workletCapture){this.workletCapture.node.port.postMessage({type:'flush'});return}
@@ -332,7 +342,7 @@ export class AudioStudio{
   await this.ready();this.stop();
   const soloing=tracks.some(t=>t.solo),audibleOf=(t:Track)=>!t.muted&&(!soloing||t.solo);
   if(!tracks.some(audibleOf))return false;
-  const when=this.ctx.currentTime+.06;
+  const tier=perfTier(),when=this.ctx.currentTime+(tier==='low'?.22:tier==='mid'?.1:.06);void this.holdAwake();
   // every track gets a (possibly silent) source so mute/solo can be toggled live without a restart
   for(const t of tracks)this.addTrack(t,when,from,audibleOf(t));
   this.playing=true;this.startAt=when-from;this.duration=Math.max(...tracks.map(t=>trackSpan(t).end));
@@ -354,6 +364,7 @@ export class AudioStudio{
   for(const s of this.sources){try{s.stop()}catch{}}
   for(const e of this.extras){try{e.stop()}catch{}}
   this.sources=[];this.extras=[];this.live.clear();this.playing=false;
+  if(!this.recording)this.releaseAwake();
  }
  async renderMix(tracks:Track[]){
   if(!tracks.length)throw new Error('Nothing to render');
