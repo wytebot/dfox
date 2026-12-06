@@ -36,9 +36,10 @@ function effectMix(ctx:BaseAudioContext,last:AudioNode,node:AudioNode,state:Effe
 const impulseCache=new WeakMap<BaseAudioContext,Map<string,AudioBuffer>>();
 function impulse(ctx:BaseAudioContext,amount:number,preset:string){
  const cache=impulseCache.get(ctx)||new Map<string,AudioBuffer>();if(!impulseCache.has(ctx))impulseCache.set(ctx,cache);
- const cacheKey=`${ctx.sampleRate}:${amount}:${preset}`;const cached=cache.get(cacheKey);if(cached)return cached;
+ const live=typeof OfflineAudioContext==='undefined'||!(ctx instanceof OfflineAudioContext);
+ const cacheKey=`${ctx.sampleRate}:${amount}:${preset}:${live?'live':'full'}`;const cached=cache.get(cacheKey);if(cached)return cached;
  const duration=preset==='Large hall'?3.8:preset==='Cathedral'?5.2:preset==='Long and narrow'?2.6:preset==='Stereo width'?1.8:preset==='Small club'?.9:preset==='Medium room'?1.35:1.1;
- const length=Math.max(1,Math.floor(ctx.sampleRate*duration*(.65+amount/180))),b=ctx.createBuffer(2,length,ctx.sampleRate);
+ const length=Math.max(1,Math.floor(ctx.sampleRate*duration*(.65+amount/180)*(live?.6:1))),b=ctx.createBuffer(2,length,ctx.sampleRate);
  for(let c=0;c<2;c++){const d=b.getChannelData(c);for(let i=0;i<length;i++){const z=Math.sin((i+1)*127.1+(c+1)*311.7)*43758.5453;const noise=(z-Math.floor(z))*2-1;d[i]=noise*Math.pow(1-i/length,2.2)*(c===0?1:.94)}}cache.set(cacheKey,b);return b;
 }
 export function connectTrackEffects(ctx:BaseAudioContext,source:AudioNode,fx:Record<EffectKey,EffectState>,when=0,stoppables:AudioScheduledSourceNode[]=[]){
@@ -90,13 +91,16 @@ export class AudioStudio{
  private sources:AudioBufferSourceNode[]=[];private extras:AudioScheduledSourceNode[]=[];private live=new Map<string,Live>();
  private endTimer?:number;private meterBuf:Float32Array<ArrayBuffer>;
  constructor(){
-  this.ctx=new AudioContext({latencyHint:'interactive'});
+  this.ctx=new AudioContext({latencyHint:'balanced'});
   this.master=this.ctx.createGain();this.master.gain.value=.82;
   this.analyser=this.ctx.createAnalyser();this.analyser.fftSize=1024;this.meterBuf=new Float32Array(this.analyser.fftSize) as Float32Array<ArrayBuffer>;
   this.safetyLimiter=this.ctx.createDynamicsCompressor();
   const l=this.safetyLimiter;l.threshold.value=-1.2;l.knee.value=0;l.ratio.value=12;l.attack.value=.002;l.release.value=.12;
   this.master.connect(l);l.connect(this.analyser);this.analyser.connect(this.ctx.destination);
+  // Opening the microphone can suspend/interrupt output on Android WebView and iOS; keep the beat running.
+  this.ctx.onstatechange=()=>{if((this.playing||this.recording)&&this.ctx.state!=='running')void this.ctx.resume().catch(()=>{})};
  }
+ async prepareRecorder(){if(!(this.ctx.audioWorklet&&typeof AudioWorkletNode!=='undefined'))return;try{this.workletLoad??=this.ctx.audioWorklet.addModule('/audio-recorder.worklet.js');await this.workletLoad}catch{this.workletLoad=undefined}}
  async ready(){if(this.ctx.state!=='running')await this.ctx.resume()}
  /** Output level 0..1 (RMS-ish, for the meter). */
  level(){this.analyser.getFloatTimeDomainData(this.meterBuf);let s=0;for(let i=0;i<this.meterBuf.length;i++)s+=this.meterBuf[i]*this.meterBuf[i];return Math.min(1,Math.sqrt(s/this.meterBuf.length)*3.2)}
@@ -333,4 +337,59 @@ export function getPeaks(buffer:AudioBuffer,bins:number){
  const out=new Float32Array(bins),ch=buffer.getChannelData(0),step=Math.max(1,Math.floor(ch.length/bins));
  for(let b=0;b<bins;b++){let max=0;const from=b*step,to=Math.min(ch.length,from+step),stride=Math.max(1,Math.floor((to-from)/64));for(let i=from;i<to;i+=stride){const a=Math.abs(ch[i]);if(a>max)max=a}out[b]=max}
  m.set(bins,out);return out;
+}
+
+/** In-place-safe linear/curved fade on a copy of the buffer. Durations in seconds. */
+export function fadeBuffer(ctx:BaseAudioContext,src:AudioBuffer,fadeInSec:number,fadeOutSec:number):AudioBuffer{
+ const out=ctx.createBuffer(src.numberOfChannels,src.length,src.sampleRate);
+ const inN=Math.min(src.length,Math.floor(Math.max(0,fadeInSec)*src.sampleRate)),outN=Math.min(src.length,Math.floor(Math.max(0,fadeOutSec)*src.sampleRate));
+ for(let c=0;c<src.numberOfChannels;c++){
+  const d=out.getChannelData(c);d.set(src.getChannelData(c));
+  for(let i=0;i<inN;i++){const f=i/inN;d[i]*=f*f*(3-2*f)}
+  for(let i=0;i<outN;i++){const f=i/outN;d[src.length-1-i]*=f*f*(3-2*f)}
+ }
+ return out;
+}
+
+function fftInPlace(re:Float32Array,im:Float32Array,inverse:boolean){
+ const n=re.length;
+ for(let i=1,j=0;i<n;i++){let bit=n>>1;for(;j&bit;bit>>=1)j^=bit;j^=bit;if(i<j){const tr=re[i];re[i]=re[j];re[j]=tr;const ti=im[i];im[i]=im[j];im[j]=ti}}
+ for(let len=2;len<=n;len<<=1){
+  const ang=2*Math.PI/len*(inverse?1:-1),wr=Math.cos(ang),wi=Math.sin(ang);
+  for(let i=0;i<n;i+=len){let cr=1,ci=0;for(let k=0;k<len/2;k++){const a=i+k,b=a+len/2,xr=re[b]*cr-im[b]*ci,xi=re[b]*ci+im[b]*cr;re[b]=re[a]-xr;im[b]=im[a]-xi;re[a]+=xr;im[a]+=xi;const t=cr*wr-ci*wi;ci=cr*wi+ci*wr;cr=t}}
+ }
+ if(inverse)for(let i=0;i<n;i++){re[i]/=n;im[i]/=n}
+}
+
+/** Spectral-gate noise reduction. The noise profile is learned from the quietest
+ * frames of the clip itself, then subtracted per frequency bin with time/frequency smoothing. */
+export async function denoiseBuffer(ctx:BaseAudioContext,src:AudioBuffer,strength=0.65):Promise<AudioBuffer>{
+ const N=1024,hop=256,bins=N/2+1,win=new Float32Array(N);
+ for(let i=0;i<N;i++)win[i]=.5-.5*Math.cos(2*Math.PI*i/N);
+ const out=ctx.createBuffer(src.numberOfChannels,src.length,src.sampleRate);
+ const alpha=1.2+strength*2.2,floor=Math.max(.05,.32-strength*.26);
+ for(let ch=0;ch<src.numberOfChannels;ch++){
+  const x=src.getChannelData(ch),len=x.length,padded=len+N*2,sig=new Float32Array(padded);sig.set(x,N);
+  const frames=Math.max(1,Math.floor((padded-N)/hop)+1);
+  const re=new Float32Array(N),im=new Float32Array(N);
+  const mags:Float32Array[]=new Array(frames),energy=new Float32Array(frames);
+  const forward=(f:number)=>{const o=f*hop;for(let i=0;i<N;i++){re[i]=sig[o+i]*win[i];im[i]=0}fftInPlace(re,im,false)};
+  for(let f=0;f<frames;f++){
+   forward(f);const m=new Float32Array(bins);let e=0;for(let k=0;k<bins;k++){m[k]=Math.hypot(re[k],im[k]);e+=m[k]*m[k]}mags[f]=m;energy[f]=e;
+   if(f%120===119)await new Promise(r=>setTimeout(r,0));
+  }
+  const order=Array.from(energy.keys()).sort((a,b)=>energy[a]-energy[b]),use=Math.max(3,Math.floor(frames*.12));
+  const noise=new Float32Array(bins);for(let j=0;j<use;j++){const m=mags[order[Math.min(order.length-1,j)]];for(let k=0;k<bins;k++)noise[k]+=m[k]/use}
+  const acc=new Float32Array(padded),norm=new Float32Array(padded),prevGain=new Float32Array(bins).fill(1),gain=new Float32Array(bins);
+  for(let f=0;f<frames;f++){
+   forward(f);const m=mags[f];
+   for(let k=0;k<bins;k++){const g=m[k]>1e-9?1-alpha*noise[k]/m[k]:0;gain[k]=Math.max(floor,Math.min(1,g))}
+   for(let k=0;k<bins;k++){const s=(gain[Math.max(0,k-1)]+gain[k]*2+gain[Math.min(bins-1,k+1)])/4,t=s<prevGain[k]?s:prevGain[k]*.6+s*.4;prevGain[k]=t;re[k]*=t;im[k]*=t;if(k>0&&k<N/2){re[N-k]=re[k];im[N-k]=-im[k]}}
+   im[0]=0;im[N/2]=0;fftInPlace(re,im,true);
+   const o=f*hop;for(let i=0;i<N;i++){acc[o+i]+=re[i]*win[i];norm[o+i]+=win[i]*win[i]}
+   if(f%120===119)await new Promise(r=>setTimeout(r,0));
+  }
+  const d=out.getChannelData(ch);for(let i=0;i<len;i++){const n=norm[i+N];d[i]=n>1e-6?acc[i+N]/n:0}
+ }
+ return out;
 }

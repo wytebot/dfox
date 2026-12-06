@@ -1,4 +1,4 @@
-import {useEffect,useRef,useState} from 'react';
+import {memo,useEffect,useRef,useState} from 'react';
 import type {CSSProperties,ReactNode} from 'react';
 import {X,Check} from 'lucide-react';
 import {getPeaks} from '../audio';
@@ -90,7 +90,7 @@ export function Toast({text}:{text:string}){
  return <div className="toast" role="status" aria-live="polite"><Check size={16}/><span>{text}</span></div>;
 }
 
-export function Waveform({buffer,color}:{buffer:AudioBuffer;color:string}){
+export const Waveform=memo(function Waveform({buffer,color}:{buffer:AudioBuffer;color:string}){
  const ref=useRef<HTMLCanvasElement>(null);
  useEffect(()=>{
   const c=ref.current;if(!c)return;
@@ -109,4 +109,4 @@ export function Waveform({buffer,color}:{buffer:AudioBuffer;color:string}){
   return()=>ro.disconnect();
  },[buffer,color]);
  return <canvas ref={ref} className="wave-canvas" aria-hidden="true"/>;
-}
+});

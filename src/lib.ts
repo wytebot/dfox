@@ -30,6 +30,10 @@ export const tips:Record<string,string>={
 };
 
 export const EFFECT_ORDER:EffectKey[]=['pitch','compressor','eq','echo','reverb','bass','chorus','gate','deesser','saturation','limiter','stereo','highpass','flanger','phaser','tremolo'];
+export const FX_GROUP:EffectKey[]=['pitch','bass','chorus','gate','deesser','saturation','limiter','stereo','highpass','flanger','phaser','tremolo'];
+export type FxCategory='fx'|'compressor'|'eq'|'echo'|'reverb';
+export const FX_CATEGORIES:{id:FxCategory;label:string}[]=[{id:'fx',label:'FX'},{id:'compressor',label:'Compressor'},{id:'eq',label:'EQ'},{id:'echo',label:'Echo'},{id:'reverb',label:'Reverb'}];
+export const categoryOf=(k:EffectKey):FxCategory=>FX_GROUP.includes(k)?'fx':k as FxCategory;
 export const EFFECT_NAMES:Record<EffectKey,string>={pitch:'Pitch Shift',compressor:'Compressor',eq:'Equalizer',echo:'Echo / Delay',reverb:'Reverb',bass:'Bass Boost',chorus:'Chorus / Doubler',gate:'Noise Gate',deesser:'De-esser',saturation:'Saturation',limiter:'Limiter',stereo:'Stereo Width',highpass:'High-pass Filter',flanger:'Flanger',phaser:'Phaser',tremolo:'Tremolo'};
 export const EFFECT_TAB:Record<EffectKey,string>={pitch:'Pitch',compressor:'Comp',eq:'EQ',echo:'Echo',reverb:'Reverb',bass:'Bass',chorus:'Chorus',gate:'Gate',deesser:'De-ess',saturation:'Sat',limiter:'Limit',stereo:'Width',highpass:'HPF',flanger:'Flange',phaser:'Phase',tremolo:'Tremolo'};
 export const EFFECT_TITLE:Record<EffectKey,string>={pitch:'Pitch shift (changes playback speed)' ,compressor:'Compressor',eq:'Equalizer',echo:'Echo / Delay',reverb:'Reverb',bass:'Bass boost',chorus:'Chorus / Doubler',gate:'Noise gate (light)',deesser:'Sibilance control',saturation:'Tape saturation',limiter:'Peak limiter',stereo:'Stereo width',highpass:'High-pass / rumble cut',flanger:'Modulated flanger',phaser:'Phase modulation',tremolo:'Amplitude modulation'};
