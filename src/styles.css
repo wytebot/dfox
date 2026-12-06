@@ -551,3 +551,6 @@ button,[role="button"],input[type="range"]{touch-action:manipulation}input,texta
 
 /* Tapping a clip only selects it and shows an Options chip; the menu opens when the chip (or the selected clip) is tapped */
 .clip-options-chip{position:absolute;top:2px;transform:translateX(-50%);z-index:7;display:flex;align-items:center;gap:4px;height:26px;padding:0 10px;border-radius:13px;background:#2f7bff;color:#fff;font-size:12px;font-weight:700;box-shadow:0 2px 8px #0008;touch-action:manipulation}
+
+/* Voice tracks and the beat sit together at the top instead of the beat being pushed to the bottom of the screen. */
+.track-list .track-spacer{flex:0 0 auto!important;height:8px;min-height:0}
