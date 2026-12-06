@@ -11,8 +11,6 @@
 - Playhead (white line): drag the knob/line anywhere, tap the ruler or an empty spot in a track lane to place it. It stays where you put it during play/record (tracks scroll under it). Zoom keeps it in place.
 - Deploy safety: 'npm run build' no longer blocked by type errors (use build:strict to typecheck); Settings shows the build time; service worker v3 reloads automatically on a new deploy.
 
-## Voice analysis drives cleanup and feedback
-- Each take is analysed for voiced share, noise floor and brightness (src/voiceFeatures.ts).
-- Cleanup strength follows the measured noise floor: quiet takes get lighter cleanup, noisy takes stronger cleanup.
-- After a take, a short summary appears, with a warning when little voice is detected.
-- Meyda (package "meyda") supplies loudness and spectral flatness. Run `npm install` before building. If Meyda fails at runtime, the in-house features are used and results are unchanged.
+## Delete button shows when effects are selected
+- The Delete button and selection count now sit on their own line above the effect icons, so they can't scroll out of view.
+- Delete is a labelled button; Cancel sits beside it.
