@@ -97,3 +97,6 @@
 - Strength now follows a curve instead of a straight line: 38% pulls notes about 65% of the way to the key, 60% about 87%, 100% snaps fully. Every slider position is noticeably stronger than before.
 - Pitch tracking accepts more borderline frames (confidence 0.42 instead of 0.5) so fewer notes are skipped, and the corrected audio is mixed in more fully.
 - New takes are tuned at 62% with an 80 ms retune speed (was 38% / 110 ms), and the slider starts at 62%.
+
+## Auto Tune styles incl. Hard Tune
+- Auto Tune block has three one-tap styles: Natural (40% / 150 ms), Studio (62% / 80 ms) and Hard Tune (100% / 5 ms, the instant note-snapping sound). Each re-tunes from the untouched take; the key and scale still come from the Key settings (default C Major).
