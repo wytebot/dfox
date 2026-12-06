@@ -11,6 +11,9 @@
 - Playhead (white line): drag the knob/line anywhere, tap the ruler or an empty spot in a track lane to place it. It stays where you put it during play/record (tracks scroll under it). Zoom keeps it in place.
 - Deploy safety: 'npm run build' no longer blocked by type errors (use build:strict to typecheck); Settings shows the build time; service worker v3 reloads automatically on a new deploy.
 
-## Delete button shows when effects are selected
-- The Delete button and selection count now sit on their own line above the effect icons, so they can't scroll out of view.
-- Delete is a labelled button; Cancel sits beside it.
+## Auto Balance uses the smooth chain; manual edits win
+- Auto Balance applies the Smooth Afrobeats chain in order: clean (high-pass 80 Hz, gate), tune (note correction at 35% blend), compress, sweeten (EQ, de-esser, saturation), space (reverb 22%, echo 8%, stereo 15%).
+- Any effect you change by hand (its panel, the card, add, remove, or a preset) is recorded and skipped by Auto Balance from then on.
+- Brightness-based EQ and de-essing still adjust slightly around the chain values.
+- src/autoChain.ts also holds Smooth R&B / Gospel and Smooth Rap / Drill for later selection. Afrobeats is the default.
+- Not included: the notes' Voloco settings, the double-vocal trick, and separate low/mid/high EQ (the app has one EQ amount with preset shapes).
