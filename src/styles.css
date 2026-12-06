@@ -448,3 +448,47 @@ button,[role="button"],input[type="range"]{touch-action:manipulation}input,texta
 /* The track labels/side indicators belong to the timeline content: move them
    horizontally together with their lanes instead of pinning them to the viewport. */
 .timeline .track-info{position:relative;left:auto;z-index:1}
+
+
+/* Studio interaction polish */
+.studio-mode-switch button{color:#fff!important;background:transparent;transition:background .16s,color .16s}
+.studio-mode-switch button.mode-active{background:#172a43!important;color:#4d9bff!important}
+.studio button[aria-pressed="true"],.studio .fx-node.active .fx-node-circle,.studio .fx-tabs button.chosen,.studio .chips button.selected{color:#4d9bff}
+.studio .track-row,.studio .track-info,.studio .track-lane,.studio .clip{touch-action:pan-x pan-y}
+.studio .timeline-x{touch-action:pan-x pan-y pinch-zoom}
+.studio .playhead{opacity:.78!important;background:#fff;z-index:8;box-shadow:0 0 3px rgba(255,255,255,.25)}
+.fx-card-list{max-height:min(48dvh,430px);overflow-y:auto;overscroll-behavior:contain;padding-bottom:18px;scrollbar-width:thin}
+.fx-dock-sheet{overflow-y:auto;overscroll-behavior:contain}
+.lyrics-dock-sheet{flex:none;min-height:120px;height:clamp(128px,24dvh,230px);max-height:30dvh;background:#050505;border-top:1px solid #202024;padding:10px 14px;display:flex;flex-direction:column;gap:8px;overflow:hidden}
+.lyrics-head{display:flex;flex-direction:column;gap:2px;color:#fff;font-size:13px}
+.lyrics-head span{font-size:10px;color:#999}
+.lyrics-dock-sheet textarea{flex:1;min-height:0;resize:none;border:1px solid #303036;border-radius:14px;background:#111;color:#fff;padding:10px;font-family:inherit;font-size:14px;line-height:1.5;outline:none}
+.lyrics-dock-sheet textarea:focus{border-color:#438df1}
+.studio .icon-btn{color:#fff}
+.studio .icon-btn:active,.studio .icon-btn[aria-pressed="true"]{color:#4d9bff;background:#14253b}
+.studio .studio-toolbar .icon-btn{color:#fff}
+.studio .studio-toolbar .icon-btn:active{color:#4d9bff}
+.studio .clip-selected{border-color:#4d9bff}
+@media(max-height:700px){.lyrics-dock-sheet{height:20dvh;max-height:20dvh;min-height:100px}}
+
+.studio button{border-radius:14px}
+.studio button:not(.fx-node):not(.fx-sheet-handle):not(.preset-heading):not(.clip):not(.record-btn):not(.add-beat-dock){color:#fff}
+.studio button:active{color:#4d9bff!important}
+
+.clip.merge-selected{outline:2px solid #4d9bff;outline-offset:2px;z-index:4}
+
+
+/* Native browser pickers are replaced with compact, theme-matched studio pickers. */
+.studio-picker{position:relative;display:flex;flex-direction:column;gap:6px;min-width:0}
+.studio-picker-label{font-size:12px;color:var(--text-2)}
+.studio-picker-trigger{width:100%;min-height:42px;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:0 12px;border:1px solid var(--border-strong);border-radius:13px;background:#111;color:#fff;text-align:left;font:inherit;font-size:14px}
+.studio-picker-trigger:focus-visible{outline:2px solid #438df1;outline-offset:2px}
+.picker-chevron{font-size:20px;line-height:1;color:#aaa;transform:translateY(-2px)}
+.studio-picker.is-open .studio-picker-trigger{border-color:#438df1}
+.studio-picker-menu{position:absolute;z-index:60;top:calc(100% + 6px);left:0;right:0;max-height:220px;overflow-y:auto;overscroll-behavior:contain;padding:5px;border:1px solid #303744;border-radius:14px;background:#11151c;box-shadow:0 12px 30px #000b}
+.studio-picker-menu button{width:100%;min-height:38px;display:flex;align-items:center;justify-content:space-between;padding:7px 10px;border:0;border-radius:9px;background:transparent;color:#eee;text-align:left;font:inherit;font-size:13px}
+.studio-picker-menu button.chosen{background:#172a43;color:#66a6ff}
+.studio-picker-menu button:active{background:#203b5e;color:#8dbdff}
+.tuning-selects{align-items:start}
+/* A continuously visible white playhead marks the exact split/play position. */
+.studio .playhead{opacity:1!important;background:#fff!important;width:2px;box-shadow:0 0 4px #fff8;pointer-events:none}

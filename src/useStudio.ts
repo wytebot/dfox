@@ -1,7 +1,7 @@
 import {useCallback,useEffect,useMemo,useRef,useState} from 'react';
 import {watchUser,googleSignIn,googleSignOut,type DfoxUser} from './firebase';
 import JSZip from 'jszip';
-import {AudioStudio,Track,defaultEffects,presets,audioBufferToWav,EffectKey,EffectState} from './audio';
+import {AudioStudio,Track,AudioClip,defaultEffects,presets,audioBufferToWavAsync,EffectKey,EffectState,renderHarmonyStackAsync,autoTuneBuffer,trackRate,trackClips} from './audio';
 import {saveProjectLocal,loadProjectsLocal,deleteProjectLocal} from './storage';
 import {Project,Screen,TrackSettings,TRACK_COLORS,tips,uid,safeName,downloadBlob,EFFECT_NAMES,CHOIR_SPEC,GENRE_EQ,GENRE_REVERB,GENRE_ECHO,GENRE_COMP} from './lib';
 
@@ -13,7 +13,10 @@ export type SearchItem={type:'Preset'|'Effect'|'Page';name:string;detail:string;
 type PresetDef=typeof presets[number];
 
 function makeTrack(name:string,kind:Track['kind'],buffer:AudioBuffer,color:string,id=uid()):Track{
- return{id,name,kind,buffer,color,volume:1,pan:0,muted:false,solo:false,pitchSemitones:0,offsetMs:0,effects:defaultEffects(),createdAt:Date.now()};
+ const effects=defaultEffects();
+ // Keep the default voice polish light; expensive convolution reverb is opt-in.
+ if(kind==='vocal'){effects.compressor={enabled:true,amount:32,mix:100,preset:'Vocal'};effects.eq={enabled:true,amount:48,mix:100,preset:'Vocal clarity'}}
+ return{id,name,kind,buffer,color,volume:1,pan:0,muted:false,solo:false,pitchSemitones:0,offsetMs:0,effects,createdAt:Date.now()};
 }
 const clone=<T,>(x:T):T=>JSON.parse(JSON.stringify(x));
 function readSeenTips():string[]{try{const v=JSON.parse(localStorage.getItem('dfox-tips')||'[]');return Array.isArray(v)?v:[]}catch{return[]}}
@@ -42,6 +45,7 @@ export function useStudio(){
  const [armedTrackId,setArmedTrackId]=useState<string|null>(null);
  const [mergeSelection,setMergeSelection]=useState<string[]>([]);
  const [trackClipboard,setTrackClipboard]=useState<Track|null>(null);
+ const [clipClipboard,setClipClipboard]=useState<AudioClip|null>(null);
  const [recording,setRecording]=useState(false);
  const [playing,setPlaying]=useState(false);
  const [previewTrackId,setPreviewTrackId]=useState<string|null>(null);
@@ -88,7 +92,10 @@ export function useStudio(){
   return()=>clearTimeout(id);
  },[project,notify]);
 
- const updateProject=useCallback((fn:(p:Project)=>Project)=>setProject(p=>p?{...fn(p),updated:Date.now()}:p),[]);
+ const undoStack=useRef<Project[]>([]),redoStack=useRef<Project[]>([]);
+ const updateProject=useCallback((fn:(p:Project)=>Project)=>setProject(p=>{if(!p)return p;const next={...fn(p),updated:Date.now()};undoStack.current=[...undoStack.current.slice(-39),p];redoStack.current=[];return next}),[]);
+ const undo=()=>setProject(p=>{const prev=undoStack.current.pop();if(!p||!prev)return p;redoStack.current.push(p);notify('Undo');return prev});
+ const redo=()=>setProject(p=>{const next=redoStack.current.pop();if(!p||!next)return p;undoStack.current.push(p);notify('Redo');return next});
  const updateTrack=useCallback((id:string,fn:(t:Track)=>Track)=>updateProject(p=>({...p,tracks:p.tracks.map(t=>t.id===id?fn(t):t)})),[updateProject]);
 
  // ---------- playback sync ----------
@@ -232,7 +239,7 @@ export function useStudio(){
   if(!active.length){notify('All tracks are muted');return}
   try{
    notify('Rendering preview…');const rendered=await engine.renderMix(active);
-   const blob=audioBufferToWav(rendered);const url=URL.createObjectURL(blob);
+   const blob=await audioBufferToWavAsync(rendered);const url=URL.createObjectURL(blob);
    setPreviewUrl(old=>{if(old)URL.revokeObjectURL(old);return url});setPreviewBlob(blob);setScreen('preview');notify('Preview is ready');
   }catch{notify('Preview rendering failed. Check available storage and try again.')}
  };
@@ -246,9 +253,9 @@ export function useStudio(){
   if(!p)return;
   try{
    const zip=new JSZip();
-   const manifest={format:'DFoxProject',version:2,name:p.name,updated:p.updated,musicalKey:p.musicalKey||'C',musicalScale:p.musicalScale||'Major',savedSettings:p.savedSettings||[],tracks:p.tracks.map((t,i)=>({id:t.id,name:t.name,kind:t.kind,color:t.color,volume:t.volume,pan:t.pan,muted:t.muted,solo:t.solo,pitchSemitones:t.pitchSemitones,offsetMs:t.offsetMs,effects:t.effects,audio:`audio/track-${i}.wav`}))};
+   const manifest={format:'DFoxProject',version:2,name:p.name,updated:p.updated,musicalKey:p.musicalKey||'C',musicalScale:p.musicalScale||'Major',savedSettings:p.savedSettings||[],tracks:p.tracks.map((t,i)=>({id:t.id,name:t.name,kind:t.kind,color:t.color,volume:t.volume,pan:t.pan,muted:t.muted,solo:t.solo,pitchSemitones:t.pitchSemitones,offsetMs:t.offsetMs,effects:t.effects,clips:trackClips(t).map((c,j)=>({id:c.id,offsetMs:c.offsetMs,volume:c.volume,pan:c.pan,pitchSemitones:c.pitchSemitones,effects:c.effects,audio:`audio/track-${i}-clip-${j}.wav`}))}))};
    zip.file('project.json',JSON.stringify(manifest,null,2));
-   p.tracks.forEach((t,i)=>zip.file(`audio/track-${i}.wav`,audioBufferToWav(t.buffer)));
+   for(const [i,t] of p.tracks.entries())for(const [j,c] of trackClips(t).entries())zip.file(`audio/track-${i}-clip-${j}.wav`,await audioBufferToWavAsync(c.buffer));
    downloadBlob(await zip.generateAsync({type:'blob'}),`${safeName(p.name)}.dfox`);
    notify('Project archive exported');
   }catch{notify('Archive export failed')}
@@ -260,9 +267,11 @@ export function useStudio(){
    if(m.format!=='DFoxProject'||!Array.isArray(m.tracks))throw new Error('Not a DFox archive');
    const tracks:Track[]=[];
    for(const [i,t] of (m.tracks as any[]).entries()){
-    const f=zip.file(t.audio);if(!f)continue;
-    const buffer=await engine.importAudio(await f.async('blob'));
-    tracks.push({id:t.id||uid(),name:String(t.name||`Track ${i+1}`),kind:['vocal','beat','choir'].includes(t.kind)?t.kind:'vocal',color:t.color||TRACK_COLORS[i%TRACK_COLORS.length],buffer,volume:Number.isFinite(t.volume)?t.volume:1,pan:Number.isFinite(t.pan)?t.pan:0,muted:!!t.muted,solo:!!t.solo,pitchSemitones:t.pitchSemitones||0,offsetMs:t.offsetMs||0,effects:{...defaultEffects(),...(t.effects||{})},createdAt:Date.now()});
+    const clipDefs=Array.isArray(t.clips)?t.clips:([{audio:t.audio,offsetMs:t.offsetMs||0}]);
+    const clips:AudioClip[]=[];
+    for(const [j,c] of clipDefs.entries()){const f=zip.file(c.audio);if(!f)continue;const buffer=await engine.importAudio(await f.async('blob'));clips.push({id:c.id||uid(),buffer,offsetMs:Number(c.offsetMs)||0,volume:Number.isFinite(c.volume)?c.volume:1,pan:Number.isFinite(c.pan)?c.pan:0,pitchSemitones:Number(c.pitchSemitones)||0,effects:c.effects?{...defaultEffects(),...c.effects}:undefined})}
+    if(!clips.length)continue;
+    tracks.push({id:t.id||uid(),name:String(t.name||`Track ${i+1}`),kind:['vocal','beat','choir'].includes(t.kind)?t.kind:'vocal',color:t.color||TRACK_COLORS[i%TRACK_COLORS.length],buffer:clips[0].buffer,clips:Array.isArray(t.clips)?clips:undefined,volume:Number.isFinite(t.volume)?t.volume:1,pan:Number.isFinite(t.pan)?t.pan:0,muted:!!t.muted,solo:!!t.solo,pitchSemitones:t.pitchSemitones||0,offsetMs:clips[0].offsetMs,effects:{...defaultEffects(),...(t.effects||{})},createdAt:Date.now()});
    }
    const p:Project={id:uid(),name:String(m.name||'Imported project'),updated:Date.now(),tracks,savedSettings:Array.isArray(m.savedSettings)?m.savedSettings:[],musicalKey:m.musicalKey||'C',musicalScale:m.musicalScale||'Major'};
    setProject(p);setSelected(tracks[0]?.id||null);setScreen('studio');notify('Project restored');
@@ -276,44 +285,67 @@ export function useStudio(){
   updateProject(p=>({...p,tracks:p.tracks.filter(x=>x.id!==t.id),savedSettings:(p.savedSettings||[]).filter(x=>x.trackId!==t.id)}));
   if(selected===t.id)setSelected(null);
  }});
- const copyTrack=(t:Track)=>{setTrackClipboard({...t,id:uid(),effects:clone(t.effects)});notify(`${t.name} copied. Select a lane and choose Paste track.`)};
+ const copyTrack=(t:Track)=>{setTrackClipboard({...t,id:uid(),clips:t.clips?.map(c=>({...c,id:uid(),effects:c.effects?clone(c.effects):undefined})),effects:clone(t.effects)});notify(`${t.name} copied. Select a lane and choose Paste track.`)};
  const pasteTrack=(afterId?:string)=>{
   if(!trackClipboard||!project)return;
-  const c:Track={...trackClipboard,id:uid(),name:`${trackClipboard.name} copy`,effects:clone(trackClipboard.effects),createdAt:Date.now()};
+  const c:Track={...trackClipboard,id:uid(),name:`${trackClipboard.name} copy`,clips:trackClipboard.clips?.map(x=>({...x,id:uid(),effects:x.effects?clone(x.effects):undefined})),effects:clone(trackClipboard.effects),createdAt:Date.now()};
   updateProject(p=>{const at=afterId?p.tracks.findIndex(x=>x.id===afterId):-1;const arr=[...p.tracks];arr.splice(at>=0?at+1:arr.length,0,c);return{...p,tracks:arr}});setSelected(c.id);notify('Track pasted');
  };
+ const copyClip=(trackId:string,clipId?:string)=>{const t=tracksRef.current.find(x=>x.id===trackId);if(!t)return;const c=trackClips(t).find(x=>x.id===clipId)||trackClips(t)[0];if(!c)return;setClipClipboard({...c,id:uid(),effects:c.effects?clone(c.effects):undefined});notify('Clip copied. Paste it into a track at the playhead position.')};
+ const pasteClip=(trackId:string,atSeconds=engine.position())=>{if(!clipClipboard){notify('Copy a clip first');return}const c:AudioClip={...clipClipboard,id:uid(),offsetMs:Math.max(0,atSeconds)*1000,effects:clipClipboard.effects?clone(clipClipboard.effects):undefined};updateTrack(trackId,t=>{const clips=[...trackClips(t),c].sort((a,b)=>a.offsetMs-b.offsetMs);return{...t,buffer:clips[0].buffer,clips,offsetMs:clips[0].offsetMs}});notify('Clip pasted at the playhead')};
+ const deleteClip=(trackId:string,clipId?:string)=>{const t=tracksRef.current.find(x=>x.id===trackId);if(!t)return;const targetId=clipId||trackClips(t)[0]?.id;const next=trackClips(t).filter(c=>c.id!==targetId);if(next.length===trackClips(t).length)return;if(!next.length){updateProject(p=>({...p,tracks:p.tracks.filter(x=>x.id!==trackId)}));if(selected===trackId)setSelected(null);notify('Last clip deleted; empty track removed');return}updateTrack(trackId,x=>({...x,buffer:next[0].buffer,clips:next,offsetMs:next[0].offsetMs}));notify('Clip deleted')};
  const moveTrack=(id:string,delta:number)=>updateProject(p=>{const a=[...p.tracks],i=a.findIndex(x=>x.id===id),j=Math.max(0,Math.min(a.length-1,i+delta));if(i<0||i===j)return p;const [v]=a.splice(i,1);a.splice(j,0,v);return{...p,tracks:a}});
  const reorderTrack=(sourceId:string,targetId:string)=>updateProject(p=>{const a=[...p.tracks],i=a.findIndex(x=>x.id===sourceId),j=a.findIndex(x=>x.id===targetId);if(i<0||j<0||i===j)return p;const [v]=a.splice(i,1);a.splice(j,0,v);return{...p,tracks:a}});
- const splitTrack=(t:Track)=>{
-  const src=t.buffer,cut=Math.max(1,Math.min(src.length-1,Math.floor(src.length/2)));
-  if(src.length<2){notify('This track is too short to split');return}
+ const moveClip=(trackId:string,deltaSeconds:number,clipId?:string)=>updateTrack(trackId,t=>{
+  const clips=trackClips(t).map(c=>c.id===clipId||(!clipId&&c.id.endsWith(':main'))?{...c,offsetMs:Math.max(-1000,Math.min(600000,c.offsetMs+deltaSeconds*1000))}:c);
+  return{...t,clips:clips.length>1||t.clips?clips:undefined,offsetMs:clips[0]?.offsetMs??t.offsetMs};
+ });
+ const trimTrack=(trackId:string,startSeconds:number,endSeconds:number,clipId?:string)=>{
+  const t=tracksRef.current.find(x=>x.id===trackId);if(!t)return;
+  const clips=trackClips(t),target=clips.find(c=>c.id===clipId)||clips[0];if(!target)return;
+  const rate=trackRate({...t,pitchSemitones:target.pitchSemitones??t.pitchSemitones,effects:target.effects||t.effects}),src=target.buffer;
+  const from=Math.max(0,Math.min(src.length-1,Math.floor(startSeconds*src.sampleRate))),to=Math.max(from+1,Math.min(src.length,Math.floor(endSeconds*src.sampleRate)));
+  if(to-from<128){notify('A clip must remain at least a few milliseconds long');return}
+  const b=engine.ctx.createBuffer(src.numberOfChannels,to-from,src.sampleRate);for(let c=0;c<src.numberOfChannels;c++)b.getChannelData(c).set(src.getChannelData(c).subarray(from,to));
+  const next=clips.map(c=>c.id===target.id?{...c,buffer:b,offsetMs:c.offsetMs+(from/src.sampleRate/rate)*1000}:c);
+  updateTrack(trackId,x=>({...x,buffer:next[0].buffer,clips:next.length>1||x.clips?next:undefined,offsetMs:next[0].offsetMs}));
+ };
+ const splitTrack=(t:Track,atSeconds?:number,clipId?:string)=>{
+  const clips=trackClips(t),target=clips.find(c=>c.id===clipId)||clips[0];if(!target)return;
+  const rate=trackRate({...t,pitchSemitones:target.pitchSemitones??t.pitchSemitones,effects:target.effects||t.effects}),src=target.buffer;
+  const splitAt=atSeconds??(engine.playing?engine.position():(target.offsetMs/1000+src.duration/(2*rate))),localSeconds=Math.max(0,splitAt-target.offsetMs/1000),cut=Math.max(1,Math.min(src.length-1,Math.floor(localSeconds*src.sampleRate*rate)));
+  if(src.length<2||cut<=0||cut>=src.length){notify('Place the playhead inside the selected clip to split it');return}
   const makePart=(from:number,to:number)=>{const b=engine.ctx.createBuffer(src.numberOfChannels,to-from,src.sampleRate);for(let c=0;c<src.numberOfChannels;c++)b.getChannelData(c).set(src.getChannelData(c).subarray(from,to));return b};
-  const first:Track={...t,buffer:makePart(0,cut)};const second:Track={...t,id:uid(),name:`${t.name} (split 2)`,buffer:makePart(cut,src.length),offsetMs:(t.offsetMs||0)+(cut/src.sampleRate)*1000,createdAt:Date.now()};
-  updateProject(p=>({...p,tracks:p.tracks.flatMap(x=>x.id===t.id?[first,second]:[x])}));setSelected(second.id);notify('Track split into two editable tracks');
+  const first:AudioClip={...target,id:uid(),buffer:makePart(0,cut)},second:AudioClip={...target,id:uid(),buffer:makePart(cut,src.length),offsetMs:target.offsetMs+(cut/src.sampleRate/rate)*1000};
+  const next=clips.flatMap(c=>c.id===target.id?[first,second]:[c]);updateTrack(t.id,x=>({...x,buffer:next[0].buffer,clips:next,offsetMs:next[0].offsetMs}));notify('Clip split into two editable clips on the same track');
  };
  const toggleMergeSelection=(t:Track)=>setMergeSelection(old=>old.includes(t.id)?old.filter(x=>x!==t.id):[...old,t.id]);
- const mergeSelectedTracks=async()=>{
-  const chosen=(project?.tracks||[]).filter(t=>mergeSelection.includes(t.id));if(chosen.length<2){notify('Long-press tracks and select at least two for merging');return}
-  try{
-   notify('Rendering selected tracks into one…');
-   const out=await engine.renderMix(chosen),base=chosen[0],flatEffects=defaultEffects();
-   (Object.keys(flatEffects) as EffectKey[]).forEach(k=>{flatEffects[k]={...flatEffects[k],enabled:false}});
-   const merged:Track={...base,id:uid(),name:`${base.name} + ${chosen.length-1} merged`,buffer:out,volume:1,pan:0,muted:false,solo:false,offsetMs:0,effects:flatEffects,createdAt:Date.now()};
-   const ids=new Set(chosen.map(t=>t.id));updateProject(p=>({...p,tracks:[...p.tracks.filter(t=>!ids.has(t.id)),merged]}));setSelected(merged.id);setMergeSelection([]);notify(`${chosen.length} tracks merged with their current effects`);
-  }catch(e:any){notify(e?.message||'Could not merge these tracks on this device')}
+ const mergeClips=async(trackId:string,clipIds:string[])=>{
+  const t=tracksRef.current.find(x=>x.id===trackId);if(!t||clipIds.length<2)return;
+  const chosen=trackClips(t).filter(c=>clipIds.includes(c.id));if(chosen.length<2)return;
+  try{notify('Combining selected clips on this track…');const temp=chosen.map((c,i)=>({...t,id:`${t.id}-render-${i}`,buffer:c.buffer,clips:undefined,offsetMs:c.offsetMs,pitchSemitones:c.pitchSemitones??t.pitchSemitones,effects:c.effects||t.effects,volume:1,pan:0,muted:false,solo:false}));const buffer=await engine.renderMix(temp);const fx=defaultEffects();(Object.keys(fx) as EffectKey[]).forEach(k=>{fx[k]={...fx[k],enabled:false}});const merged:AudioClip={id:uid(),buffer,offsetMs:0,effects:fx,volume:1,pan:0,pitchSemitones:0};const chosenIds=new Set(chosen.map(c=>c.id));const next=[...trackClips(t).filter(c=>!chosenIds.has(c.id)),merged].sort((a,b)=>a.offsetMs-b.offsetMs);updateTrack(trackId,x=>({...x,buffer:next[0].buffer,clips:next,offsetMs:next[0].offsetMs}));notify(`${chosen.length} clips merged into one clip on the same track`)}catch(e:any){notify(e?.message||'Could not merge these clips')}
  };
- const trackActions=(t:Track)=>setModal({kind:'actions',title:t.name,items:[
+ const mergeSelectedTracks=async()=>{
+  const chosen=(project?.tracks||[]).filter(t=>mergeSelection.includes(t.id));if(chosen.length<2){notify('Long-press at least two tracks to combine their clips');return}
+  const base=chosen[0];const clips:AudioClip[]=chosen.flatMap(t=>trackClips(t).map(c=>({id:uid(),buffer:c.buffer,offsetMs:c.offsetMs,effects:c.effects||clone(t.effects),volume:t.volume*(c.volume??1),pan:c.pan??t.pan,pitchSemitones:c.pitchSemitones??t.pitchSemitones})));
+  const merged:Track={...base,id:uid(),name:`${base.name} · ${chosen.length} clip layers`,buffer:clips[0].buffer,clips,volume:1,pan:0,muted:false,solo:false,offsetMs:clips[0].offsetMs,effects:clone(base.effects),createdAt:Date.now()};
+  const ids=new Set(chosen.map(t=>t.id));updateProject(p=>({...p,tracks:[...p.tracks.filter(t=>!ids.has(t.id)),merged]}));setSelected(merged.id);setMergeSelection([]);notify(`${chosen.length} tracks combined into one lane; clip timing and effects retained`);
+ };
+ const trackActions=(t:Track,clipId?:string)=>setModal({kind:'actions',title:t.name,items:[
   {label:'Volume & FX controls',run:()=>{setSelected(t.id);setShowEffects(true)}},
   {label:'Time shift',run:()=>{setSelected(t.id);setShowEffects(true);notify('Adjust Nudge (timing) in the track controls')}},
-  {label:'Split track',run:()=>splitTrack(t)},
+  {label:'Split selected clip',run:()=>splitTrack(t,undefined,clipId)},
+  {label:'Delete selected clip',danger:true,run:()=>deleteClip(t.id,clipId)},
   {label:mergeSelection.includes(t.id)?'Remove from merge selection':'Select for merge',run:()=>{toggleMergeSelection(t);notify(mergeSelection.includes(t.id)?'Track removed from merge selection':'Track selected for merging')}},
   {label:`Merge selected (${mergeSelection.length})`,disabled:mergeSelection.length<2,run:mergeSelectedTracks},
+  {label:'Copy selected clip',run:()=>copyClip(t.id,clipId)},
+  {label:'Paste clip at playhead',disabled:!clipClipboard,run:()=>pasteClip(t.id)},
   {label:'Copy track',run:()=>copyTrack(t)},
   ...(trackClipboard?[{label:'Paste copied track here',run:()=>pasteTrack(t.id)}]:[]),
   {label:'Move track up',disabled:!project||project.tracks.findIndex(x=>x.id===t.id)<=0,run:()=>moveTrack(t.id,-1)},
   {label:'Move track down',disabled:!project||project.tracks.findIndex(x=>x.id===t.id)>=((project?.tracks.length||1)-1),run:()=>moveTrack(t.id,1)},
   {label:'Rename',run:()=>setModal({kind:'prompt',title:'Rename track',value:t.name,confirmLabel:'Rename',onConfirm:v=>{const n=v.trim();if(n)updateTrack(t.id,x=>({...x,name:n.slice(0,40)}))}})},
-  {label:'Duplicate',run:()=>{const c:Track={...t,id:uid(),name:`${t.name} copy`,effects:clone(t.effects),createdAt:Date.now()};updateProject(p=>({...p,tracks:[...p.tracks.slice(0,p.tracks.findIndex(x=>x.id===t.id)+1),c,...p.tracks.slice(p.tracks.findIndex(x=>x.id===t.id)+1)]}));setSelected(c.id)}},
+  {label:'Duplicate',run:()=>{const c:Track={...t,id:uid(),name:`${t.name} copy`,clips:t.clips?.map(x=>({...x,id:uid(),effects:x.effects?clone(x.effects):undefined})),effects:clone(t.effects),createdAt:Date.now()};updateProject(p=>({...p,tracks:[...p.tracks.slice(0,p.tracks.findIndex(x=>x.id===t.id)+1),c,...p.tracks.slice(p.tracks.findIndex(x=>x.id===t.id)+1)]}));setSelected(c.id)}},
   {label:'Save settings',run:()=>saveTrackSettings(t)},
   {label:'Delete track',danger:true,run:()=>removeTrack(t)},
  ]});
@@ -365,12 +397,25 @@ export function useStudio(){
    reverb:{...t.effects.reverb,enabled:true,amount:22,mix:14,preset:'Medium room'}}}));
   notify(`Polish applied · peak ${Math.round(peak*100)}% · level ${Math.round(rms*100)}%`);
  };
- const makeChoir=()=>{
+ const autoTune=async(strength=72)=>{
+  if(!currentTrack||currentTrack.kind==='beat'){notify('Select a vocal track before using Auto Tune');return}
+  const src=currentTrack;notify('Auto Tune is analysing notes in the background…');
+  try{const clips=trackClips(src),processed:AudioClip[]=[];for(const c of clips){const buffer=await autoTuneBuffer(engine.ctx,c.buffer,musicalKey.replace('♯','#'),musicalScale,strength,src.effects.pitch.retuneSpeedMs??55);processed.push({...c,buffer})}updateTrack(src.id,t=>({...t,buffer:processed[0].buffer,clips:src.clips?processed:undefined,offsetMs:processed[0].offsetMs}));notify(`Auto Tune applied · ${musicalKey} ${musicalScale}`)}
+  catch(e:any){notify(e?.message||'Auto Tune could not process this recording')}
+ };
+ const makeChoir=async()=>{
   if(!currentTrack||currentTrack.kind==='beat'){notify('Select a vocal take first');setShowChoir(false);return}
-  const src=currentTrack;
-  const add=CHOIR_SPEC.map(([name,pitch,pan,vol],i)=>({...makeTrack(name,'choir',src.buffer,TRACK_COLORS[(i+1)%TRACK_COLORS.length]),pitchSemitones:pitch,pan,volume:vol,
-   effects:{...defaultEffects(),reverb:{enabled:true,amount:38,mix:30,preset:'Large hall'},compressor:{enabled:true,amount:28,mix:100,preset:'Vocal'}}}));
-  updateProject(p=>({...p,tracks:[...p.tracks,...add]}));setShowChoir(false);notify('Five choir layers added');
+  const src=currentTrack;setShowChoir(false);notify('Generating aligned harmony stack…');
+  try{
+   // Each pitch-shifted voice is duration-preserving and starts at sample zero.
+   // The user receives one editable composite clip, not five independently drifting tracks.
+   const sourceClips=trackClips(src),harmonyClips:AudioClip[]=[];
+   for(const c of sourceClips){const buffer=await renderHarmonyStackAsync(engine.ctx,c.buffer,CHOIR_SPEC);harmonyClips.push({id:uid(),buffer,offsetMs:c.offsetMs})}
+   const harmony=makeTrack(`${src.name} · Harmony Stack`,'choir',harmonyClips[0].buffer,TRACK_COLORS[5]);
+   harmony.offsetMs=harmonyClips[0].offsetMs;harmony.clips=sourceClips.length>1?harmonyClips:undefined;harmony.volume=.9;
+   harmony.effects={...defaultEffects(),reverb:{enabled:true,amount:34,mix:24,preset:'Large hall'},compressor:{enabled:true,amount:32,mix:100,preset:'Vocal'},highpass:{enabled:true,amount:24,mix:100,preset:'Vocal rumble cut'}};
+   updateProject(p=>({...p,tracks:[...p.tracks,harmony]}));setSelected(harmony.id);notify('Aligned harmony stack added as one track');
+  }catch(e){notify('Harmony generation failed on this device. Try a shorter vocal take.')}
  };
 
  // ---------- search ----------
@@ -386,6 +431,6 @@ export function useStudio(){
  return{engine,user,authReady,authBusy,isPro,setIsPro,signInGoogle,signOutGoogle,previewUrl,previewBlob,premiumUsage,previewMix,exportMix,discardPreview,projects,project,screen,setScreen,menu,setMenu,selected,setSelected,armedTrackId,setArmedTrackId,recording,playing,monitorOn,modal,setModal,toast,query,setQuery,effectTab,setEffectTab,
   showEffects,setShowEffects,previewTrackId,showChoir,setShowChoir,showSearch,setShowSearch,showTuneSettings,setShowTuneSettings,musicalKey,musicalScale,setMusicalKey,setMusicalScale,loaded,fileRef,currentTrack,notify,run,showLegal,
   newProject,openProject,goLibrary,renameProject,deleteProject,projectActions,saveTrackSettings,saveAllSettings,restoreTrackSettings,deleteSavedSettings,resetTrackSettings,resetAllTracks,
-  toggleRecord,togglePlay,toggleMonitor,importFile,pickBeat,exportProject,importProject,onFilePicked,setFx,updateTrack,updateProject,removeTrack,trackActions,previewTrack,mergeSelection,trackClipboard,pasteTrack,moveTrack,reorderTrack,applyPreset,autoPolish,applyAudioEdit,splitTrack,makeChoir,searchItems};
+  toggleRecord,togglePlay,toggleMonitor,undo,redo,importFile,pickBeat,exportProject,importProject,onFilePicked,setFx,updateTrack,updateProject,removeTrack,trackActions,previewTrack,mergeSelection,toggleMergeSelection,mergeSelectedTracks,trackClipboard,clipClipboard,copyClip,pasteClip,deleteClip,mergeClips,pasteTrack,moveTrack,reorderTrack,applyPreset,autoPolish,applyAudioEdit,splitTrack,moveClip,trimTrack,makeChoir,autoTune,searchItems};
 }
 export type Studio=ReturnType<typeof useStudio>;

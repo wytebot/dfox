@@ -20,6 +20,24 @@ export function Toggle({on,onChange,label}:{on:boolean;onChange:(v:boolean)=>voi
  return <button type="button" role="switch" aria-checked={on} aria-label={label} className={`toggle ${on?'on':''}`} onClick={()=>onChange(!on)}><i/></button>;
 }
 
+
+export function Picker({label,value,options,onChange}:{label:string;value:string;options:readonly string[];onChange:(value:string)=>void}){
+ const [open,setOpen]=useState(false);
+ const root=useRef<HTMLDivElement>(null);
+ useEscape(()=>setOpen(false),open);
+ useEffect(()=>{
+  if(!open)return;
+  const outside=(e:PointerEvent)=>{if(root.current&&!root.current.contains(e.target as Node))setOpen(false)};
+  window.addEventListener('pointerdown',outside);
+  return()=>window.removeEventListener('pointerdown',outside);
+ },[open]);
+ return <div className={`studio-picker ${open?'is-open':''}`} ref={root}>
+  <span className="studio-picker-label">{label}</span>
+  <button type="button" className="studio-picker-trigger" aria-haspopup="listbox" aria-expanded={open} onClick={()=>setOpen(v=>!v)}><span>{value}</span><span className="picker-chevron">⌄</span></button>
+  {open&&<div className="studio-picker-menu" role="listbox" aria-label={label}>{options.map(option=><button type="button" role="option" aria-selected={value===option} className={value===option?'chosen':''} key={option} onClick={()=>{onChange(option);setOpen(false)}}>{option}{value===option&&<Check size={15}/>}</button>)}</div>}
+ </div>;
+}
+
 export function Control({label,value,min=0,max=100,step=1,format,onChange}:{label:string;value:number;min?:number;max?:number;step?:number;format?:(v:number)=>string;onChange:(v:number)=>void}){
  const pct=Math.max(0,Math.min(100,((value-min)/(max-min))*100));
  const from=min<0?Math.max(0,Math.min(100,((0-min)/(max-min))*100)):0;

@@ -1,12 +1,14 @@
 export type EffectKey = 'pitch'|'compressor'|'eq'|'echo'|'reverb'|'bass'|'chorus'|'gate'|'deesser'|'saturation'|'limiter'|'stereo'|'highpass'|'flanger'|'phaser'|'tremolo';
-export type EffectState = {enabled:boolean; amount:number; mix:number; preset:string; timeMs?:number; feedback?:number; strength?:number};
-export type Track = {id:string;name:string;kind:'vocal'|'beat'|'choir';color:string;buffer:AudioBuffer;volume:number;pan:number;muted:boolean;solo:boolean;pitchSemitones?:number;offsetMs?:number;effects:Record<EffectKey,EffectState>;createdAt:number};
+export type EffectState = {enabled:boolean; amount:number; mix:number; preset:string; timeMs?:number; feedback?:number; strength?:number;retuneSpeedMs?:number};
+export type AudioClip = {id:string;buffer:AudioBuffer;offsetMs:number;effects?:Record<EffectKey,EffectState>;volume?:number;pan?:number;pitchSemitones?:number};
+export type Track = {id:string;name:string;kind:'vocal'|'beat'|'choir';color:string;buffer:AudioBuffer;clips?:AudioClip[];volume:number;pan:number;muted:boolean;solo:boolean;pitchSemitones?:number;offsetMs?:number;effects:Record<EffectKey,EffectState>;createdAt:number};
+export function trackClips(t:Track):AudioClip[]{return t.clips?.length?t.clips:[{id:`${t.id}:main`,buffer:t.buffer,offsetMs:t.offsetMs||0}]};
 export const defaultEffects = ():Record<EffectKey,EffectState> => ({
- pitch:{enabled:false,amount:50,mix:100,preset:'Natural',strength:70}, compressor:{enabled:true,amount:35,mix:100,preset:'Vocal'}, eq:{enabled:true,amount:50,mix:100,preset:'Vocal clarity'}, echo:{enabled:false,amount:25,mix:24,preset:'8th note bounce',timeMs:240,feedback:32}, reverb:{enabled:true,amount:28,mix:20,preset:'Small club'}, bass:{enabled:false,amount:35,mix:35,preset:'Warmth'}, chorus:{enabled:false,amount:25,mix:25,preset:'Subtle double'}, gate:{enabled:false,amount:25,mix:100,preset:'Gentle'}, deesser:{enabled:false,amount:35,mix:100,preset:'Soft S control'}, saturation:{enabled:false,amount:18,mix:22,preset:'Warm tape'}, limiter:{enabled:false,amount:35,mix:100,preset:'Transparent peak'}, stereo:{enabled:false,amount:45,mix:45,preset:'Natural width'}, highpass:{enabled:true,amount:28,mix:100,preset:'Vocal rumble cut'}, flanger:{enabled:false,amount:35,mix:22,preset:'Classic sweep'}, phaser:{enabled:false,amount:38,mix:28,preset:'Warm phase'}, tremolo:{enabled:false,amount:28,mix:55,preset:'Soft pulse'}
+ pitch:{enabled:false,amount:50,mix:100,preset:'Natural',strength:70,retuneSpeedMs:55}, compressor:{enabled:true,amount:35,mix:100,preset:'Vocal'}, eq:{enabled:true,amount:50,mix:100,preset:'Vocal clarity'}, echo:{enabled:false,amount:25,mix:24,preset:'8th note bounce',timeMs:240,feedback:32}, reverb:{enabled:false,amount:18,mix:12,preset:'Small club'}, bass:{enabled:false,amount:35,mix:35,preset:'Warmth'}, chorus:{enabled:false,amount:25,mix:25,preset:'Subtle double'}, gate:{enabled:false,amount:25,mix:100,preset:'Gentle'}, deesser:{enabled:false,amount:35,mix:100,preset:'Soft S control'}, saturation:{enabled:false,amount:18,mix:22,preset:'Warm tape'}, limiter:{enabled:false,amount:35,mix:100,preset:'Transparent peak'}, stereo:{enabled:false,amount:45,mix:45,preset:'Natural width'}, highpass:{enabled:true,amount:28,mix:100,preset:'Vocal rumble cut'}, flanger:{enabled:false,amount:35,mix:22,preset:'Classic sweep'}, phaser:{enabled:false,amount:38,mix:28,preset:'Warm phase'}, tremolo:{enabled:false,amount:28,mix:55,preset:'Soft pulse'}
 });
 export const NUDGE_MIN=-1000,NUDGE_MAX=2000;
 export function trackRate(t:Pick<Track,'pitchSemitones'|'effects'>){const semis=(t.pitchSemitones||0)+(t.effects.pitch?.enabled?(t.effects.pitch.amount-50)*.24*((t.effects.pitch.strength??70)/100):0);return Math.pow(2,semis/12)}
-export function trackSpan(t:Track){const rate=trackRate(t),off=(t.offsetMs||0)/1000;return{rate,offset:off,end:Math.max(0,off+t.buffer.duration/rate)}}
+export function trackSpan(t:Track){const clips=trackClips(t);const rates=clips.map(c=>trackRate({...t,pitchSemitones:c.pitchSemitones??t.pitchSemitones,effects:c.effects||t.effects}));const offset=Math.min(...clips.map(c=>c.offsetMs/1000));const end=Math.max(0,...clips.map((c,i)=>c.offsetMs/1000+c.buffer.duration/rates[i]));return{rate:rates[0]||1,offset,end}}
 export const presets = [
  {name:'Afrobeats Lead',genre:'Afrobeats',desc:'Forward, warm lead with controlled ambience',values:{compressor:48,eq:55,reverb:18,echo:14,bass:28}},
  {name:'Amapiano Smooth',genre:'Amapiano',desc:'Soft top end, round low mids and space',values:{compressor:34,eq:42,reverb:32,echo:24,bass:36}},
@@ -31,10 +33,13 @@ function effectMix(ctx:BaseAudioContext,last:AudioNode,node:AudioNode,state:Effe
  const mix=Math.max(0,Math.min(1,state.mix/100));wet.gain.value=mix;dry.gain.value=1-mix;
  last.connect(dry);dry.connect(sum);last.connect(node);node.connect(wet);wet.connect(sum);return sum;
 }
+const impulseCache=new WeakMap<BaseAudioContext,Map<string,AudioBuffer>>();
 function impulse(ctx:BaseAudioContext,amount:number,preset:string){
+ const cache=impulseCache.get(ctx)||new Map<string,AudioBuffer>();if(!impulseCache.has(ctx))impulseCache.set(ctx,cache);
+ const cacheKey=`${ctx.sampleRate}:${amount}:${preset}`;const cached=cache.get(cacheKey);if(cached)return cached;
  const duration=preset==='Large hall'?3.8:preset==='Cathedral'?5.2:preset==='Long and narrow'?2.6:preset==='Stereo width'?1.8:preset==='Small club'?.9:preset==='Medium room'?1.35:1.1;
  const length=Math.max(1,Math.floor(ctx.sampleRate*duration*(.65+amount/180))),b=ctx.createBuffer(2,length,ctx.sampleRate);
- for(let c=0;c<2;c++){const d=b.getChannelData(c);for(let i=0;i<length;i++){const z=Math.sin((i+1)*127.1+(c+1)*311.7)*43758.5453;const noise=(z-Math.floor(z))*2-1;d[i]=noise*Math.pow(1-i/length,2.2)*(c===0?1:.94)}}return b;
+ for(let c=0;c<2;c++){const d=b.getChannelData(c);for(let i=0;i<length;i++){const z=Math.sin((i+1)*127.1+(c+1)*311.7)*43758.5453;const noise=(z-Math.floor(z))*2-1;d[i]=noise*Math.pow(1-i/length,2.2)*(c===0?1:.94)}}cache.set(cacheKey,b);return b;
 }
 export function connectTrackEffects(ctx:BaseAudioContext,source:AudioNode,fx:Record<EffectKey,EffectState>,when=0,stoppables:AudioScheduledSourceNode[]=[]){
  let last=source;
@@ -46,7 +51,12 @@ export function connectTrackEffects(ctx:BaseAudioContext,source:AudioNode,fx:Rec
  if(fx.deesser.enabled){const f=ctx.createBiquadFilter();f.type='highshelf';f.frequency.value=fx.deesser.preset==='Air control'?9000:6200;f.gain.value=-(2+fx.deesser.amount*.13);add('deesser',f)}
  if(fx.compressor.enabled){const c=ctx.createDynamicsCompressor();c.threshold.value=-8-fx.compressor.amount*.42;c.knee.value=fx.compressor.preset==='Heavy'?4:18;c.ratio.value=fx.compressor.preset==='Gentle'?2:fx.compressor.preset==='Heavy'?8:fx.compressor.preset==='Rap punch'?6:2+fx.compressor.amount/16;c.attack.value=.003+(.03*(1-fx.compressor.amount/100));c.release.value=.08+fx.compressor.amount*.002;add('compressor',c)}
  if(fx.saturation.enabled){const sh=ctx.createWaveShaper();const curve=new Float32Array(2048);const drive=1+fx.saturation.amount*.09;for(let i=0;i<curve.length;i++){const x=i*2/(curve.length-1)-1;curve[i]=Math.tanh(x*drive)/Math.tanh(drive)}sh.curve=curve;sh.oversample='4x';add('saturation',sh)}
- if(fx.chorus.enabled){const d=ctx.createDelay(.05),lfo=ctx.createOscillator(),depth=ctx.createGain();d.delayTime.value=.018;lfo.frequency.value=fx.chorus.preset==='Wide chorus'?.65:fx.chorus.preset==='Thick vocal'?.22:.35;depth.gain.value=.001+fx.chorus.amount*.00012;lfo.connect(depth);depth.connect(d.delayTime);lfo.start(when);stoppables.push(lfo);add('chorus',d)}
+ if(fx.chorus.enabled){
+  // Two independently modulated, panned delay voices create a real one-track doubler.
+  const sum=ctx.createGain();
+  for(let i=0;i<2;i++){const d=ctx.createDelay(.06),lfo=ctx.createOscillator(),depth=ctx.createGain(),pan=ctx.createStereoPanner();d.delayTime.value=i===0?.014:.022;lfo.frequency.value=(fx.chorus.preset==='Wide chorus'?.52:fx.chorus.preset==='Thick vocal'?.24:.31)*(i===0?1:1.37);depth.gain.value=.0007+fx.chorus.amount*.00009;lfo.connect(depth);depth.connect(d.delayTime);pan.pan.value=i===0?-.58:.58;last.connect(d);d.connect(pan);pan.connect(sum);lfo.start(when);stoppables.push(lfo)}
+  last=effectMix(ctx,last,sum,fx.chorus);
+ }
  if(fx.echo.enabled){const d=ctx.createDelay(1.5),fb=ctx.createGain();const presetTime=fx.echo.preset==='Right to left'?420:fx.echo.preset==='8th note bounce'?240:fx.echo.preset==='Resonant buzz'?90:fx.echo.preset==='Slinky'?310:fx.echo.preset==='Coin drop'?160:fx.echo.preset==='Slapback'?110:fx.echo.preset==='Dotted quarter'?360:fx.echo.preset==='Ping-pong'?430:fx.echo.preset==='Triplet bounce'?320:180;d.delayTime.value=Math.max(.02,Math.min(1.5,(fx.echo.timeMs??presetTime)/1000));fb.gain.value=Math.min(.78,Math.max(0,(fx.echo.feedback??Math.min(72,8+fx.echo.amount*.5))/100));d.connect(fb);fb.connect(d);add('echo',d)}
  if(fx.reverb.enabled){const c=ctx.createConvolver();c.buffer=impulse(ctx,fx.reverb.amount,fx.reverb.preset);add('reverb',c)}
  if(fx.stereo.enabled){
@@ -63,7 +73,7 @@ export function connectTrackEffects(ctx:BaseAudioContext,source:AudioNode,fx:Rec
  if(fx.limiter.enabled){const c=ctx.createDynamicsCompressor();c.threshold.value=-2-fx.limiter.amount*.12;c.knee.value=0;c.ratio.value=20;c.attack.value=.001;c.release.value=.06;add('limiter',c)}
  return last;
 }
-type Live={gain:GainNode;pan:StereoPannerNode};
+type Live={gain:GainNode;pan:StereoPannerNode;clipVolume:number;clipPan:number}[];
 /** Start a source so that timeline position `seek` (seconds) plays at `when`. Handles positive and negative nudge. */
 function startSource(src:AudioBufferSourceNode,when:number,offsetMs:number,rate:number,seek=0){
  const bufferStart=(seek-offsetMs/1000)*rate,dur=src.buffer!.duration;
@@ -131,15 +141,19 @@ export class AudioStudio{
  stopRecord(){if(this.recorder&&this.recorder.state!=='inactive')this.recorder.stop();this.recording=false}
  async importAudio(file:Blob){await this.ready();return this.ctx.decodeAudioData(await file.arrayBuffer())}
  private addTrack(track:Track,when:number,seek:number,audible:boolean){
-  const src=this.ctx.createBufferSource();src.buffer=track.buffer;
-  const rate=trackRate(track);src.playbackRate.value=rate;
-  const processed=connectTrackEffects(this.ctx,src,track.effects,when,this.extras);
-  const gain=this.ctx.createGain();gain.gain.value=audible?track.volume:0;
-  const pan=this.ctx.createStereoPanner();pan.pan.value=track.pan;
-  processed.connect(gain);gain.connect(pan);pan.connect(this.master);
-  if(!startSource(src,when,track.offsetMs||0,rate,seek)){src.disconnect();return}
-  this.sources.push(src);this.live.set(track.id,{gain,pan});
-  src.onended=()=>{this.sources=this.sources.filter(s=>s!==src)};
+  const liveNodes:Live=[];
+  for(const clip of trackClips(track)){
+   const rate=trackRate({...track,pitchSemitones:clip.pitchSemitones??track.pitchSemitones,effects:clip.effects||track.effects});
+   const src=this.ctx.createBufferSource();src.buffer=clip.buffer;src.playbackRate.value=rate;
+   const processed=connectTrackEffects(this.ctx,src,clip.effects||track.effects,when,this.extras);
+   const gain=this.ctx.createGain();gain.gain.value=audible?track.volume*(clip.volume??1):0;
+   const pan=this.ctx.createStereoPanner();pan.pan.value=clip.pan??track.pan;
+   processed.connect(gain);gain.connect(pan);pan.connect(this.master);
+   if(!startSource(src,when,clip.offsetMs,rate,seek)){src.disconnect();continue}
+   this.sources.push(src);liveNodes.push({gain,pan,clipVolume:clip.volume??1,clipPan:clip.pan??0});
+   src.onended=()=>{this.sources=this.sources.filter(s=>s!==src)};
+  }
+  if(liveNodes.length)this.live.set(track.id,liveNodes);
  }
  /** Starts playback. Resolves false when nothing is audible. */
  async play(tracks:Track[],onEnded?:()=>void,from=0){
@@ -160,8 +174,7 @@ export class AudioStudio{
   for(const t of tracks){
    const n=this.live.get(t.id);if(!n)continue;
    const audible=!t.muted&&(!soloing||t.solo);
-   n.gain.gain.setTargetAtTime(audible?t.volume:0,this.ctx.currentTime,.02);
-   n.pan.pan.setTargetAtTime(t.pan,this.ctx.currentTime,.02);
+   for(const node of n){node.gain.gain.setTargetAtTime(audible?t.volume*node.clipVolume:0,this.ctx.currentTime,.02);node.pan.pan.setTargetAtTime(Math.max(-1,Math.min(1,node.clipPan+t.pan)),this.ctx.currentTime,.02)}
   }
  }
  stop(){
@@ -188,13 +201,16 @@ export class AudioStudio{
   peak.threshold.value=-1.2;peak.knee.value=0;peak.ratio.value=20;peak.attack.value=.001;peak.release.value=.08;
   bus.connect(peak);peak.connect(off.destination);
   for(const t of tracks){
-   const src=off.createBufferSource();src.buffer=t.buffer;const r=trackRate(t);src.playbackRate.value=r;
-   const stoppables:AudioScheduledSourceNode[]=[];
-   const processed=connectTrackEffects(off,src,t.effects,0,stoppables);
-   const gain=off.createGain();gain.gain.value=t.muted?0:t.volume;
-   const pan=off.createStereoPanner();pan.pan.value=t.pan;
-   processed.connect(gain);gain.connect(pan);pan.connect(bus);
-   startSource(src,0,t.offsetMs||0,r,0);
+   for(const clip of trackClips(t)){
+    const r=trackRate({...t,pitchSemitones:clip.pitchSemitones??t.pitchSemitones,effects:clip.effects||t.effects});
+    const src=off.createBufferSource();src.buffer=clip.buffer;src.playbackRate.value=r;
+    const stoppables:AudioScheduledSourceNode[]=[];
+    const processed=connectTrackEffects(off,src,clip.effects||t.effects,0,stoppables);
+    const gain=off.createGain();gain.gain.value=t.muted?0:t.volume*(clip.volume??1);
+    const pan=off.createStereoPanner();pan.pan.value=clip.pan??t.pan;
+    processed.connect(gain);gain.connect(pan);pan.connect(bus);
+    startSource(src,0,clip.offsetMs,r,0);
+   }
   }
   const rendered=await off.startRendering();
   // Conservative peak normalization after the bus chain; never boost quiet
@@ -210,6 +226,58 @@ export class AudioStudio{
   return rendered;
  }
  dispose(){this.stop();this.stream?.getTracks().forEach(t=>t.stop());void this.ctx.close()}
+}
+
+/** Pitch-shift a buffer while preserving its exact duration using windowed overlap-add.
+ * This keeps generated harmony syllables on the same timeline as the source take. */
+export function pitchShiftAligned(ctx:BaseAudioContext,source:AudioBuffer,semitones:number):AudioBuffer{
+ const ratio=Math.pow(2,semitones/12),length=source.length,rate=source.sampleRate;
+ if(Math.abs(semitones)<.001){const copy=ctx.createBuffer(source.numberOfChannels,length,rate);for(let c=0;c<source.numberOfChannels;c++)copy.getChannelData(c).set(source.getChannelData(c));return copy}
+ const out=ctx.createBuffer(source.numberOfChannels,length,rate),windowSize=1024,hop=256,search=72;
+ for(let ch=0;ch<source.numberOfChannels;ch++){
+  const input=source.getChannelData(ch),shortLength=Math.max(windowSize,Math.ceil(length/ratio)),short=new Float32Array(shortLength);
+  for(let i=0;i<shortLength;i++){const pos=i*ratio,a=Math.min(input.length-1,Math.floor(pos)),b=Math.min(input.length-1,a+1),f=pos-a;short[i]=input[a]*(1-f)+input[b]*f}
+  const dst=out.getChannelData(ch),weight=new Float32Array(length);
+  let previous=-1;
+  for(let outPos=0,frame=0;outPos<length;outPos+=hop,frame++){
+   const expected=Math.round(frame*hop/ratio);let chosen=Math.max(0,Math.min(short.length-windowSize,expected));
+   if(previous>=0){let best=-Infinity;const lo=Math.max(0,expected-search),hi=Math.min(short.length-windowSize,expected+search);for(let candidate=lo;candidate<=hi;candidate+=4){let corr=0;for(let j=0;j<Math.min(128,windowSize-hop);j+=4)corr+=dst[outPos+j]*short[candidate+j];if(corr>best){best=corr;chosen=candidate}}}
+   const count=Math.min(windowSize,length-outPos,short.length-chosen);if(count<=0)break;
+   for(let j=0;j<count;j++){const w=.5-.5*Math.cos(2*Math.PI*j/(windowSize-1));dst[outPos+j]+=short[chosen+j]*w;weight[outPos+j]+=w}
+   previous=chosen;
+  }
+  for(let i=0;i<length;i++)dst[i]=weight[i]>.0001?dst[i]/weight[i]:0;
+ }
+ return out;
+}
+
+/** Persistent background workers keep expensive audio work away from the UI thread. */
+type WorkerKind='vocal'|'wav';
+const workerSlots:Record<WorkerKind,{worker?:Worker;nextId:number;pending:Map<number,{resolve:(value:any)=>void;reject:(reason:Error)=>void}>}>={vocal:{nextId:1,pending:new Map()},wav:{nextId:1,pending:new Map()}};
+function dispatchAudioWorker(kind:WorkerKind,payload:Record<string,unknown>,transfer:ArrayBuffer[]):Promise<any>{
+ const slot=workerSlots[kind];if(!slot.worker){const w=new Worker(new URL('./audio.worker.ts',import.meta.url),{type:'module'});slot.worker=w;
+  w.onmessage=e=>{const id=e.data?.jobId,job=slot.pending.get(id);if(!job)return;slot.pending.delete(id);if(e.data?.error)job.reject(new Error(e.data.error));else job.resolve(e.data)};
+  w.onerror=e=>{for(const job of slot.pending.values())job.reject(new Error(e.message||'Audio worker failed'));slot.pending.clear();slot.worker=undefined};
+ }
+ const id=slot.nextId++;return new Promise((resolve,reject)=>{slot.pending.set(id,{resolve,reject});try{slot.worker!.postMessage({...payload,jobId:id},transfer)}catch(e){slot.pending.delete(id);reject(e instanceof Error?e:new Error('Could not start background audio processing'))}});
+}
+function runVocalWorker(payload:{type:'harmony'|'autotune';channels:Float32Array[];sampleRate:number;voices?:readonly (readonly [string,number,number,number])[];key?:string;scale?:string;strength?:number;retuneSpeedMs?:number}){
+ return dispatchAudioWorker('vocal',payload as unknown as Record<string,unknown>,payload.channels.map(c=>c.buffer)).then(e=>(e.channels as ArrayBuffer[]).map(b=>new Float32Array(b)));
+}
+export async function renderHarmonyStackAsync(ctx:BaseAudioContext,source:AudioBuffer,voices:readonly (readonly [string,number,number,number])[]):Promise<AudioBuffer>{
+ const channels=Array.from({length:source.numberOfChannels},(_,i)=>new Float32Array(source.getChannelData(i)));
+ const rendered=await runVocalWorker({type:'harmony',channels,sampleRate:source.sampleRate,voices});
+ const out=ctx.createBuffer(2,source.length,source.sampleRate);out.copyToChannel(rendered[0],0);out.copyToChannel(rendered[1]||rendered[0],1);return out;
+}
+export async function autoTuneBuffer(ctx:BaseAudioContext,source:AudioBuffer,key:string,scale:string,strength=72,retuneSpeedMs=55):Promise<AudioBuffer>{
+ const channels=Array.from({length:source.numberOfChannels},(_,i)=>new Float32Array(source.getChannelData(i)));
+ const rendered=await runVocalWorker({type:'autotune',channels,sampleRate:source.sampleRate,key,scale,strength,retuneSpeedMs});
+ const out=ctx.createBuffer(source.numberOfChannels,source.length,source.sampleRate);rendered.forEach((c,i)=>out.copyToChannel(c,i));return out;
+}
+
+export async function audioBufferToWavAsync(buffer:AudioBuffer):Promise<Blob>{
+ const channels=Array.from({length:buffer.numberOfChannels},(_,i)=>new Float32Array(buffer.getChannelData(i)));
+ return dispatchAudioWorker('wav',{type:'wav',channels:channels.map(c=>c.buffer),sampleRate:buffer.sampleRate},channels.map(c=>c.buffer)).then(e=>new Blob([e.wav],{type:'audio/wav'}));
 }
 export function audioBufferToWav(buffer:AudioBuffer){
  const channels=buffer.numberOfChannels,samples=buffer.length,rate=buffer.sampleRate,bits=16,block=channels*bits/8,dataSize=samples*block;

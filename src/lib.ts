@@ -22,7 +22,7 @@ export const tips:Record<string,string>={
  record:'Record from your microphone. If the project already has tracks they play along so you can sing over them. Wired headphones are the most reliable option.',
  beat:'Import an instrumental or backing track from your device.',
  polish:'Analyses the selected vocal take and applies a gentle starting chain for EQ, dynamics, gating and room. You can adjust or bypass every stage afterwards.',
- choir:'Generate five separately controllable choir layers from the selected vocal take.',
+ choir:'Render five pitch-shifted harmony voices into one duration-aligned composite track from the selected vocal take.',
  export:'Render the full session, respecting mute and solo, to a WAV file on your device.',
  archive:'Package every original audio track and the project settings into a portable .dfox archive you can re-import later.',
  preset:'Apply a genre starting point to the selected track. You can still adjust every effect afterwards.',

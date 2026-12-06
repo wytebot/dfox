@@ -1,4 +1,4 @@
-import {Track,defaultEffects,audioBufferToWav} from './audio';
+import {Track,defaultEffects,audioBufferToWavAsync,trackClips} from './audio';
 
 export type SavedProject={id:string;name:string;updated:number;tracks:Omit<Track,'buffer'>[]};
 type ProjectLike={id:string;name:string;updated:number;tracks:Track[];savedSettings?:unknown[];musicalKey?:string;musicalScale?:string};
@@ -16,13 +16,13 @@ function openDB(){
 
 // Encoding audio to WAV is the expensive part of a save. Audio buffers never change once
 // recorded/imported, so encode each one once and reuse the blob on every later autosave.
-const wavCache=new WeakMap<AudioBuffer,Blob>();
-function wavFor(buffer:AudioBuffer){let b=wavCache.get(buffer);if(!b){b=audioBufferToWav(buffer);wavCache.set(buffer,b)}return b}
+const wavCache=new WeakMap<AudioBuffer,Promise<Blob>>();
+function wavFor(buffer:AudioBuffer){let b=wavCache.get(buffer);if(!b){b=audioBufferToWavAsync(buffer);wavCache.set(buffer,b)}return b}
 
 export async function saveProjectLocal(project:ProjectLike){
  const db=await openDB();
  try{
-  const tracks=project.tracks.map(t=>({...t,buffer:undefined,audio:wavFor(t.buffer)}));
+  const tracks=await Promise.all(project.tracks.map(async t=>({...t,buffer:undefined,audio:undefined,clips:await Promise.all(trackClips(t).map(async c=>({...c,buffer:undefined,audio:await wavFor(c.buffer),effects:c.effects||undefined})))})));
   const record={id:project.id,name:project.name,updated:project.updated,tracks,savedSettings:project.savedSettings||[],musicalKey:project.musicalKey||'C',musicalScale:project.musicalScale||'Major'};
   await new Promise<void>((resolve,reject)=>{
    const tx=db.transaction(STORE,'readwrite');tx.objectStore(STORE).put(record);
@@ -41,10 +41,12 @@ export async function loadProjectsLocal(ctx:AudioContext){
   const tracks:any[]=[];
   for(const t of row.tracks||[]){
    try{
-    const buffer=await ctx.decodeAudioData(await t.audio.arrayBuffer());
-    wavCache.set(buffer,t.audio);
+    const clips=[] as any[];
+    if(Array.isArray(t.clips)&&t.clips.length){for(const c of t.clips){const buffer=await ctx.decodeAudioData(await c.audio.arrayBuffer());wavCache.set(buffer,Promise.resolve(c.audio));const {audio,...meta}=c;clips.push({...meta,buffer})}}
+    else if(t.audio){const buffer=await ctx.decodeAudioData(await t.audio.arrayBuffer());wavCache.set(buffer,Promise.resolve(t.audio));clips.push({id:`${t.id}:main`,buffer,offsetMs:t.offsetMs||0})}
+    if(!clips.length)continue;
     const {audio,...meta}=t;
-    tracks.push({...meta,effects:{...defaultEffects(),...(meta.effects||{})},buffer});
+    tracks.push({...meta,clips:Array.isArray(t.clips)?clips:undefined,effects:{...defaultEffects(),...(meta.effects||{})},buffer:clips[0].buffer,offsetMs:clips[0].offsetMs||0});
    }catch(e){console.warn('DFox: could not decode a stored track',e)}
   }
   result.push({id:row.id,name:row.name,updated:row.updated,tracks,savedSettings:Array.isArray(row.savedSettings)?row.savedSettings:[],musicalKey:row.musicalKey||'C',musicalScale:row.musicalScale||'Major'});
