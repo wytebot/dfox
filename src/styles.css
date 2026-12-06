@@ -566,3 +566,10 @@ button,[role="button"],input[type="range"]{touch-action:manipulation}input,texta
 /* A selected clip follows the finger when dragged: stop the browser from turning the drag into a timeline scroll */
 .studio .clip.clip-selected{touch-action:none}
 .studio .clip.clip-selected.dragging{cursor:grabbing}
+
+/* The beat track sits at the bottom of the timeline, right above the toolbar; voice tracks stay at the top. */
+.track-list>.track-row.is-beat{margin-top:auto}
+.track-list>.track-row.is-beat:last-of-type{margin-bottom:6px}
+
+/* Add layer: compact pill that scrolls with the labels instead of stretching across the whole timeline */
+.track-list>.add-track-row{align-self:flex-start;width:auto;margin:8px 0 8px 10px}

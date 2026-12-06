@@ -1,6 +1,6 @@
 import {Fragment,useEffect,useMemo,useRef,useState} from 'react';
 import type {CSSProperties,ReactNode} from 'react';
-import {ArrowLeft,AudioLines,Download,Headphones,Layers,Menu,Mic2,MoreHorizontal,Music2,Pause,Play,Plus,RotateCcw,Save,Search,SlidersHorizontal,Sparkles,Volume2,VolumeX,Package,Copy,Move,Settings2,Clock3,Settings,AudioWaveform,Activity,ChevronDown,ArrowLeftRight,TrendingUp,Wand2,Trash2,Send} from 'lucide-react';
+import {SkipBack,ArrowLeft,AudioLines,Download,Headphones,Layers,Menu,Mic2,MoreHorizontal,Music2,Pause,Play,Plus,RotateCcw,Save,Search,SlidersHorizontal,Sparkles,Volume2,VolumeX,Package,Copy,Move,Settings2,Clock3,Settings,AudioWaveform,Activity,ChevronDown,ArrowLeftRight,TrendingUp,Wand2,Trash2,Send} from 'lucide-react';
 import type {Studio as StudioState} from '../useStudio';
 import {IconButton,Sheet,Control,Toggle,Waveform,Picker} from '../components/ui';
 import {EffectKey,EffectState,Track,pitchSemitones,defaultEffects,trackSpan,trackClips,trackRate,isEmptyTrack,NUDGE_MIN,NUDGE_MAX} from '../audio';
@@ -17,7 +17,7 @@ export default function Studio({s}:{s:StudioState}){
  const len=useMemo(()=>{const m=Math.max(0,...tracks.map(t=>trackSpan(t).end));return Math.max(10,Math.ceil(m/5)*5)},[tracks]);
  const [pxPerSecond,setPxPerSecond]=useState(52);
  const lead=0;
- const centerPx=useRef(120);
+ const centerPx=useRef(0);
  const [lyricsMode,setLyricsMode]=useState(false);
  const [lyrics,setLyrics]=useState('');
  const [selectedClipId,setSelectedClipId]=useState<string|undefined>(undefined);
@@ -37,7 +37,7 @@ export default function Studio({s}:{s:StudioState}){
  useEffect(()=>{const sc=timelineScrollRef.current;if(sc)sc.scrollLeft=Math.max(0,s.engine.headSec*pxPerSecond-centerPx.current)},[pxPerSecond,s.engine]);
  useEffect(()=>{
   const el=timelineScrollRef.current;if(!el)return;
-  const f=()=>{centerPx.current=Math.max(40,Math.floor((el.clientWidth-104)/2))};f();
+  const f=()=>{centerPx.current=0};f();
   const ro=new ResizeObserver(f);ro.observe(el);return()=>ro.disconnect();
  },[p?.id,lyricsMode]);
  useEffect(()=>{
@@ -89,9 +89,10 @@ export default function Studio({s}:{s:StudioState}){
    <div className="timeline-x" ref={timelineScrollRef} onTouchMove={()=>{userScrollAt.current=performance.now();setClipMenu(m=>m?null:m)}} onWheel={()=>{userScrollAt.current=performance.now();setClipMenu(m=>m?null:m)}}>
    <div className="ruler" style={{width:timelineWidth+124+lead}}><div className="ruler-spacer"/><div className="ruler-scale" style={{width:timelineWidth}} onClick={e=>{if(s.engine.playing||s.engine.recording)return;const r=e.currentTarget.getBoundingClientRect(),t=Math.max(0,(e.clientX-r.left)/pxPerSecond),sc=timelineScrollRef.current;s.engine.headSec=t;if(sc)sc.scrollLeft=Math.max(0,t*pxPerSecond-centerPx.current)}}>{ticks.map(t=><span key={t} style={{left:`${t*pxPerSecond}px`}}>{fmtTime(t,false)}</span>)}</div></div>
    <div className="track-scroll"><div className="track-list" style={{width:timelineWidth+124+lead}}>
+    <button type="button" className="add-track-row" onClick={s.addLayer} aria-label="Add layer"><Plus size={18}/><span>Add layer</span></button>
     {displayTracks.map(t=>{
      const span=trackSpan(t),start=Math.max(0,span.offset),width=Math.max(1.5,(span.end-start)*pxPerSecond);
-     return <Fragment key={t.id}><div className={`track-row ${cur?.id===t.id?'selected':''} ${t.muted?'is-muted':''} ${s.mergeSelection.includes(t.id)?'merge-selected':''}`} onClick={e=>{const target=e.target as HTMLElement;if(longPressed.current){longPressed.current=false;return}if(target.closest('.clip,.track-buttons,.track-more,.track-mute'))return;s.setSelected(t.id)}} onPointerDown={()=>{longPressed.current=false;holdTimer.current=window.setTimeout(()=>{longPressed.current=true;s.setSelected(t.id);s.toggleMergeSelection(t);s.notify(s.mergeSelection.includes(t.id)?'Removed from merge selection':'Added to merge selection · long-press more clips to merge')},520)}} onPointerUp={()=>{if(holdTimer.current)window.clearTimeout(holdTimer.current)}} onPointerLeave={()=>{if(holdTimer.current)window.clearTimeout(holdTimer.current)}} onContextMenu={e=>e.preventDefault()} draggable onDragStart={e=>{e.dataTransfer.setData('text/plain',t.id);e.dataTransfer.effectAllowed='move'}} onDragOver={e=>e.preventDefault()} onDrop={e=>{e.preventDefault();const from=e.dataTransfer.getData('text/plain');if(from)s.reorderTrack(from,t.id)}}>
+     return <Fragment key={t.id}><div className={`track-row ${t.kind==='beat'?'is-beat':''} ${cur?.id===t.id?'selected':''} ${t.muted?'is-muted':''} ${s.mergeSelection.includes(t.id)?'merge-selected':''}`} onClick={e=>{const target=e.target as HTMLElement;if(longPressed.current){longPressed.current=false;return}if(target.closest('.clip,.track-buttons,.track-more,.track-mute'))return;s.setSelected(t.id)}} onPointerDown={()=>{longPressed.current=false;holdTimer.current=window.setTimeout(()=>{longPressed.current=true;s.setSelected(t.id);s.toggleMergeSelection(t);s.notify(s.mergeSelection.includes(t.id)?'Removed from merge selection':'Added to merge selection · long-press more clips to merge')},520)}} onPointerUp={()=>{if(holdTimer.current)window.clearTimeout(holdTimer.current)}} onPointerLeave={()=>{if(holdTimer.current)window.clearTimeout(holdTimer.current)}} onContextMenu={e=>e.preventDefault()} draggable onDragStart={e=>{e.dataTransfer.setData('text/plain',t.id);e.dataTransfer.effectAllowed='move'}} onDragOver={e=>e.preventDefault()} onDrop={e=>{e.preventDefault();const from=e.dataTransfer.getData('text/plain');if(from)s.reorderTrack(from,t.id)}}>
       <div className="track-info">
        <span className="track-icon" style={{color:t.color}}>{t.kind==='beat'?<Music2 size={17}/>:t.kind==='choir'?<Layers size={17}/>:<Mic2 size={17}/>}</span>
        <div className="track-name"><b>{t.name}</b><small>{t.kind==='beat'?'Beat':t.kind==='choir'?`Choir ${semi(t)>0?'+':''}${semi(t)} st`:isEmptyTrack(t)?'Ready to record':'Voice'}</small></div>
@@ -120,7 +121,9 @@ export default function Studio({s}:{s:StudioState}){
   <section className="studio-toolbar" aria-label="Editing toolbar">
    <IconButton label="Undo" onClick={s.undo}><RotateCcw/></IconButton>
    <IconButton label="Redo" onClick={s.redo}><RotateCcw className="redo-icon"/></IconButton>
+   <IconButton label="Play from beginning" onClick={()=>void s.playFromStart()}><SkipBack/></IconButton>
    <IconButton label={s.playing?'Pause tracks':'Play tracks'} pressed={s.playing} onClick={()=>void s.togglePlay()}>{s.playing?<Pause/>:<Play/>}</IconButton>
+   <IconButton label="Auto balance pitch, tone and mix" onClick={()=>void s.autoBalance()}><Sparkles/></IconButton>
    {selectedClipIds.length>1&&cur&&clipMergeTrackId===cur.id&&<IconButton label={`Merge ${selectedClipIds.length} selected clips`} onClick={()=>{void s.mergeClips(cur.id,selectedClipIds);setSelectedClipIds([]);setClipMergeTrackId(undefined)}}><Layers/></IconButton>}
    {s.mergeSelection.length>1&&<IconButton label={`Merge ${s.mergeSelection.length} selected tracks`} onClick={()=>void s.mergeSelectedTracks()}><Layers/></IconButton>}
   </section>
@@ -231,6 +234,7 @@ function ClipMenu({s,menu,onClose,onTool,onRemoved}:{s:StudioState;menu:{trackId
  const isBeat=t.kind==='beat';
  const items:{label:string;icon:ReactNode;run:()=>void;danger?:boolean;hide?:boolean}[]=[
   {label:'FX & Volume',icon:<AudioLines size={16}/>,run:()=>{s.setSelected(t.id);s.setShowEffects(true);onClose()}},
+  {label:'Snap to start',icon:<ArrowLeftRight size={16}/>,hide:(trackClips(t).find(x=>x.id===menu.clipId)?.offsetMs??0)<10,run:()=>{const cl=trackClips(t).find(x=>x.id===menu.clipId);if(cl)s.shiftClip(t.id,menu.clipId,-cl.offsetMs);onClose()}},
   {label:'Time Shift',icon:<ArrowLeftRight size={16}/>,run:()=>onTool('shift')},
   {label:'Fade',icon:<TrendingUp size={16}/>,run:()=>onTool('fade')},
   {label:'Copy',icon:<Copy size={16}/>,run:()=>{s.copyClip(t.id,menu.clipId);onClose()}},

@@ -1,7 +1,7 @@
 import {useCallback,useEffect,useMemo,useRef,useState} from 'react';
 import {watchUser,googleSignIn,googleSignOut,type DfoxUser} from './firebase';
 import JSZip from 'jszip';
-import {AudioStudio,Track,AudioClip,defaultEffects,beatEffects,isEmptyTrack,presets,audioBufferToWavAsync,EffectKey,EffectState,renderHarmonyStackAsync,autoTuneBuffer,limitBuffer,voiceOnsetSeconds,sliceFrom,trackSpan,fadeBuffer,denoiseBuffer,cleanVoiceBuffer,trackRate,trackClips} from './audio';
+import {AudioStudio,Track,AudioClip,defaultEffects,beatEffects,isEmptyTrack,presets,audioBufferToWavAsync,EffectKey,EffectState,renderHarmonyStackAsync,autoTuneBuffer,limitBuffer,voiceOnsetSeconds,sliceFrom,trackSpan,fadeBuffer,denoiseBuffer,cleanVoiceBuffer,trackRate,trackClips,repairVoiceBuffer,activeLevel,spectralBrightness,detectKey} from './audio';
 import {saveProjectLocal,loadProjectsLocal,deleteProjectLocal} from './storage';
 import {Project,Screen,TrackSettings,TRACK_COLORS,tips,uid,safeName,downloadBlob,EFFECT_NAMES,CHOIR_SPEC,GENRE_EQ,GENRE_REVERB,GENRE_ECHO,GENRE_COMP,GENRE_SAT,GENRE_LIMIT} from './lib';
 
@@ -230,8 +230,11 @@ export function useStudio(){
    await engine.record(async rawBuffer=>{
     try{
      // Loudness-first input stage: clean up the noise floor, bring the voice to a strong level, then soft-limit peaks.
-     let cleaned=rawBuffer;
-     try{cleaned=fadeBuffer(engine.ctx,cleanVoiceBuffer(engine.ctx,await denoiseBuffer(engine.ctx,rawBuffer,.88)),.008,.04)}catch{}
+     // Device-proofing: rebuild clipped peaks, cut rumble, add bass body and tame harsh mic resonance BEFORE cleanup.
+     let repaired=rawBuffer;
+     try{const r=repairVoiceBuffer(engine.ctx,rawBuffer);repaired=r.buffer;if(r.clipped>.002)notify('Your mic was too hot (clipping) — distortion repaired. Hold it a little farther away for even cleaner takes.')}catch{}
+     let cleaned=repaired;
+     try{cleaned=fadeBuffer(engine.ctx,cleanVoiceBuffer(engine.ctx,await denoiseBuffer(engine.ctx,repaired,.88)),.008,.04)}catch{}
      const boosted=new AudioBuffer({length:cleaned.length,numberOfChannels:cleaned.numberOfChannels,sampleRate:cleaned.sampleRate});
      // Measure loudness on the voiced parts only so pauses don't make the take look quieter than it is.
      const ref=cleaned.getChannelData(0),win=Math.max(256,Math.floor(cleaned.sampleRate*.02));let loud=0,loudN=0,all=0;
@@ -249,18 +252,18 @@ export function useStudio(){
      const tuned=limitBuffer(engine.ctx,await autoTuneBuffer(engine.ctx,safe,musicalKey.replace('♯','#'),musicalScale,100,5),.89);
      const target=armedTrackId?tracksRef.current.find(x=>x.id===armedTrackId&&isEmptyTrack(x)):undefined;
      if(target){
-      updateTrack(target.id,t=>({...t,buffer:tuned,clips:[{id:uid(),buffer:tuned,offsetMs:recFrom*1000,dry:safe}],offsetMs:recFrom*1000,effects:{...t.effects,pitch:{...t.effects.pitch,strength:100,retuneSpeedMs:5}}}));
+      updateTrack(target.id,t=>({...t,buffer:tuned,clips:[{id:uid(),buffer:tuned,offsetMs:recFrom*1000,dry:safe}],offsetMs:recFrom*1000,effects:{...t.effects,pitch:{...t.effects.pitch,strength:100,retuneSpeedMs:5},bass:{...t.effects.bass,enabled:true,amount:Math.max(t.effects.bass.amount,42),mix:Math.max(t.effects.bass.mix,55)}}}));
       setSelected(target.id);
      }else{
       const n=tracksRef.current.filter(x=>x.kind==='vocal').length+1;
       const vocal=makeTrack(`Voice ${n}`,'vocal',tuned,TRACK_COLORS[(n-1)%TRACK_COLORS.length],takeId);
       vocal.clips=[{id:uid(),buffer:tuned,offsetMs:recFrom*1000,dry:safe}];vocal.offsetMs=recFrom*1000;
-      vocal.effects.pitch={...vocal.effects.pitch,strength:100,retuneSpeedMs:5};
+      vocal.effects.pitch={...vocal.effects.pitch,strength:100,retuneSpeedMs:5};vocal.effects.bass={...vocal.effects.bass,enabled:true,amount:Math.max(vocal.effects.bass.amount,42),mix:Math.max(vocal.effects.bass.mix,55)};
       updateProject(p=>({...p,tracks:[vocal,...p.tracks]}));
       setSelected(takeId);
      }
      setArmedTrackId(null);
-     notify('Voice recorded · tap Add voice track to record another');
+     notify('Voice recorded · tap Add layer to record another');
     }catch(e){notify('Recording saved, but the subtle vocal polish could not be rendered')}
    },()=>{setRecording(false);engine.stop();setPlaying(false);notify('Recording failed. Check microphone access and try again.')});
    setRecording(true);
@@ -277,6 +280,12 @@ export function useStudio(){
   const t=makeTrack(`Voice ${n}`,'vocal',engine.ctx.createBuffer(1,1,engine.ctx.sampleRate),TRACK_COLORS[(n-1)%TRACK_COLORS.length]);
   updateProject(p=>({...p,tracks:[t,...p.tracks]}));setSelected(t.id);setArmedTrackId(t.id);notify(`Voice ${n} added · press record to sing on it`);
  };
+ const addLayer=()=>{
+  if(!project){notify('Create a project or add a beat first');return}
+  const n=project.tracks.filter(t=>t.kind==='vocal').length+1;
+  const t=makeTrack(`Layer ${n}`,'vocal',engine.ctx.createBuffer(1,1,engine.ctx.sampleRate),TRACK_COLORS[(n-1)%TRACK_COLORS.length]);
+  updateProject(p=>({...p,tracks:[t,...p.tracks]}));setSelected(t.id);setArmedTrackId(t.id);notify(`Layer ${n} added · press record to sing on it`);
+ };
  const togglePlay=async()=>{
   if(engine.recording)return;
   setPreviewTrackId(null);
@@ -285,6 +294,56 @@ export function useStudio(){
   const from=engine.headSec>=Math.max(0,...project.tracks.map(t=>trackSpan(t).end))-.05?0:engine.headSec;
   const ok=await engine.play(project.tracks,()=>setPlaying(false),from);
   setPlaying(ok);if(!ok)notify('Nothing to play. Unmute a track or clear solo.');
+ };
+ const playFromStart=async()=>{
+  if(engine.recording)return;
+  setPreviewTrackId(null);
+  if(!project?.tracks.length){notify('Record a vocal or add a beat first');return}
+  if(engine.playing)engine.stop();
+  engine.headSec=0;
+  const ok=await engine.play(project.tracks,()=>setPlaying(false),0);
+  setPlaying(ok);if(!ok)notify('Nothing to play. Unmute a track or clear solo.');
+ };
+ const autoRun=useRef(false);
+ // One tap: key-detect the instrumental, correct pitch, set tone, then balance the vocal against the beat(s).
+ const autoBalance=async()=>{
+  if(!project||autoRun.current)return;
+  if(engine.recording||engine.playing){notify('Pause first, then tap Auto Balance');return}
+  const live=(t:Track)=>!isEmptyTrack(t);
+  const vox=project.tracks.filter(t=>t.kind==='vocal'&&live(t)),choirs=project.tracks.filter(t=>t.kind==='choir'&&live(t)),beats=project.tracks.filter(t=>t.kind==='beat'&&live(t));
+  if(!vox.length&&!choirs.length){notify('Record a vocal first');return}
+  autoRun.current=true;notify('Auto balancing…');
+  try{
+   let key=musicalKey,scale=musicalScale as string;
+   if(beats.length){try{const k=detectKey(beats.reduce((a,b)=>b.buffer.length>a.buffer.length?b:a).buffer);key=k.key;scale=k.scale}catch{}}
+   const TARGET=.13,patches=new Map<string,Partial<Track>>();
+   for(const t of vox){
+    const clips:AudioClip[]=[];let lv=0,bright=0,n=0;
+    for(const c of trackClips(t)){
+     let original=c.dry;
+     if(!original){try{original=fadeBuffer(engine.ctx,cleanVoiceBuffer(engine.ctx,await denoiseBuffer(engine.ctx,c.buffer,.5)),.008,.04)}catch{original=c.buffer}}
+     const tuned=limitBuffer(engine.ctx,await autoTuneBuffer(engine.ctx,original,key.replace('♯','#'),scale,85,20),.89);
+     clips.push({...c,buffer:tuned,dry:original});lv+=activeLevel(tuned);bright+=spectralBrightness(tuned);n++;
+    }
+    lv/=Math.max(1,n);bright/=Math.max(1,n);
+    const eqAmt=Math.round(Math.max(44,Math.min(74,58+(.08-bright)*140))),deAmt=bright>.14?58:bright<.05?32:45;
+    const fx=clone(t.effects);
+    fx.highpass={...fx.highpass,enabled:true};fx.gate={...fx.gate,enabled:true};
+    fx.eq={...fx.eq,enabled:true,amount:eqAmt};fx.deesser={...fx.deesser,enabled:true,amount:deAmt};
+    fx.compressor={...fx.compressor,enabled:true,amount:Math.max(fx.compressor.amount,55)};fx.limiter={...fx.limiter,enabled:true};
+    fx.pitch={...fx.pitch,strength:85,retuneSpeedMs:20};fx.bass={...fx.bass,enabled:true,amount:Math.max(fx.bass.amount,42),mix:Math.max(fx.bass.mix,55)};
+    patches.set(t.id,{buffer:clips[0].buffer,clips,offsetMs:clips[0].offsetMs,effects:fx,volume:lv>0?Math.max(.6,Math.min(2,TARGET/lv)):t.volume,pan:0,muted:false});
+   }
+   for(const [i,t] of choirs.entries()){
+    const lc=trackClips(t).reduce((a,c)=>a+activeLevel(c.buffer),0)/Math.max(1,trackClips(t).length);
+    patches.set(t.id,{volume:lc>0?Math.max(.3,Math.min(1.5,TARGET*.5/lc)):t.volume,pan:i%2?.25:-.25});
+   }
+   const bs=Math.sqrt(beats.length||1);
+   for(const t of beats){const lb=activeLevel(t.buffer);patches.set(t.id,{volume:lb>0?Math.max(.15,Math.min(1.2,TARGET*.56/bs/lb)):t.volume,muted:false})}
+   updateProject(p=>({...p,musicalKey:key,musicalScale:scale as any,tracks:p.tracks.map(t=>patches.has(t.id)?{...t,...patches.get(t.id)!}:t)}));
+   notify(beats.length?`Balanced · ${key} ${scale} · voice tuned, toned and mixed over the instrumental`:`Balanced · ${key} ${scale} · voice tuned and toned (add a beat to balance it)`);
+  }catch(e:any){notify(e?.message||'Auto Balance could not process this session')}
+  finally{autoRun.current=false}
  };
  const toggleMonitor=async()=>{
   try{await engine.setMonitor(!monitorOn);setMonitorOn(v=>!v);notify(!monitorOn?'Input monitoring on. Use headphones to prevent feedback.':'Input monitoring off')}
@@ -372,7 +431,7 @@ export function useStudio(){
  const moveTrack=(id:string,delta:number)=>updateProject(p=>{const a=[...p.tracks],i=a.findIndex(x=>x.id===id),j=Math.max(0,Math.min(a.length-1,i+delta));if(i<0||i===j)return p;const [v]=a.splice(i,1);a.splice(j,0,v);return{...p,tracks:a}});
  const reorderTrack=(sourceId:string,targetId:string)=>updateProject(p=>{const a=[...p.tracks],i=a.findIndex(x=>x.id===sourceId),j=a.findIndex(x=>x.id===targetId);if(i<0||j<0||i===j)return p;const [v]=a.splice(i,1);a.splice(j,0,v);return{...p,tracks:a}});
  const moveClip=(trackId:string,deltaSeconds:number,clipId?:string)=>updateTrack(trackId,t=>{
-  const clips=trackClips(t).map(c=>c.id===clipId||(!clipId&&c.id.endsWith(':main'))?{...c,offsetMs:Math.max(-1000,Math.min(600000,c.offsetMs+deltaSeconds*1000))}:c);
+  const clips=trackClips(t).map(c=>c.id===clipId||(!clipId&&c.id.endsWith(':main'))?{...c,offsetMs:(()=>{const v=Math.max(-1000,Math.min(600000,c.offsetMs+deltaSeconds*1000));return Math.abs(v)<250?0:v})()}:c);
   return{...t,clips:clips.length>1||t.clips?clips:undefined,offsetMs:clips[0]?.offsetMs??t.offsetMs};
  });
  const trimTrack=(trackId:string,startSeconds:number,endSeconds:number,clipId?:string)=>{
@@ -418,7 +477,7 @@ export function useStudio(){
  const bringToBeatStart=(trackId:string)=>{
   const t=tracksRef.current.find(x=>x.id===trackId);if(!t)return;
   const first=[...trackClips(t)].sort((a,b)=>a.offsetMs-b.offsetMs)[0];if(!first)return;
-  const cutAt=Math.max(0,voiceOnsetSeconds(first.buffer)-.25);
+  const cutAt=t.kind==='beat'?0:Math.max(0,voiceOnsetSeconds(first.buffer)-.25);
   const shift=first.offsetMs;
   if(cutAt<.05&&shift<50){notify('This track already starts at the beat');return}
   patchClip(trackId,first.id,c=>({...c,buffer:cutAt>.05?sliceFrom(engine.ctx,c.buffer,cutAt):c.buffer,dry:c.dry&&cutAt>.05?sliceFrom(engine.ctx,c.dry,cutAt):c.dry,offsetMs:0}));
@@ -426,8 +485,8 @@ export function useStudio(){
  };
  const trackActions=(t:Track,clipId?:string)=>setModal({kind:'actions',title:t.name,items:[
   {label:'Volume & FX controls',run:()=>{setSelected(t.id);setShowEffects(true)}},
-  {label:'Add voice track',run:addVoiceTrack},
-  {label:'Bring to beat start',disabled:t.kind==='beat',run:()=>bringToBeatStart(t.id)},
+  {label:'Add layer',run:addLayer},
+  {label:t.kind==='beat'?'Snap to start (close gap)':'Bring to beat start',run:()=>bringToBeatStart(t.id)},
   {label:'Split selected clip',run:()=>splitTrack(t,undefined,clipId)},
   {label:'Delete selected clip',danger:true,run:()=>deleteClip(t.id,clipId)},
   {label:mergeSelection.includes(t.id)?'Remove from merge selection':'Select for merge',run:()=>{toggleMergeSelection(t);notify(mergeSelection.includes(t.id)?'Track removed from merge selection':'Track selected for merging')}},
@@ -452,7 +511,7 @@ export function useStudio(){
   updateTrack(track.id,t=>{
    const effects={...t.effects},g=preset.genre;
    // Stronger, audible presets: every preset also rebuilds the professional base chain, so switching presets really changes the sound.
-   const v:Record<string,number>={highpass:34,deesser:42,saturation:20,limiter:42,...preset.values};
+   const v={highpass:34,deesser:42,saturation:20,limiter:42,...preset.values} as Record<string,number>;
    for(const [k,raw] of Object.entries(v) as [EffectKey,number][]){
     const prev=effects[k];
     // boost the preset's own numbers a little so differences between presets are obvious
@@ -547,6 +606,6 @@ export function useStudio(){
  return{engine,user,authReady,authBusy,isPro,setIsPro,signInGoogle,signOutGoogle,previewUrl,previewBlob,premiumUsage,previewMix,exportMix,discardPreview,projects,project,screen,setScreen,menu,setMenu,selected,setSelected,armedTrackId,setArmedTrackId,recording,playing,monitorOn,modal,setModal,toast,query,setQuery,effectTab,setEffectTab,
   showEffects,setShowEffects,previewTrackId,showChoir,setShowChoir,showSearch,setShowSearch,showTuneSettings,setShowTuneSettings,musicalKey,musicalScale,setMusicalKey,setMusicalScale,loaded,fileRef,currentTrack,notify,run,showLegal,
   newProject,openProject,goLibrary,renameProject,deleteProject,projectActions,saveTrackSettings,saveAllSettings,restoreTrackSettings,deleteSavedSettings,resetTrackSettings,resetAllTracks,
-  toggleRecord,addVoiceTrack,togglePlay,toggleMonitor,undo,redo,importFile,pickBeat,exportProject,importProject,onFilePicked,setFx,updateTrack,updateProject,removeTrack,trackActions,previewTrack,mergeSelection,toggleMergeSelection,mergeSelectedTracks,trackClipboard,clipClipboard,copyClip,pasteClip,deleteClip,mergeClips,shiftClip,fadeClip,denoiseClip,pasteTrack,moveTrack,reorderTrack,applyPreset,autoPolish,applyAudioEdit,splitTrack,moveClip,trimTrack,makeChoir,autoTune,searchItems};
+  toggleRecord,addVoiceTrack,addLayer,togglePlay,playFromStart,autoBalance,toggleMonitor,undo,redo,importFile,pickBeat,exportProject,importProject,onFilePicked,setFx,updateTrack,updateProject,removeTrack,trackActions,previewTrack,mergeSelection,toggleMergeSelection,mergeSelectedTracks,trackClipboard,clipClipboard,copyClip,pasteClip,deleteClip,mergeClips,shiftClip,fadeClip,denoiseClip,pasteTrack,moveTrack,reorderTrack,applyPreset,autoPolish,applyAudioEdit,splitTrack,moveClip,trimTrack,makeChoir,autoTune,searchItems};
 }
 export type Studio=ReturnType<typeof useStudio>;
