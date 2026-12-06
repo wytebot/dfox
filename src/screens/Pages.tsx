@@ -39,6 +39,7 @@ function RowList({rows}:{rows:Row[]}){
 export function SettingsPage({s}:{s:Studio}){
  const info=(title:string,body:string)=>()=>s.setModal({kind:'info',title,body});
  return <main className="page"><Bar title="Settings" s={s}/>
+  <p className="hint" style={{textAlign:"center",margin:"4px 0 8px"}}>Build {typeof __BUILD_ID__!=="undefined"?__BUILD_ID__:"dev"}</p>
   <RowList rows={[
    {icon:<Headphones/>,label:'Audio & latency',onClick:info('Audio & latency','Use wired headphones for the lowest monitoring delay. Android devices and Bluetooth routes differ in latency. Pick a supported input and close other apps that use the microphone.')},
    {icon:<Crown/>,label:'DFox Pro',onClick:info('DFox Pro','Pricing: $1 per week, $3 per month or $34 per year. Billing is not connected in this build; add Google Play Billing before accepting payments.')},
