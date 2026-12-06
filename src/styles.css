@@ -492,3 +492,14 @@ button,[role="button"],input[type="range"]{touch-action:manipulation}input,texta
 .tuning-selects{align-items:start}
 /* A continuously visible white playhead marks the exact split/play position. */
 .studio .playhead{opacity:1!important;background:#fff!important;width:2px;box-shadow:0 0 4px #fff8;pointer-events:none}
+
+/* Compact transport actions: no duplicate cut control; direct access to core vocal FX. */
+.studio-toolbar{gap:4px;padding-inline:8px}
+.studio-toolbar .icon-btn{width:36px;height:36px;min-width:36px;border-radius:12px}
+.studio-toolbar .icon-btn svg{width:18px;height:18px;stroke-width:2}
+.reference-top .icon-btn{width:32px;height:32px;min-width:32px;border-radius:11px}
+.reference-top .icon-btn svg{width:18px;height:18px}
+.track-row{cursor:pointer}
+.track-row .track-info{cursor:pointer}
+.playhead{will-change:left}
+@media(max-width:420px){.studio-toolbar{justify-content:space-around}.studio-toolbar .icon-btn{width:32px;height:32px;min-width:32px}.studio-toolbar .icon-btn svg{width:17px;height:17px}}

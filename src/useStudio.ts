@@ -15,8 +15,8 @@ type PresetDef=typeof presets[number];
 function makeTrack(name:string,kind:Track['kind'],buffer:AudioBuffer,color:string,id=uid()):Track{
  const effects=defaultEffects();
  // Keep the default voice polish light; expensive convolution reverb is opt-in.
- if(kind==='vocal'){effects.compressor={enabled:true,amount:32,mix:100,preset:'Vocal'};effects.eq={enabled:true,amount:48,mix:100,preset:'Vocal clarity'}}
- return{id,name,kind,buffer,color,volume:1,pan:0,muted:false,solo:false,pitchSemitones:0,offsetMs:0,effects,createdAt:Date.now()};
+ if(kind==='vocal'){effects.compressor={enabled:true,amount:38,mix:100,preset:'Vocal'};effects.eq={enabled:true,amount:52,mix:100,preset:'Vocal clarity'};effects.reverb={enabled:true,amount:16,mix:11,preset:'Medium room'};effects.highpass={enabled:true,amount:24,mix:100,preset:'Vocal rumble cut'}}
+ return{id,name,kind,buffer,color,volume:kind==='vocal'?1.18:1,pan:0,muted:false,solo:false,pitchSemitones:0,offsetMs:0,effects,createdAt:Date.now()};
 }
 const clone=<T,>(x:T):T=>JSON.parse(JSON.stringify(x));
 function readSeenTips():string[]{try{const v=JSON.parse(localStorage.getItem('dfox-tips')||'[]');return Array.isArray(v)?v:[]}catch{return[]}}
@@ -182,24 +182,33 @@ export function useStudio(){
   if(!project)return;
   const takeId=uid();
   setPreviewTrackId(null);
-  const armed=armedTrackId?tracksRef.current.find(x=>x.id===armedTrackId):null;
+  const backing=tracksRef.current.map(t=>({...t,solo:false}));
   try{
-   await engine.record(buffer=>{
-    // Recording is always non-destructive: even when a track is armed, the take
-    // is committed as a separate track. This deliberately avoids buffer summing
-    // until a proper stacked-take model is available.
-    const id=takeId;
-    const n=tracksRef.current.filter(x=>x.kind==='vocal').length+1;
-    const name=armed?`Vocal ${n} (take of ${armed.name})`:`Vocal ${n}`;
-    updateProject(p=>({...p,tracks:[...p.tracks,makeTrack(name,'vocal',buffer,TRACK_COLORS[p.tracks.length%TRACK_COLORS.length],id)]}));
-    setSelected(id);
-    setArmedTrackId(null);
-    notify(armed?`New non-destructive take added for ${armed.name}`:'New vocal track recorded');
-   },()=>{setRecording(false);notify('Recording failed. Check microphone access and try again.')});
+   // Resolve microphone permission before starting the backing clock, so a first-run permission prompt cannot consume the beat.
+   await engine.requestMic();
+   // Start the backing session first so the beat is already audible when the mic take begins.
+   if(backing.length){const ok=await engine.play(backing,()=>setPlaying(false));setPlaying(ok)}
+   await engine.record(async rawBuffer=>{
+    try{
+     // Safe input gain: bring quiet takes forward while preserving headroom.
+     const boosted=new AudioBuffer({length:rawBuffer.length,numberOfChannels:rawBuffer.numberOfChannels,sampleRate:rawBuffer.sampleRate});
+     let peak=0,sum=0,count=0;
+     for(let c=0;c<rawBuffer.numberOfChannels;c++){const d=rawBuffer.getChannelData(c);for(let i=0;i<d.length;i++){const a=Math.abs(d[i]);if(a>peak)peak=a;sum+=d[i]*d[i];count++}}
+     const rms=Math.sqrt(sum/Math.max(1,count));const gain=peak>0?Math.min(2.4,.94/peak,rms>0?.14/rms:1):1;
+     for(let c=0;c<rawBuffer.numberOfChannels;c++){const src=rawBuffer.getChannelData(c),dst=boosted.getChannelData(c);for(let i=0;i<src.length;i++)dst[i]=src[i]*gain}
+     // Apply gentle, key-aware note correction on the worker after the take is complete.
+     const tuned=await autoTuneBuffer(engine.ctx,boosted,musicalKey.replace('♯','#'),musicalScale,24,150);
+     const n=tracksRef.current.filter(x=>x.kind==='vocal').length+1;
+     const name=armedTrackId?`Vocal ${n} (take of ${tracksRef.current.find(x=>x.id===armedTrackId)?.name||'armed track'})`:`Vocal ${n}`;
+     const vocal=makeTrack(name,'vocal',tuned,TRACK_COLORS[0],takeId);
+     updateProject(p=>({...p,tracks:[vocal,...p.tracks]}));
+     setSelected(takeId);setArmedTrackId(null);
+     notify('Vocal take added · levelled, lightly tuned and given subtle room reverb');
+    }catch(e){notify('Recording saved, but the subtle vocal polish could not be rendered')}
+   },()=>{setRecording(false);engine.stop();setPlaying(false);notify('Recording failed. Check microphone access and try again.')});
    setRecording(true);
-   if(tracksRef.current.length){const ok=await engine.play(tracksRef.current,()=>setPlaying(false));setPlaying(ok)}
   }catch(e:any){
-   setRecording(false);
+   engine.stop();setPlaying(false);setRecording(false);
    notify(e?.name==='NotAllowedError'?'Microphone permission is required to record. Check app permissions.':'Microphone unavailable on this device.');
   }
  };
@@ -414,7 +423,7 @@ export function useStudio(){
    const harmony=makeTrack(`${src.name} · Harmony Stack`,'choir',harmonyClips[0].buffer,TRACK_COLORS[5]);
    harmony.offsetMs=harmonyClips[0].offsetMs;harmony.clips=sourceClips.length>1?harmonyClips:undefined;harmony.volume=.9;
    harmony.effects={...defaultEffects(),reverb:{enabled:true,amount:34,mix:24,preset:'Large hall'},compressor:{enabled:true,amount:32,mix:100,preset:'Vocal'},highpass:{enabled:true,amount:24,mix:100,preset:'Vocal rumble cut'}};
-   updateProject(p=>({...p,tracks:[...p.tracks,harmony]}));setSelected(harmony.id);notify('Aligned harmony stack added as one track');
+   updateProject(p=>({...p,tracks:[harmony,...p.tracks]}));setSelected(harmony.id);notify('Aligned harmony stack added as one track');
   }catch(e){notify('Harmony generation failed on this device. Try a shorter vocal take.')}
  };
 
