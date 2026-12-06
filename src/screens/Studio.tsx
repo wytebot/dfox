@@ -186,16 +186,19 @@ function PresetEffectRow({track,active,onOpen,onAdd,selected,onSelect,onToggle,o
  // Long-press picks an icon for selection; the click that follows the release is then ignored.
  const press=(k:EffectKey)=>{fired.current=false;window.clearTimeout(timer.current);timer.current=window.setTimeout(()=>{fired.current=true;onSelect(k);try{navigator.vibrate?.(12)}catch{}},420)};
  const release=()=>window.clearTimeout(timer.current);
- return <div className="preset-fx-row" role="toolbar" aria-label="Effects on this track">
-  {selecting&&<div className="fx-select-bar">
-   <button type="button" className="fx-delete" aria-label={`Delete ${selected.length} selected`} onClick={onDelete}><Trash2 size={13}/> {selected.length}</button>
-   <button type="button" className="fx-cancel" aria-label="Cancel selection" onClick={onCancel}><X size={14}/></button>
+ return <>
+  {selecting&&<div className="fx-select-bar" role="group" aria-label="Selected effects">
+   <span className="fx-select-count">{selected.length} selected</span>
+   <button type="button" className="fx-delete" aria-label={`Delete ${selected.length} selected`} onClick={onDelete}><Trash2 size={15}/> Delete</button>
+   <button type="button" className="fx-cancel" aria-label="Cancel selection" onClick={onCancel}><X size={15}/></button>
   </div>}
+  <div className="preset-fx-row" role="toolbar" aria-label="Effects on this track">
   {presetEffectKeys(track).map(k=>{const sel=selected.includes(k);return <button key={k} type="button" className={`preset-fx-icon ${!selecting&&active===k?'on':''} ${sel?'picked':''}`} aria-label={EFFECT_TITLE[k]} aria-pressed={selecting?sel:active===k} style={{backgroundImage:`url(/images/studio-${EFFECT_ART[k]}.webp)`}}
    onPointerDown={()=>press(k)} onPointerUp={release} onPointerLeave={release} onPointerCancel={release} onContextMenu={e=>e.preventDefault()}
    onClick={()=>{if(fired.current){fired.current=false;return}if(selecting)onToggle(k);else onOpen(k)}}><span>{EFFECT_TAB[k]}</span></button>})}
   {!selecting&&<button type="button" className="preset-fx-icon preset-fx-add" aria-label="Add effect" onClick={onAdd}><Plus size={18}/></button>}
- </div>;
+ </div>
+ </>;
 }
 
 /** Picker for single effects. Adding an effect that is already on the track shows a popup instead. */

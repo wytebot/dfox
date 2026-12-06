@@ -135,14 +135,18 @@ export function useStudio(){
  // ---------- playback sync ----------
  useEffect(()=>{engine.updateLive(project?.tracks||[])},[engine,project?.tracks]);
  const fxSig=useMemo(()=>project?JSON.stringify(project.tracks.map(t=>[t.id,t.effects,t.pitchSemitones,t.offsetMs])):'',[project?.tracks]);
+ // Structure: which effects are on, pitch and nudge. These restart the graph quickly.
+ const structSig=useMemo(()=>project?JSON.stringify(project.tracks.map(t=>[t.id,t.pitchSemitones,t.offsetMs,(['pitch','compressor','eq','echo','reverb','bass','chorus','gate','deesser','saturation','limiter','stereo','highpass','flanger','phaser','tremolo'] as EffectKey[]).filter(k=>t.effects[k]?.enabled)])):'',[project?.tracks]);
+ const lastStruct=useRef(structSig);
  useEffect(()=>{
-  // effect / pitch / nudge changes rebuild the graph and continue from the current position
+  // Structural changes rebuild the graph quickly. Slider drags wait until the user lets go, so playback is not interrupted mid-drag.
+  const structural=lastStruct.current!==structSig;lastStruct.current=structSig;
   if(!engine.playing||engine.recording)return;
   const id=window.setTimeout(()=>{
    if(engine.playing&&!engine.recording){const active=previewTrackId?tracksRef.current.filter(t=>t.id===previewTrackId):tracksRef.current;engine.play(active,()=>{setPlaying(false);setPreviewTrackId(null)},engine.position()).then(ok=>{if(!ok){setPlaying(false);setPreviewTrackId(null)}})}
-  },220);
+  },structural?220:900);
   return()=>clearTimeout(id);
- },[engine,fxSig,previewTrackId]);
+ },[engine,fxSig,structSig,previewTrackId]);
  useEffect(()=>{
   if(screen==='studio')return;
   if(engine.recording){engine.stopRecord();setRecording(false)}

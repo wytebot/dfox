@@ -649,3 +649,10 @@ button,[role="button"],input[type="range"]{touch-action:manipulation}input,texta
 .fx-preset-thumb{width:52px;height:52px;flex:0 0 auto;border-radius:12px;background-size:cover;background-position:center;background-color:var(--surface-3);border:1px solid var(--border)}
 .fx-preset-card{gap:12px}
 .fx-preset-card>div:nth-child(2){flex:1;min-width:0}
+
+/* Selection bar: its own full-width line above the effect icons, so it never scrolls out of view. */
+.fx-select-bar{order:8;flex:0 0 100%;display:flex;align-items:center;justify-content:center;gap:10px;padding:4px 0 6px}
+.fx-select-count{font-size:12px;font-weight:600;color:var(--text-2)}
+.fx-select-bar .fx-delete{height:34px;padding:0 14px;font-size:13px}
+.fx-select-bar .fx-cancel{width:34px;height:34px}
+.preset-fx-icon{-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
