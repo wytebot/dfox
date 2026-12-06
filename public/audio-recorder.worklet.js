@@ -4,10 +4,11 @@ class DfoxRecorderProcessor extends AudioWorkletProcessor {
     this.capacity = 4096;
     this.buffer = new Float32Array(this.capacity);
     this.offset = 0;
+    this.startFrame = undefined;
     this.port.onmessage = (event) => {
       if (event.data && event.data.type === 'flush') {
         this.flushChunk();
-        this.port.postMessage({ type: 'flushed' });
+        this.port.postMessage({ type: 'flushed', startFrame: this.startFrame });
       }
     };
   }
@@ -20,6 +21,7 @@ class DfoxRecorderProcessor extends AudioWorkletProcessor {
   }
   process(inputs, outputs) {
     const input = inputs[0] && inputs[0][0];
+    if (input && this.startFrame === undefined) this.startFrame = currentFrame;
     if (input) {
       let at = 0;
       while (at < input.length) {

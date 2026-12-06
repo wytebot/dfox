@@ -11,16 +11,17 @@
     "build:strict": "tsc --noEmit && vite build"
   },
   "dependencies": {
+    "@capacitor-firebase/authentication": "^7.3.0",
     "@capacitor/android": "^7.4.3",
     "@capacitor/core": "^7.4.3",
     "@capacitor/haptics": "^7.0.2",
     "@capacitor/status-bar": "^7.0.2",
+    "firebase": "^11.1.0",
     "jszip": "^3.10.1",
     "lucide-react": "^0.468.0",
+    "meyda": "^5.6.3",
     "react": "^18.3.1",
-    "react-dom": "^18.3.1",
-    "firebase": "^11.1.0",
-    "@capacitor-firebase/authentication": "^7.3.0"
+    "react-dom": "^18.3.1"
   },
   "devDependencies": {
     "@capacitor/cli": "^7.4.3",
