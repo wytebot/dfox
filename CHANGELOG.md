@@ -37,3 +37,31 @@
 - Fixed the white timeline playhead refresh after pinch zoom and made the line continuously visible.
 - Tapping an already selected clip or track label now deselects it.
 - Added an audit report separating source-verified functionality from build/device/listening-test limitations.
+
+## Clip tap menu
+- Tapping a clip opens a popup anchored to it: FX & Volume, Time Shift, Fade, Copy, (Paste here when something is copied), Denoise Voice (vocal/choir only) and Remove.
+- Time Shift and Fade open a sheet with sliders and an Apply button, so each is one undo step. Fade is rendered into the clip audio; Denoise Voice is a spectral gate learned from the quietest part of the clip.
+- Dragging, trimming and long-press merge are unchanged and close the popup.
+
+## Five effect categories, duplicate buttons removed
+- The round effect strip now has only FX, Compressor, EQ, Echo and Reverb. FX holds the other 12 effects (Pitch, Bass, Chorus, Gate, De-ess, Sat, Limit, Width, HPF, Flange, Phase, Tremolo) as a list, in both the dock and the full effects sheet.
+- Removed duplicates: top FX/sparkle button, toolbar Compressor/EQ/Echo buttons, per-track mix slider button, "Add Layer" row (Add Beat in the dock remains), the clickable Preset heading, and "Time shift" in the track action list (now in the clip menu).
+
+## Smooth timeline follow
+- During playback and recording the timeline now scrolls continuously every frame so the playhead holds steady at about a third of the width, instead of jumping in steps. Dragging the timeline by hand pauses following for under 2 seconds.
+
+## Beat during recording
+- Recorder worklet is preloaded before the beat starts so mic and beat begin together.
+- Audio output is auto-resumed if the browser suspends it when the microphone opens.
+- If the beat is muted or soloed out when recording starts, a message now says so instead of silently recording without it.
+
+## Louder, cleaner raw vocal
+- New takes are noise-cleaned (light), levelled to a strong voiced-part loudness (up to 12x gain instead of 2.4x) and soft-limited, so the raw voice is already full and clear before any effects.
+- Default vocal track volume raised from 1.18 to 1.4.
+
+## Performance while recording and with many tracks
+- Autosave (WAV encoding and IndexedDB writes) is held off while recording or playing and runs when audio stops.
+- Audio context uses a balanced buffer instead of the smallest, which cuts crackles under load.
+- Live reverb uses a shorter impulse response (about 40% less convolution work per track); exports still use the full-length reverb.
+- Waveforms no longer redraw on unrelated screen updates; the playhead loop avoids a layout read on every frame.
+- Noise reduction after a take yields to the UI more often.
