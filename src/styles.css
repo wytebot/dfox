@@ -519,7 +519,7 @@ button,[role="button"],input[type="range"]{touch-action:manipulation}input,texta
 .fx-inline-controls .fx-sublist{flex-wrap:nowrap;padding:4px 0 8px}
 .fx-inline-controls .fx-sublist button{height:28px;padding:0 10px;font-size:12px}
 
-.add-track-row{display:flex;align-items:center;gap:8px;height:44px;padding:0 14px;margin:6px 0 0 10px;border:1px dashed #4d9bff;border-radius:10px;color:#4d9bff;background:transparent;font-size:13px;position:relative;left:auto;z-index:3}
+.add-track-row{display:flex;align-items:center;gap:8px;height:44px;padding:0 14px;margin:6px 0 0 10px;border:1px dashed #4d9bff;border-radius:10px;color:#4d9bff;background:transparent;font-size:13px;position:sticky;left:10px;z-index:3}
 .studio .add-track-row{color:#4d9bff}
 
 /* beat sits at the bottom of the track space, next to the toolbar */
@@ -541,8 +541,8 @@ button,[role="button"],input[type="range"]{touch-action:manipulation}input,texta
 .track-row{grid-template-columns:var(--info-w) calc(var(--timeline-width) + var(--lead,0px))}
 .track-lane{width:calc(var(--timeline-width) + var(--lead,0px))}
 .ruler-scale{margin-left:var(--lead,0px)}
-.studio .timeline .track-info{position:relative;left:auto;z-index:1;background:#000}
-.studio .timeline .ruler-spacer{position:relative;left:auto;z-index:1;background:#000}
+.studio .timeline .track-info{position:sticky;left:0;z-index:6;background:#000}
+.studio .timeline .ruler-spacer{position:sticky;left:0;z-index:6;background:#000}
 .add-layer-row{width:calc(124px + var(--timeline-width) + var(--lead,0px))}
 
 /* Always-visible mute toggle on every track */
@@ -559,10 +559,3 @@ button,[role="button"],input[type="range"]{touch-action:manipulation}input,texta
 .playhead-fixed{left:104px}
 .track-row{min-height:84px}
 .track-list .track-spacer{display:none}
-
-/* Header action group: export (send) + settings in the top-right corner */
-.reference-top .top-actions{display:flex;align-items:center;gap:6px}
-
-/* A selected clip follows the finger when dragged: stop the browser from turning the drag into a timeline scroll */
-.studio .clip.clip-selected{touch-action:none}
-.studio .clip.clip-selected.dragging{cursor:grabbing}
