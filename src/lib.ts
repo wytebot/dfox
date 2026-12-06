@@ -2,7 +2,7 @@ import type {Track,EffectKey,EffectState} from './audio';
 
 export type TrackSettings={id:string;trackId:string;trackName:string;savedAt:number;volume:number;pan:number;muted:boolean;solo:boolean;pitchSemitones?:number;offsetMs?:number;effects:Track['effects']};
 export type Project={id:string;name:string;updated:number;tracks:Track[];savedSettings:TrackSettings[];musicalKey?:string;musicalScale?:'Major'|'Minor'|'Harmonic Minor'|'Pentatonic Major'|'Pentatonic Minor'};
-export type Screen='library'|'studio'|'presets'|'beats'|'settings'|'help'|'project-settings'|'preview'|'pro';
+export type Screen='library'|'studio'|'presets'|'beats'|'settings'|'help'|'project-settings'|'preview'|'pro'|'fx';
 
 export const TRACK_COLORS=['#8b7bff','#38b6ff','#f5a742','#3ecf8e','#f2709c','#a9b4c7'];
 
@@ -69,3 +69,7 @@ export const GENRE_ECHO:Record<string,string>={Trap:'8th note bounce',Amapiano:'
 export const GENRE_COMP:Record<string,string>={Rap:'Rap punch',Trap:'Heavy',Drill:'Heavy',Dancehall:'Rap punch',Acoustic:'Gentle',Gospel:'Gentle',Choir:'Gentle',Soul:'Gentle','Afro Soul':'Gentle'};
 export const GENRE_SAT:Record<string,string>={Drill:'Vintage drive','Lo-fi':'Warm tape','Afro Soul':'Tube colour',Soul:'Tube colour',Trap:'Vintage drive',Rap:'Tube colour'};
 export const GENRE_LIMIT:Record<string,string>={Drill:'Firm ceiling',Trap:'Loudness catch',Rap:'Loudness catch',Pop:'Loudness catch',Dancehall:'Loudness catch'};
+
+/** File name for a preset's photo: public/images/presets/<slug>.webp (see README in that folder). */
+export const presetSlug=(name:string)=>name.toLowerCase().replace(/&/g,' and ').replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'');
+export const presetImage=(name:string)=>`/images/presets/${presetSlug(name)}.webp`;

@@ -1,4 +1,8 @@
+import {analyseVoice,summarizeTake,type TakeReport} from './voiceFeatures';
+import {meydaSource} from './meydaAdapter';
 import {polishVocal} from './vocalPro';
+import {estimateRoundTrip,loadRoundTrip,saveRoundTrip} from './latency';
+import {matchMic} from './micMatch';
 import {perfTier} from './perf';
 export type EffectKey = 'pitch'|'compressor'|'eq'|'echo'|'reverb'|'bass'|'chorus'|'gate'|'deesser'|'saturation'|'limiter'|'stereo'|'highpass'|'flanger'|'phaser'|'tremolo';
 export type EffectState = {enabled:boolean; amount:number; mix:number; preset:string; timeMs?:number; feedback?:number; strength?:number;retuneSpeedMs?:number};
@@ -208,7 +212,7 @@ function startSource(src:AudioBufferSourceNode,when:number,offsetMs:number,rate:
 export class AudioStudio{
  ctx:AudioContext;master:GainNode;analyser:AnalyserNode;safetyLimiter:DynamicsCompressorNode;
  stream?:MediaStream;recorder?:MediaRecorder;monitorNode?:MediaStreamAudioSourceNode;monitorGain?:GainNode;
- chunks:Blob[]=[];recording=false;recordStart=0;playing=false;startAt=0;duration=0;
+ chunks:Blob[]=[];recording=false;recordStart=0;lastCaptureStartCtx?:number;roundTripOverride?:number;playing=false;startAt=0;duration=0;
  private workletLoad?:Promise<void>;
  private workletCapture?:{source:MediaStreamAudioSourceNode;node:AudioWorkletNode;silent:GainNode;chunks:Float32Array[];onStop:(buffer:AudioBuffer)=>void|Promise<void>;onError?:(e:unknown)=>void};
  private sources:AudioBufferSourceNode[]=[];private extras:AudioScheduledSourceNode[]=[];private live=new Map<string,Live>();
@@ -268,6 +272,7 @@ export class AudioStudio{
   }
  }
  async record(onStop:(buffer:AudioBuffer)=>void|Promise<void>,onError?:(e:unknown)=>void){
+  this.lastCaptureStartCtx=undefined;
   const stream=await this.requestMic();
   // Prefer sample-accurate PCM capture. MediaRecorder's Opus encoder/decoder
   // priming can shift a vocal take relative to a backing track on Android.
@@ -282,9 +287,9 @@ export class AudioStudio{
     this.clipWarned=false;this.inputPeak=0;
     const capture={source,node,silent,chunks,onStop,onError};
     node.port.onmessage=event=>{
-     const data=event.data as {type:string;buffer?:ArrayBuffer};
+     const data=event.data as {type:string;buffer?:ArrayBuffer;startFrame?:number};
      if(data.type==='chunk'&&data.buffer){const c=new Float32Array(data.buffer);chunks.push(c);let pk=0;for(let i=0;i<c.length;i++){const a=c[i]<0?-c[i]:c[i];if(a>pk)pk=a}this.inputPeak=Math.max(pk,this.inputPeak*.9);if(pk>=.98&&!this.clipWarned){this.clipWarned=true;this.onClip?.()}}
-     if(data.type==='flushed'){
+     if(data.type==='flushed'){this.lastCaptureStartCtx=typeof data.startFrame==='number'?data.startFrame/this.ctx.sampleRate:undefined;
       try{
        const total=chunks.reduce((n,c)=>n+c.length,0);if(!total)throw new Error('Empty recording');
        const buffer=this.ctx.createBuffer(1,total,this.ctx.sampleRate);const out=buffer.getChannelData(0);let at=0;
@@ -321,6 +326,27 @@ export class AudioStudio{
  stopRecord(){
   if(this.workletCapture){this.workletCapture.node.port.postMessage({type:'flush'});return}
   if(this.recorder&&this.recorder.state!=='inactive')this.recorder.stop();this.recording=false;
+ }
+ /** Round-trip delay (seconds) between playback and the mic: measured on this device if calibrated, else the output latency the browser reports. */
+ roundTripSec(){return this.roundTripOverride??loadRoundTrip()??(this.ctx.outputLatency||this.ctx.baseLatency||0)}
+ roundTripMeasured(){return this.roundTripOverride!==undefined||loadRoundTrip()!==undefined}
+ /** Plays six clicks through the speaker while recording, then measures how late they come back. Keep the phone near its speaker and stay quiet. */
+ async calibrateRoundTrip(){
+  await this.ready();await this.prepareRecorder();
+  if(this.ctx.state!=='running')await this.ctx.resume().catch(()=>{});
+  const ctx=this.ctx;let clicks:number[]=[];
+  const buffer=await new Promise<AudioBuffer>((resolve,reject)=>{
+   this.record(async b=>resolve(b),reject).then(()=>{
+    const t0=ctx.currentTime+.6;clicks=[0,1,2,3,4,5].map(i=>t0+i*.5);
+    for(const t of clicks){const o=ctx.createOscillator(),g=ctx.createGain();o.frequency.value=2000;g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(1,t+.001);g.gain.linearRampToValueAtTime(0,t+.012);o.connect(g);g.connect(ctx.destination);o.start(t);o.stop(t+.02)}
+    setTimeout(()=>this.stopRecord(),(clicks[clicks.length-1]-ctx.currentTime+1)*1000);
+   },reject);
+  });
+  const start=this.lastCaptureStartCtx;
+  if(start===undefined)throw new Error('This device cannot time-align recordings yet. Calibration needs the sample-accurate recorder.');
+  const r=estimateRoundTrip(buffer.getChannelData(0),buffer.sampleRate,start,clicks);
+  this.roundTripOverride=r.delaySec;saveRoundTrip(r.delaySec);
+  return r;
  }
  async importAudio(file:Blob){await this.ready();return this.ctx.decodeAudioData(await file.arrayBuffer())}
  private addTrack(track:Track,when:number,seek:number,audible:boolean){
@@ -703,4 +729,35 @@ export function proPolishBuffer(ctx:BaseAudioContext,src:AudioBuffer,opts:{clean
  const buf=ctx.createBuffer(out.length,out[0].length,src.sampleRate);
  for(let c=0;c<out.length;c++)buf.copyToChannel(out[c],c);
  return buf;
+}
+
+/** Matches a take's spectral balance toward the reference balance (see micMatch.ts). */
+export function matchedMicBuffer(ctx:BaseAudioContext,src:AudioBuffer):AudioBuffer{
+ const chans:Float32Array[]=[];for(let c=0;c<src.numberOfChannels;c++)chans.push(new Float32Array(src.getChannelData(c)));
+ const out=matchMic(chans,src.sampleRate).chans;
+ const buf=ctx.createBuffer(out.length,out[0].length,src.sampleRate);
+ for(let c=0;c<out.length;c++)buf.copyToChannel(out[c],c);
+ return buf;
+}
+
+/** Starting sound for a new voice track, before the first take.
+ * volume: track level (0-1). tuneStrength: note correction (0-100). tuneMix: how much of the corrected voice is mixed in (0-1).
+ * reverb, delay, compression: effect amounts (0-100). */
+export const RECORDING_DEFAULTS={volume:.5,tuneStrength:100,tuneMix:.5,reverb:40,delay:20,compression:60};
+
+/** Mixes a wet buffer over a dry one: mix 0 = dry only, 1 = wet only. */
+export function blendBuffers(ctx:BaseAudioContext,dry:AudioBuffer,wet:AudioBuffer,mix:number):AudioBuffer{
+ const m=Math.max(0,Math.min(1,mix)),n=Math.min(dry.length,wet.length),ch=wet.numberOfChannels;
+ const out=ctx.createBuffer(ch,n,wet.sampleRate);
+ for(let c=0;c<ch;c++){
+  const w=wet.getChannelData(c),d=dry.getChannelData(Math.min(c,dry.numberOfChannels-1)),o=out.getChannelData(c);
+  for(let i=0;i<n;i++)o[i]=d[i]*(1-m)+w[i]*m;
+ }
+ return out;
+}
+
+/** Voice analysis for a finished take: voiced share, noise floor, brightness. */
+export function analyseVoiceBuffer(src:AudioBuffer):TakeReport{
+ const x=src.getChannelData(0);
+ return summarizeTake(analyseVoice(x,src.sampleRate,meydaSource));
 }
