@@ -80,3 +80,20 @@
 
 ## Warmer, less raw new vocals
 - New vocal tracks start with a Bass Boost "Warmth" stage on (about +5 dB low shelf), a slightly lower rumble cut so the added low end survives, a little more room reverb (amount 26, mix 17) and Auto Tune at 38% with a 110 ms retune speed. All of it remains adjustable per track.
+
+## Add voice track placement
+- "Add voice track" now sits directly above the beat; new voice tracks are still added at the top of the stack.
+
+## Studio-style automatic clean-up
+- New takes go through: stronger noise reduction (0.6), DC-offset removal, a smooth expander that quietens room/breath noise between phrases (threshold learned from the take), loudness levelling, soft peak limiting, then light Auto Tune.
+- New vocal tracks also start with a soft De-esser on to tame harsh "S" sounds.
+
+## Less sensitive, smaller clip menu
+- The clip menu opens only on a real tap: under 350 ms, finger moved 10 px or less, and the timeline did not scroll during the press. Scrolling the timeline now closes an open menu.
+- Clip drag threshold raised from 5 px to 10 px.
+- Menu is about 30% narrower with shorter rows and smaller text and icons.
+
+## Stronger Auto Tune
+- Strength now follows a curve instead of a straight line: 38% pulls notes about 65% of the way to the key, 60% about 87%, 100% snaps fully. Every slider position is noticeably stronger than before.
+- Pitch tracking accepts more borderline frames (confidence 0.42 instead of 0.5) so fewer notes are skipped, and the corrected audio is mixed in more fully.
+- New takes are tuned at 62% with an 80 ms retune speed (was 38% / 110 ms), and the slider starts at 62%.
