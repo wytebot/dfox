@@ -11,6 +11,7 @@
     "check:any": "! grep -rnE \"(:\\s*any\\b|\\bas any\\b|<any>|\\bany\\[\\])\" src --include=*.ts --include=*.tsx",
     "build:strict": "npm run check:any && tsc --noEmit && vite build",
     "test:dsp": "tsc --ignoreConfig src/metering.ts src/masterRender.ts src/mastering.ts --target es2020 --module commonjs --lib es2020,dom --strict --outDir /tmp/t && node tests/test-limiter.cjs && node tests/test-master-render.cjs && node tests/test-metering.cjs",
+    "test:effects": "tsc --ignoreConfig src/audio.ts src/lib.ts --target es2020 --module commonjs --moduleResolution node --lib es2020,dom,dom.iterable --skipLibCheck --outDir /tmp/t; echo '{\"type\":\"commonjs\"}' > /tmp/t/package.json; sed -i 's/import\\.meta\\.env/({})/g; s/import\\.meta\\.url/\"file:\\/\\/\\/x\"/g' /tmp/t/*.js; node tests/test-new-effects.cjs",
     "test:automation": "tsc --ignoreConfig src/automation.ts --target es2020 --module commonjs --lib es2020,dom --strict --outDir /tmp/t && node tests/test-automation.cjs"
   },
   "dependencies": {

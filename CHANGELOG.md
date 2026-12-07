@@ -1,3 +1,17 @@
+## Studio effects: easy tier (Dec 2026)
+
+Seven new effects, wired through the same shared graph builder as the existing rack, so live playback and WAV export match.
+
+- **Bitcrusher** (Lo-fi grit, Arcade 8-bit, Crunch): bit-depth quantiser with band-limiting either side. True sample-rate reduction needs an AudioWorklet and is not included.
+- **Auto-pan** (Smooth sweep, Fast flutter, Hard ping): LFO on a stereo panner; LFO is low-passed so Hard ping never clicks.
+- **Ring modulator** (Robot voice, Metallic bell, Slow tremor).
+- **Lo-fi tape** (Warm cassette, Worn VHS, Warped cassette): wow + flutter via a modulated delay, dull tape tone, hiss bed.
+- **Vinyl crackle** (Dusty record, Heavy crackle, Old 78): additive seeded crackle bed; dry voice is untouched.
+- **Filter sweep** (Low-pass sweep, Band-pass sweep, Slow tide): resonant filter swept by an LFO in cents.
+- **Voice character** (Super high, Baby voice, Behind you): Super high (+5..+19 st) and Baby voice (+3..+10 st) raise pitch by playback rate like Pitch Shift (new `voiceSemitones`, used by `trackRate`); Behind you is a darker, pre-delayed, roomy voice.
+
+Tests: `npm run test:effects` (mock-graph smoke test, `tests/test-new-effects.cjs`). Not yet run: `npm run typecheck`/`build` with dependencies installed, and listening checks on a device. None of the new effects are in the premium gate (`PREMIUM_EFFECTS`).
+
 ## Haptics, app lifecycle, boundary fades, strict typing
 - `src/haptics.ts`: Capacitor Haptics in the app, Vibration API on the web. Used for record/play, mic clipping, export and preview results and long-press selection. Settings has a Haptic feedback on/off row.
 - `src/lifecycle.ts`: `watchAppState()` uses Capacitor `appStateChange` in the app (needs `npm install` for the new `@capacitor/app` dependency) and `visibilitychange` on the web, de-duplicated. Going to the background stops audio, finalises a take, syncs the transport UI and saves the project immediately.
@@ -73,3 +87,18 @@
 - `src/nativeFeatures.ts`: Android hardware back button / browser back closes the top-most layer (modal, search, menu, panels) then steps back through screens; at the library, press back twice to exit.
 - Left-edge swipe goes back (opens the menu on the library); swipe left closes the menu. Ignored on sliders and while a take is recording or playing.
 - Status bar styled for the dark UI. "Share mix" on the preview screen uses the native share sheet (same Pro gate as saving).
+
+## Vocal tone plugins connected
+- Mud cut, Presence and Air (`src/plugins.ts`) are now part of every track's chain (live, preview/stems, WAV/MP3/M4A export), applied before the effects chain. Amounts are 0 = off, each limited to about 3 dB.
+- New "Vocal tone" sliders in FX > Fine-tune. Settings are saved with the project, with saved track settings, reset with "Reset track", and included in `.dfox` archives (imports are sanitised).
+
+## Vocal Polish button
+- FX page > Vocal Polish (Light / Balanced / Strong, Re-polish, Undo). Runs the existing `vocalPro.ts` chain (clean between phrases, parallel compression, level lift, stereo width, soft ceiling) on the selected vocal track's clips.
+- Non-destructive within the session: re-polishing starts from the pre-polish take (no stacking); Undo restores it. Auto Tune re-applies the polish after re-tuning. After a reload the polish is baked into the saved take (undo is unavailable then).
+
+## Tighter track layout
+- The beat track no longer sticks to the bottom of the timeline: it sits right under the last voice layer. Track rows are shorter (66 px) so more layers fit on screen.
+
+## Record into any layer
+- Tap a layer's label to arm it (red edge and "Armed" status); tap again to disarm. Add layer still creates and arms a new empty layer. Beat tracks cannot be armed.
+- Recording into an armed layer that already has a take replaces that take and keeps the layer's name, colour, level, pan and effects. The old take does not play back during the recording, so it cannot bleed into the mic. Undo restores it.
