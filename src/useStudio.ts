@@ -148,7 +148,7 @@ export function useStudio(){
   const structural=lastStruct.current!==structSig;lastStruct.current=structSig;
   if(!engine.playing||engine.recording)return;
   const id=window.setTimeout(()=>{
-   if(engine.playing&&!engine.recording){const active=previewTrackId?tracksRef.current.filter(t=>t.id===previewTrackId):tracksRef.current;engine.play(active,()=>{setPlaying(false);setPreviewTrackId(null)},engine.position()).then(ok=>{if(!ok){setPlaying(false);setPreviewTrackId(null)}})}
+   if(engine.playing&&!engine.recording){const active=previewTrackId?tracksRef.current.filter(t=>t.id===previewTrackId):tracksRef.current;engine.play(active,()=>{setPlaying(false);setPreviewTrackId(null)},engine.position(),true).then(ok=>{if(!ok){setPlaying(false);setPreviewTrackId(null)}})}
   },structural?220:900);
   return()=>clearTimeout(id);
  },[engine,fxSig,structSig,previewTrackId]);
@@ -220,9 +220,11 @@ export function useStudio(){
  };
 
  // ---------- recording & playback ----------
+ const recAbort=useRef(false);
  const toggleRecord=async()=>{
-  if(engine.recording||recording){engine.stopRecord();engine.stop();setRecording(false);setPlaying(false);setPreviewTrackId(null);return}
+  if(engine.recording||recording){recAbort.current=true;engine.stopRecord();engine.stop();setRecording(false);setPlaying(false);setPreviewTrackId(null);return}
   if(!project)return;
+  recAbort.current=false;setRecording(true);
   const takeId=uid();
   const recFrom=engine.headSec>.05?engine.headSec:0;engine.recordFrom=recFrom;
   let playStartCtx:number|undefined;
@@ -231,6 +233,7 @@ export function useStudio(){
   try{
    // Resolve microphone permission before starting the backing clock, so a first-run permission prompt cannot consume the beat.
    await engine.requestMic();
+   if(recAbort.current)return;
    // Start the backing session first so the beat is already audible when the mic take begins.
    // Load the recorder worklet now so the mic starts the instant the beat does (no late start, no drift).
    await engine.prepareRecorder();
@@ -238,6 +241,7 @@ export function useStudio(){
     const ok=await engine.play(backing,()=>setPlaying(false),recFrom);setPlaying(ok);playStartCtx=ok?engine.startAt:undefined;
     if(!ok)notify('Beat not playing: unmute your beat track (and clear solo) to hear it while recording.');
     else if(engine.ctx.state!=='running'){await engine.ctx.resume().catch(()=>{})}
+    if(recAbort.current){engine.stop();setPlaying(false);return}
    }
    engine.onClip=()=>notify('Mic is clipping: move back from the mic or lower your input volume');
    await engine.record(async rawBuffer=>{
@@ -290,7 +294,7 @@ export function useStudio(){
      notify('Voice recorded · tap Add layer to record another');
     }catch(e){notify('Recording saved, but the subtle vocal polish could not be rendered')}
    },()=>{setRecording(false);engine.stop();setPlaying(false);notify('Recording failed. Check microphone access and try again.')});
-   setRecording(true);
+   if(recAbort.current){engine.stopRecord();engine.stop();setPlaying(false)}
   }catch(e:any){
    engine.stop();setPlaying(false);setRecording(false);
    notify(e?.name==='NotAllowedError'?'Microphone permission is required to record. Check app permissions.':'Microphone unavailable on this device.');
@@ -310,23 +314,26 @@ export function useStudio(){
   const t=makeTrack(`Layer ${n}`,'vocal',engine.ctx.createBuffer(1,1,engine.ctx.sampleRate),TRACK_COLORS[(n-1)%TRACK_COLORS.length]);
   updateProject(p=>({...p,tracks:[t,...p.tracks]}));setSelected(t.id);setArmedTrackId(t.id);notify(`Layer ${n} added · press record to sing on it`);
  };
+ const simpTold=useRef(false);
+ const tellIfSimplified=()=>{if(engine.simplified&&!simpTold.current){simpTold.current=true;notify('Lots of layers and effects: some extras are skipped during playback so it stays smooth. Export keeps everything.')}};
  const togglePlay=async()=>{
   if(engine.recording)return;
   setPreviewTrackId(null);
   if(engine.playing){engine.stop();setPlaying(false);return}
   if(!project?.tracks.length){notify('Record a vocal or add a beat first');return}
   const from=engine.headSec>=Math.max(0,...project.tracks.map(t=>trackSpan(t).end))-.05?0:engine.headSec;
+  setPlaying(true);
   const ok=await engine.play(project.tracks,()=>setPlaying(false),from);
-  setPlaying(ok);if(!ok)notify('Nothing to play. Unmute a track or clear solo.');
+  setPlaying(ok);if(!ok)notify('Nothing to play. Unmute a track or clear solo.');else tellIfSimplified();
  };
  const playFromStart=async()=>{
   if(engine.recording)return;
   setPreviewTrackId(null);
   if(!project?.tracks.length){notify('Record a vocal or add a beat first');return}
   if(engine.playing)engine.stop();
-  engine.headSec=0;
+  engine.headSec=0;setPlaying(true);
   const ok=await engine.play(project.tracks,()=>setPlaying(false),0);
-  setPlaying(ok);if(!ok)notify('Nothing to play. Unmute a track or clear solo.');
+  setPlaying(ok);if(!ok)notify('Nothing to play. Unmute a track or clear solo.');else tellIfSimplified();
  };
  const autoRun=useRef(false);
  // One tap: key-detect the instrumental, correct pitch, set tone, then balance the vocal against the beat(s).
@@ -375,8 +382,9 @@ export function useStudio(){
   finally{autoRun.current=false}
  };
  const toggleMonitor=async()=>{
-  try{await engine.setMonitor(!monitorOn);setMonitorOn(v=>!v);notify(!monitorOn?'Input monitoring on. Use headphones to prevent feedback.':'Input monitoring off')}
-  catch{notify('Microphone permission is required for monitoring')}
+  const next=!monitorOn;setMonitorOn(next);
+  try{await engine.setMonitor(next);notify(next?'Input monitoring on. Use headphones to prevent feedback.':'Input monitoring off')}
+  catch{setMonitorOn(!next);notify('Microphone permission is required for monitoring')}
  };
 
  // ---------- importing / exporting ----------
@@ -460,7 +468,7 @@ export function useStudio(){
  const moveTrack=(id:string,delta:number)=>updateProject(p=>{const a=[...p.tracks],i=a.findIndex(x=>x.id===id),j=Math.max(0,Math.min(a.length-1,i+delta));if(i<0||i===j)return p;const [v]=a.splice(i,1);a.splice(j,0,v);return{...p,tracks:a}});
  const reorderTrack=(sourceId:string,targetId:string)=>updateProject(p=>{const a=[...p.tracks],i=a.findIndex(x=>x.id===sourceId),j=a.findIndex(x=>x.id===targetId);if(i<0||j<0||i===j)return p;const [v]=a.splice(i,1);a.splice(j,0,v);return{...p,tracks:a}});
  const moveClip=(trackId:string,deltaSeconds:number,clipId?:string)=>updateTrack(trackId,t=>{
-  const clips=trackClips(t).map(c=>c.id===clipId||(!clipId&&c.id.endsWith(':main'))?{...c,offsetMs:(()=>{const v=Math.max(-1000,Math.min(600000,c.offsetMs+deltaSeconds*1000));return Math.abs(v)<250?0:v})()}:c);
+  const clips=trackClips(t).map(c=>c.id===clipId||(!clipId&&c.id.endsWith(':main'))?{...c,offsetMs:(()=>{const v=Math.max(-1000,Math.min(600000,c.offsetMs+deltaSeconds*1000));return Math.abs(v)<40?0:v})()}:c);
   return{...t,clips:clips.length>1||t.clips?clips:undefined,offsetMs:clips[0]?.offsetMs??t.offsetMs};
  });
  const trimTrack=(trackId:string,startSeconds:number,endSeconds:number,clipId?:string)=>{

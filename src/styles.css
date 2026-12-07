@@ -656,3 +656,18 @@ button,[role="button"],input[type="range"]{touch-action:manipulation}input,texta
 .fx-select-bar .fx-delete{height:34px;padding:0 14px;font-size:13px}
 .fx-select-bar .fx-cancel{width:34px;height:34px}
 .preset-fx-icon{-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
+
+/* Live take preview, shown above the tracks while recording */
+.track-row.is-live .track-lane{overflow:hidden}
+.live-wave{position:absolute;top:0;left:0;display:block;pointer-events:none}
+.track-row.is-live{touch-action:pan-x pan-y}
+/* Original spot of a lifted clip */
+.clip.clip-ghost{display:none;pointer-events:none;background:rgba(255,255,255,.08);border:1px dashed rgba(255,255,255,.4);z-index:1}
+.clip.clip-ghost.on{display:block}
+
+/* Instant button response: no transition lag, immediate pressed state, popups open without a fade-in delay */
+button,[role="button"],[role="switch"],.btn,.icon-btn,.toggle,.toggle i,.record-btn,.record-btn span,.project-card,.studio-mode-switch button,.dock-btn,.clip-menu button{transition:none!important}
+a,button,[role="button"],[role="switch"],label,summary,.track-row,.clip,.project-card{touch-action:manipulation}
+button:active,[role="button"]:active,.btn:active,.icon-btn:active,.dock-btn:active,.project-card:active{filter:brightness(1.35);transform:scale(.96)}
+.record-btn:active{transform:scale(.94)}
+.backdrop,.sheet,.modal,.side-menu,.toast,.clip-menu,.fx-card{animation-duration:.001s!important}
