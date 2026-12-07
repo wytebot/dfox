@@ -50,7 +50,9 @@ class Engine : public oboe::AudioStreamDataCallback, public oboe::AudioStreamErr
      ->setUsage(oboe::Usage::Media)->setContentType(oboe::ContentType::Music)
      ->setDataCallback(this)->setErrorCallback(this);
     if (b.openStream(out) != oboe::Result::OK) { out.reset(); return false; }
-    out->setBufferSizeInFrames(out->getFramesPerBurst() * 2);
+    // 4 bursts (was 2): extra headroom so heavy mixes / many layers do not underrun. Reported latency is measured from the
+    // stream (calculateLatencyMillis), so take alignment compensates automatically.
+    out->setBufferSizeInFrames(std::min(out->getBufferCapacityInFrames(), out->getFramesPerBurst() * 4));
     return true;
   }
   bool openInput() {

@@ -403,7 +403,9 @@ export class AudioStudio{
  private sends?:SendBuses;private sources:AudioBufferSourceNode[]=[];private extras:AudioScheduledSourceNode[]=[];private live=new Map<string,Live>();
  private endTimer?:number;private meterBuf:Float32Array<ArrayBuffer>;
  constructor(){
-  this.ctx=new AudioContext({latencyHint:'interactive'});
+  // Larger output buffer = far fewer underruns (stutter) under heavy effects / many layers. Recording latency is compensated
+  // from outputLatency/baseLatency (roundTripSec), so the extra buffer does not shift takes.
+  this.ctx=new AudioContext({latencyHint:perfTier()==='high'?'balanced':'playback'});
   if(nativeSupported())this.native=new NativeMixer({clipsOf:trackClips,rateOf:(t,c)=>trackRate({...t,pitchSemitones:c.pitchSemitones??t.pitchSemitones,effects:c.effects||t.effects}),renderStem:(c,t)=>this.renderClipStem(c,t),sampleRate:this.ctx.sampleRate});
   // Android can suspend audio when the app is backgrounded/foregrounded or the screen dims: recover instead of going silent.
   watchAppState(active=>this.handleAppState(active));
@@ -685,13 +687,16 @@ export class AudioStudio{
   const old=swap?{sources:this.sources,extras:this.extras,bus:this.bus,timer:this.endTimer}:undefined;
   const soloing=tracks.some(t=>t.solo),audibleOf=(t:Track)=>!t.muted&&(!soloing||t.solo);
   if(!tracks.some(audibleOf)){if(old){this.retire(old,this.ctx.currentTime);this.sources=[];this.extras=[];this.live.clear();this.playing=false}else this.stop();return false}
-  const tier=perfTier(),lead=tier==='low'?.22:tier==='mid'?.1:.06,when=this.ctx.currentTime+lead;
-  const startFrom=swap?this.position()+lead:from;
-  if(swap){this.sources=[];this.extras=[];this.live=new Map();this.endTimer=undefined}else this.stop();
-  void this.holdAwake();
+  const tier=perfTier();
   // Live load budget: heavy sessions skip decorative effects / extra reverbs in the live graph so audio never stutters (export keeps everything).
   const audible=tracks.filter(audibleOf);
   let load=0;for(const t of audible)for(const c of trackClips(t))load+=effectLoad((c.effects||t.effects) as Record<string,EffectState>);
+  // Scheduling lead: building many effect chains takes main-thread time. A bigger lead (base + load-scaled extra) means every
+  // node exists before the first sample is due, so heavy sessions start and swap without glitches.
+  const baseLead=tier==='low'?.3:tier==='mid'?.18:.12,lead=Math.min(.7,baseLead+load*.006),when=this.ctx.currentTime+lead;
+  const startFrom=swap?this.position()+lead:from;
+  if(swap){this.sources=[];this.extras=[];this.live=new Map();this.endTimer=undefined}else this.stop();
+  void this.holdAwake();
   const limit=tier==='low'?22:tier==='mid'?38:64;
   liveLite=load>limit;reverbLeft=tier==='low'?2:tier==='mid'?4:7;
   // Layer headroom, eased in so adding a layer never clicks.
