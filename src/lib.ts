@@ -1,3 +1,6 @@
+import {Capacitor} from '@capacitor/core';
+import {Filesystem,Directory} from '@capacitor/filesystem';
+import {Share} from '@capacitor/share';
 import type {Track,EffectKey,EffectState} from './audio';
 
 export type TrackSettings={id:string;trackId:string;trackName:string;savedAt:number;volume:number;pan:number;muted:boolean;solo:boolean;pitchSemitones?:number;offsetMs?:number;effects:Track['effects'];trimDb?:number;sendReverb?:number;sendEcho?:number;plugins?:Track['plugins']};
@@ -8,7 +11,17 @@ export const TRACK_COLORS=['#8b7bff','#38b6ff','#f5a742','#3ecf8e','#f2709c','#a
 
 export const uid=()=>crypto.randomUUID?.()||`${Date.now().toString(36)}-${Math.random().toString(36).slice(2,10)}`;
 export const safeName=(s:string)=>s.replace(/[^a-z0-9-_]+/gi,'-').replace(/^-|-$/g,'')||'dfox-project';
-export function downloadBlob(blob:Blob,name:string){
+/** Saves a file. In the Android app a blob: link with `download` does nothing, so the file is written to the app cache with
+ *  its real name and handed to the Android share sheet ("Save to Files", XPlayer, Drive...). In a browser it downloads normally. */
+export async function downloadBlob(blob:Blob,name:string):Promise<void>{
+ if(Capacitor.isNativePlatform()){
+  const b64=await new Promise<string>((res,rej)=>{const r=new FileReader();r.onload=()=>res(String(r.result).split(',')[1]||'');r.onerror=()=>rej(new Error('read failed'));r.readAsDataURL(blob)});
+  const path=`exports/${name}`;
+  await Filesystem.writeFile({path,data:b64,directory:Directory.Cache,recursive:true});
+  const {uri}=await Filesystem.getUri({path,directory:Directory.Cache});
+  await Share.share({title:name,dialogTitle:`Save ${name}`,files:[uri]});
+  return;
+ }
  const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=name;document.body.appendChild(a);a.click();a.remove();
  window.setTimeout(()=>URL.revokeObjectURL(url),4000);
 }
@@ -40,11 +53,11 @@ export const EFFECT_TITLE:Record<EffectKey,string>={pitch:'Pitch shift (changes 
 export const EFFECT_ART:Record<EffectKey,string>={pitch:'vocal-mic',compressor:'mix-console',eq:'mastering-room',echo:'keyboard',reverb:'choir',bass:'african-percussion',chorus:'vocal-mic-purple',gate:'studio-mic',deesser:'studio-mic',saturation:'tape-machine',limiter:'mastering-room',stereo:'beat-production',highpass:'mix-console',flanger:'beat-production',phaser:'tape-machine',tremolo:'keyboard',bitcrusher:'percussion-close',autopan:'beat-production',ringmod:'vocal-mic-purple',lofitape:'tape-machine',vinyl:'acoustic',filtersweep:'mix-console',voice:'vocal-mic',exciter:'mastering-room',transient:'percussion-close',autowah:'mix-console',spring:'acoustic',parallel:'mix-console'};
 export const EFFECT_PRESETS:Record<EffectKey,string[]>={
  pitch:['Natural','Down 5 semitones','Down 1 octave','Up 5 semitones','Up 1 octave'],
- compressor:['Gentle','Vocal','Rap punch','Heavy'],
- eq:['Vocal clarity','Brightness','Mid-range scoop','Low and high boost','Telephone'],
+ compressor:['Gentle','Vocal','Rap punch','Heavy','Massive'],
+ eq:['Vocal clarity','Brightness','Mid-range scoop','Low and high boost','Deep & clear','Telephone'],
  echo:['Right to left','8th note bounce','Resonant buzz','Slinky','Coin drop','Slapback','Dotted quarter','Ping-pong','Triplet bounce'],
  reverb:['Stereo width','Large hall','Small club','Long and narrow','Cathedral','Medium room'],
- bass:['Warmth','Deep bass','Bass lift'],
+ bass:['Warmth','Deep bass','Bass lift','Massive deep'],
  chorus:['Subtle double','Wide chorus','Thick vocal'],
  gate:['Gentle','Room noise','Strong gate'],
  deesser:['Soft S control','Strong S control','Air control'],

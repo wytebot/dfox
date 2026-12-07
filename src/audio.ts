@@ -26,10 +26,10 @@ export const defaultEffects = ():Record<EffectKey,EffectState> => ({
  // Professional vocal chain, on by default: clean low end -> tone shaping -> de-ess -> levelling -> warmth -> space -> peak safety.
  highpass:{enabled:true,amount:30,mix:100,preset:'Vocal rumble cut'},
  gate:{enabled:true,amount:40,mix:100,preset:'Room noise'},
- eq:{enabled:true,amount:58,mix:100,preset:'Vocal clarity'},
- bass:{enabled:true,amount:42,mix:55,preset:'Warmth'},
+ eq:{enabled:true,amount:68,mix:100,preset:'Deep & clear'},
+ bass:{enabled:true,amount:68,mix:75,preset:'Massive deep'},
  deesser:{enabled:true,amount:45,mix:100,preset:'Soft S control'},
- compressor:{enabled:true,amount:58,mix:100,preset:'Rap punch'},
+ compressor:{enabled:true,amount:66,mix:100,preset:'Massive'},
  saturation:{enabled:false,amount:24,mix:30,preset:'Warm tape'},
  chorus:{enabled:false,amount:30,mix:28,preset:'Subtle double'},
  echo:{enabled:false,amount:30,mix:22,preset:'8th note bounce',timeMs:240,feedback:30},
@@ -183,20 +183,22 @@ function dynamics(ctx:BaseAudioContext,o:{thr:number;ratio:number;knee:number;at
 }
 const COMP_SPEC:Record<string,{thr:number;ratio:number;knee:number;att:number;rel:number}>={
  'Gentle':{thr:-20,ratio:2.2,knee:24,att:.02,rel:.25},'Vocal':{thr:-26,ratio:3.6,knee:16,att:.008,rel:.16},
- 'Rap punch':{thr:-30,ratio:5.5,knee:8,att:.004,rel:.1},'Heavy':{thr:-36,ratio:10,knee:3,att:.002,rel:.07}
+ 'Rap punch':{thr:-30,ratio:5.5,knee:8,att:.004,rel:.1},'Heavy':{thr:-36,ratio:10,knee:3,att:.002,rel:.07},
+ 'Massive':{thr:-34,ratio:8,knee:6,att:.006,rel:.12}
 };
 type Band=[BiquadFilterType,number,number,number];
 const EQ_SPEC:Record<string,Band[]>={
  'Vocal clarity':[['peaking',280,1,-3],['peaking',3200,.9,3.5],['highshelf',10500,.7,3]],
  'Brightness':[['peaking',220,.9,-1.5],['peaking',5000,.8,3],['highshelf',9500,.7,5]],
  'Mid-range scoop':[['lowshelf',90,.7,2],['peaking',700,.8,-6],['peaking',3500,1,2],['highshelf',10000,.7,2.5]],
- 'Low and high boost':[['lowshelf',110,.7,5],['peaking',400,1,-2],['highshelf',9000,.7,5]]
+ 'Low and high boost':[['lowshelf',110,.7,5],['peaking',400,1,-2],['highshelf',9000,.7,5]],
+ 'Deep & clear':[['highpass',70,.7,0],['lowshelf',110,.7,6],['peaking',260,1,-3.5],['peaking',3000,.9,4.5],['highshelf',10000,.7,4]]
 };
 function gateCurve(thr:number,power:number){const n=65537,c=new Float32Array(n);for(let i=0;i<n;i++){const x=i*2/(n-1)-1,ax=Math.abs(x);c[i]=ax>=thr?x:x*Math.pow(ax/thr,power)}return c}
 /** Live-only protection for phones: when a session is heavy, decorative effects and extra reverbs are skipped in the LIVE graph
  *  (exports always render everything). Reset by AudioStudio.play() before each graph build. */
 let liveLite=false,reverbLeft=99;
-const FX_WEIGHT:Record<string,number>={reverb:5,echo:2,chorus:2,flanger:2,phaser:3,stereo:2,tremolo:1,saturation:1,bitcrusher:1,autopan:1,ringmod:1,lofitape:2,vinyl:1,filtersweep:1,voice:2,exciter:2,transient:2,autowah:2,spring:5,parallel:2};
+const FX_WEIGHT:Record<string,number>={reverb:5,echo:2,chorus:2,flanger:2,phaser:3,stereo:2,tremolo:1,saturation:1,bitcrusher:1,autopan:2,ringmod:1,lofitape:3,vinyl:2,filtersweep:2,voice:2,exciter:2,transient:2,autowah:2,spring:5,parallel:2};
 /** Oversampling for a waveshaper: 4x for export and high-tier live playback, 2x on weaker devices (about half the shaper CPU). */
 const shaperOversample=(ctx:BaseAudioContext):OverSampleType=>(typeof OfflineAudioContext!=='undefined'&&ctx instanceof OfflineAudioContext)||perfTier()==='high'?'4x':'2x';
 function effectLoad(fx:Record<string,EffectState>){let w=1;for(const k in fx)if(fx[k]?.enabled)w+=FX_WEIGHT[k]??.6;return w}
@@ -226,7 +228,7 @@ export function connectTrackEffects(ctx:BaseAudioContext,source:AudioNode,fx:Rec
  let last=plugins?applyVocalPlugins(ctx,source,plugins):source;
  const liveCtx=typeof OfflineAudioContext==='undefined'||!(ctx instanceof OfflineAudioContext),tier=perfTier();
  // On weak devices the LIVE chain drops purely decorative modulation effects (the exported mix keeps everything).
- const lite=(k:string)=>liveCtx&&(tier==='low'||liveLite)&&(k==='chorus'||k==='flanger'||k==='phaser'||k==='tremolo'||k==='stereo');
+ const lite=(k:string)=>liveCtx&&(tier==='low'||liveLite)&&(k==='chorus'||k==='flanger'||k==='phaser'||k==='tremolo'||k==='stereo'||k==='lofitape'||k==='vinyl'||k==='autopan'||k==='filtersweep');
  const add=(key:EffectKey,node:AudioNode,out?:AudioNode)=>{if(fx[key]?.enabled)last=effectMix(ctx,last,node,fx[key],out)};
  // ---- High-pass: two cascaded 12 dB stages = 24 dB/oct, a proper studio low-cut ----
  if(fx.highpass.enabled){const p=fx.highpass.preset,f=p==='Plosive cleanup'?130+fx.highpass.amount*.6:p==='Thin radio'?300+fx.highpass.amount*1.2:60+fx.highpass.amount*.95;const ch=series(ctx,[bq(ctx,'highpass',f,.54),bq(ctx,'highpass',f,1.3)]);add('highpass',ch.input,ch.output)}
@@ -239,7 +241,7 @@ export function connectTrackEffects(ctx:BaseAudioContext,source:AudioNode,fx:Rec
   else ch=series(ctx,(EQ_SPEC[p]||EQ_SPEC['Vocal clarity']).map(([t,f,q,g])=>bq(ctx,t,f,q,g*k)));
   add('eq',ch.input,ch.output)}
  // ---- Bass: low shelf for weight plus a low-mid body bump ----
- if(fx.bass.enabled){const p=fx.bass.preset,g=fx.bass.amount*.18;const ch=p==='Deep bass'?series(ctx,[bq(ctx,'lowshelf',70,.7,g*1.1),bq(ctx,'peaking',50,1,g*.4)]):p==='Bass lift'?series(ctx,[bq(ctx,'lowshelf',95,.7,g),bq(ctx,'peaking',150,.9,g*.35)]):series(ctx,[bq(ctx,'lowshelf',125,.7,g),bq(ctx,'peaking',220,.8,g*.3)]);add('bass',ch.input,ch.output)}
+ if(fx.bass.enabled){const p=fx.bass.preset,g=fx.bass.amount*.18;const ch=p==='Massive deep'?series(ctx,[bq(ctx,'lowshelf',85,.7,Math.min(g*1.25,16)),bq(ctx,'peaking',55,1,Math.min(g*.55,9)),bq(ctx,'peaking',190,1,Math.min(g*.3,5)),bq(ctx,'peaking',320,1.1,-Math.min(g*.25,4))]):p==='Deep bass'?series(ctx,[bq(ctx,'lowshelf',70,.7,g*1.1),bq(ctx,'peaking',50,1,g*.4)]):p==='Bass lift'?series(ctx,[bq(ctx,'lowshelf',95,.7,g),bq(ctx,'peaking',150,.9,g*.35)]):series(ctx,[bq(ctx,'lowshelf',125,.7,g),bq(ctx,'peaking',220,.8,g*.3)]);add('bass',ch.input,ch.output)}
  // ---- De-esser: split-band (Linkwitz-Riley) so only the sibilant band is compressed, and only when it spikes ----
  if(fx.deesser.enabled){
   const p=fx.deesser.preset,fc=p==='Air control'?9000:p==='Strong S control'?5400:6500,a=fx.deesser.amount;
@@ -335,14 +337,14 @@ export function connectTrackEffects(ctx:BaseAudioContext,source:AudioNode,fx:Rec
   const bw=clamp(pr==='Arcade 8-bit'?9000-a*4500:pr==='Crunch'?7000-a*3500:16000-a*9000,2500,16000);
   const ch=series(ctx,[bq(ctx,'lowpass',bw,.707),sh,bq(ctx,'lowpass',bw,.707)]);add('bitcrusher',ch.input,ch.output)}
  // ---- Auto-pan: LFO on a stereo panner; the LFO is low-passed so the hard square never clicks ----
- if(fx.autopan?.enabled){const pr=fx.autopan.preset,a=fx.autopan.amount/100,p=ctx.createStereoPanner(),lfo=ctx.createOscillator(),sm=bq(ctx,'lowpass',40,.707),depth=ctx.createGain();
+ if(fx.autopan?.enabled&&!lite('autopan')){const pr=fx.autopan.preset,a=fx.autopan.amount/100,p=ctx.createStereoPanner(),lfo=ctx.createOscillator(),sm=bq(ctx,'lowpass',40,.707),depth=ctx.createGain();
   lfo.type=pr==='Hard ping'?'square':pr==='Fast flutter'?'triangle':'sine';lfo.frequency.value=pr==='Fast flutter'?5.5:pr==='Hard ping'?1.6:.45;depth.gain.value=clamp(.25+a*.75,.25,1)*(pr==='Hard ping'?.9:1);
   lfo.connect(sm);sm.connect(depth);depth.connect(p.pan);lfo.start(when);stoppables.push(lfo);add('autopan',p)}
  // ---- Ring modulator: input multiplied by a sine carrier (the carrier drives the gain of a zero-gain node) ----
  if(fx.ringmod?.enabled){const pr=fx.ringmod.preset,a=fx.ringmod.amount/100,f=pr==='Metallic bell'?300+a*900:pr==='Slow tremor'?5+a*20:40+a*110;
   const g=ctx.createGain(),osc=ctx.createOscillator(),makeup=ctx.createGain();g.gain.value=0;osc.type='sine';osc.frequency.value=f;makeup.gain.value=1.5;osc.connect(g.gain);g.connect(makeup);osc.start(when);stoppables.push(osc);add('ringmod',g,makeup)}
  // ---- Lo-fi tape: wow (slow) + flutter (fast) pitch drift from a modulated delay, dull tape tone, plus a hiss bed ----
- if(fx.lofitape?.enabled){const pr=fx.lofitape.preset,a=fx.lofitape.amount/100,wow=pr==='Warped cassette'?.004:pr==='Worn VHS'?.0028:.0016,hissMul=pr==='Worn VHS'?1:pr==='Warped cassette'?.8:.5;
+ if(fx.lofitape?.enabled&&!lite('lofitape')){const pr=fx.lofitape.preset,a=fx.lofitape.amount/100,wow=pr==='Warped cassette'?.004:pr==='Worn VHS'?.0028:.0016,hissMul=pr==='Worn VHS'?1:pr==='Warped cassette'?.8:.5;
   const d=ctx.createDelay(.05),lw=ctx.createOscillator(),dw=ctx.createGain(),lf=ctx.createOscillator(),df=ctx.createGain(),out=ctx.createGain();
   d.delayTime.value=.012;lw.frequency.value=.55+a*.5;dw.gain.value=wow*(.3+a*.7);lf.frequency.value=6.8+a*2;df.gain.value=.00025*(.3+a*.9);
   lw.connect(dw);dw.connect(d.delayTime);lf.connect(df);df.connect(d.delayTime);lw.start(when);lf.start(when);stoppables.push(lw,lf);
@@ -350,11 +352,11 @@ export function connectTrackEffects(ctx:BaseAudioContext,source:AudioNode,fx:Rec
   const hiss=ctx.createBufferSource();hiss.buffer=noiseBed(ctx,'hiss');hiss.loop=true;const hf=series(ctx,[bq(ctx,'highpass',4500,.7),bq(ctx,'lowpass',12000,.7)]),hg=ctx.createGain();hg.gain.value=(.0035+a*.012)*hissMul;hiss.connect(hf.input);hf.output.connect(hg);hg.connect(out);hiss.start(when);stoppables.push(hiss);
   add('lofitape',d,out)}
  // ---- Vinyl crackle: additive bed of pops and surface noise (the dry voice is never reduced) ----
- if(fx.vinyl?.enabled){const pr=fx.vinyl.preset,a=fx.vinyl.amount/100,src=ctx.createBufferSource();src.buffer=noiseBed(ctx,'crackle');src.loop=true;src.playbackRate.value=pr==='Heavy crackle'?1.15:1;
+ if(fx.vinyl?.enabled&&!lite('vinyl')){const pr=fx.vinyl.preset,a=fx.vinyl.amount/100,src=ctx.createBufferSource();src.buffer=noiseBed(ctx,'crackle');src.loop=true;src.playbackRate.value=pr==='Heavy crackle'?1.15:1;
   const bed=series(ctx,pr==='Old 78'?[bq(ctx,'highpass',500,.7),bq(ctx,'lowpass',4200,.7)]:[bq(ctx,'highpass',1200,.7),bq(ctx,'lowpass',9000,.7)]),g=ctx.createGain(),sum=ctx.createGain();
   g.gain.value=(.03+a*.22)*(pr==='Heavy crackle'?1.6:pr==='Old 78'?1.3:1);src.connect(bed.input);bed.output.connect(g);g.connect(sum);last.connect(sum);src.start(when);stoppables.push(src);last=sum}
  // ---- Filter sweep: resonant low-pass or band-pass whose cutoff is swept by an LFO (modulated in cents, so the sweep is musical) ----
- if(fx.filtersweep?.enabled){const pr=fx.filtersweep.preset,a=fx.filtersweep.amount/100,bp=pr==='Band-pass sweep',slow=pr==='Slow tide';
+ if(fx.filtersweep?.enabled&&!lite('filtersweep')){const pr=fx.filtersweep.preset,a=fx.filtersweep.amount/100,bp=pr==='Band-pass sweep',slow=pr==='Slow tide';
   const filt=bq(ctx,bp?'bandpass':'lowpass',bp?1400:2200,bp?3.2:2.2),lfo=ctx.createOscillator(),depth=ctx.createGain(),trim=ctx.createGain();
   lfo.frequency.value=slow?.12:bp?.5:.3;depth.gain.value=700+a*1100;trim.gain.value=bp?1.8:.85;lfo.connect(depth);depth.connect(filt.detune);lfo.start(when);stoppables.push(lfo);filt.connect(trim);add('filtersweep',filt,trim)}
  // ---- Voice character: 'Super high' / 'Baby voice' add tone on top of the pitch rise (see voiceSemitones); 'Behind you' is a darker, distant, roomy voice ----
