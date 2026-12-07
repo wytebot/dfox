@@ -860,3 +860,17 @@ input[type=range]:focus-visible::-webkit-slider-thumb{box-shadow:var(--ring)}
 @keyframes aur3{to{transform:translate(12vw,-12vh) scale(1.2)}}
 @media(max-width:380px){.intro-steps{grid-template-columns:1fr}.intro-step{flex-direction:row;text-align:left}}
 @media(prefers-reduced-motion:reduce){.intro *,.intro{animation-duration:.01s!important;animation-iteration-count:1!important}}
+
+/* Compact layers: the beat sits directly under the last voice layer (no big gap), and rows are shorter so more layers fit on screen. */
+.track-list>.track-row.is-beat{margin-top:0}
+.track-list>.track-row.is-beat:last-of-type{margin-bottom:0}
+.track-list>.track-row{min-height:66px}
+.track-list .track-info{padding:8px 8px}
+.track-list .track-lane{padding:6px 0}
+.track-list .clip{top:6px;bottom:6px}
+.track-list>.add-track-row{margin:6px 0 6px 10px;height:38px}
+
+/* Armed layer: red edge + red status line so it is obvious where the next take will go */
+.track-row.armed .track-info{box-shadow:inset 3px 0 0 #ff3b30}
+.track-row.armed .track-name small{color:#ff6b61;font-weight:600}
+.track-name[role=button]{cursor:pointer}

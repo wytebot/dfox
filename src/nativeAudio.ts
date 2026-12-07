@@ -33,6 +33,7 @@ type Stem={id:number;key:string};
 type Opts={clipsOf:(t:Track)=>AudioClip[];rateOf:(t:Track,c:AudioClip)=>number;renderStem:(c:AudioClip,t:Track)=>Promise<AudioBuffer>;sampleRate:number};
 
 export class NativeMixer{
+ private gen=0;   // bumped by every prepare(); a superseded render stops before its next clip
  failed=false;sampleRate:number;info?:{framesPerBurst:number;mmap:boolean};
  private started=false;private starting?:Promise<boolean>;private nextId=1;private bufSeq=0;
  private stems=new Map<string,Stem>();private clipLast=new Map<string,Stem>();private bufIds=new WeakMap<AudioBuffer,number>();
@@ -58,9 +59,14 @@ export class NativeMixer{
 
  /** Render (effects, pitch) and upload stems for every layer that lacks one. Serialised; safe to call often. */
  prepare(tracks:Track[]):Promise<boolean>{
+  const my=++this.gen;
   const run=async()=>{
    if(!await this.ensureStarted())return false;
-   for(const t of tracks)for(const c of this.o.clipsOf(t)){const k=this.keyOf(t,c);if(!this.stems.has(k.key))await this.build(t,c,k)}
+   for(const t of tracks)for(const c of this.o.clipsOf(t)){
+    if(my!==this.gen)return false;   // a newer edit arrived: don't render or upload stale stems
+    const k=this.keyOf(t,c);if(!this.stems.has(k.key))await this.build(t,c,k)
+   }
+   if(my!==this.gen)return false;
    await this.prune(tracks);return true;
   };
   const p=this.chain.then(run,run).catch(()=>false) as Promise<boolean>;this.chain=p;return p;

@@ -24,7 +24,7 @@ function wavFor(buffer:AudioBuffer){let b=wavCache.get(buffer);if(!b){b=audioBuf
 export async function saveProjectLocal(project:ProjectLike){
  const db=await openDB();
  try{
-  const tracks=await Promise.all(project.tracks.map(async t=>({...t,buffer:undefined,audio:undefined,clips:await Promise.all(trackClips(t).map(async c=>({...c,buffer:undefined,dry:undefined,audio:await wavFor(c.buffer),effects:c.effects||undefined})))})));
+  const tracks=await Promise.all(project.tracks.map(async t=>({...t,buffer:undefined,audio:undefined,clips:await Promise.all(trackClips(t).map(async c=>({...c,buffer:undefined,dry:undefined,unpolished:undefined,audio:await wavFor(c.buffer),effects:c.effects||undefined})))})));
   const record={id:project.id,name:project.name,updated:project.updated,tracks,savedSettings:project.savedSettings||[],musicalKey:project.musicalKey||'C',musicalScale:project.musicalScale||'Major'};
   await new Promise<void>((resolve,reject)=>{
    const tx=db.transaction(STORE,'readwrite');tx.objectStore(STORE).put(record);
@@ -34,7 +34,7 @@ export async function saveProjectLocal(project:ProjectLike){
 }
 
 /** What is stored in IndexedDB: tracks and clips with their audio as WAV blobs instead of decoded buffers. */
-type StoredClip=Omit<AudioClip,'buffer'|'dry'>&{audio:Blob};
+type StoredClip=Omit<AudioClip,'buffer'|'dry'|'unpolished'>&{audio:Blob};
 type StoredTrack=Omit<Track,'buffer'|'clips'>&{clips?:StoredClip[];audio?:Blob};
 type StoredRow={id:string;name:string;updated:number;tracks?:StoredTrack[];savedSettings?:TrackSettings[];musicalKey?:string;musicalScale?:string};
 
