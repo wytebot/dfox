@@ -27,7 +27,7 @@ function makeTrack(name:string,kind:Track['kind'],buffer:AudioBuffer,color:strin
  const effects=kind==='beat'?beatEffects():defaultEffects();
  effects.pitch={...effects.pitch,strength:0};
  // Keep the default voice polish light; expensive convolution reverb is opt-in.
- if(kind==='vocal'){effects.compressor={enabled:true,amount:38,mix:100,preset:'Vocal'};effects.eq={enabled:true,amount:52,mix:100,preset:'Vocal clarity'};effects.reverb={enabled:true,amount:26,mix:17,preset:'Medium room'};effects.highpass={enabled:true,amount:14,mix:100,preset:'Vocal rumble cut'};effects.bass={enabled:true,amount:36,mix:100,preset:'Warmth'};effects.deesser={enabled:true,amount:30,mix:100,preset:'Soft S control'}}
+ if(kind==='vocal'){effects.compressor={enabled:true,amount:60,mix:100,preset:'Massive'};effects.eq={enabled:true,amount:66,mix:100,preset:'Deep & clear'};effects.bass={enabled:true,amount:68,mix:75,preset:'Massive deep'};effects.reverb={enabled:true,amount:26,mix:17,preset:'Medium room'};effects.highpass={enabled:true,amount:14,mix:100,preset:'Vocal rumble cut'};effects.bass={enabled:true,amount:36,mix:100,preset:'Warmth'};effects.deesser={enabled:true,amount:30,mix:100,preset:'Soft S control'}}
  if(kind==='vocal'){const d=RECORDING_DEFAULTS;effects.compressor={...effects.compressor,enabled:true,amount:d.compression};effects.reverb={...effects.reverb,enabled:true,amount:d.reverb};effects.echo={...effects.echo,enabled:true,amount:d.delay}}
  return{id,name,kind,buffer,color,volume:kind==='vocal'?RECORDING_DEFAULTS.volume:1,pan:0,muted:false,solo:false,pitchSemitones:0,offsetMs:0,effects,createdAt:Date.now()};
 }
@@ -301,50 +301,62 @@ export function useStudio(){
      // Device-proofing: rebuild clipped peaks, cut rumble, add bass body and tame harsh mic resonance BEFORE cleanup.
      let repaired=rawBuffer;
      try{const r=repairVoiceBuffer(engine.ctx,rawBuffer);repaired=r.buffer;if(r.clipped>.002)notify('Your mic was too hot (clipping) — distortion repaired. Hold it a little farther away for even cleaner takes.')}catch{}
-     let cleaned=repaired;
-     try{cleaned=fadeBuffer(engine.ctx,cleanVoiceBuffer(engine.ctx,await denoiseBuffer(engine.ctx,repaired,.88)),.008,.04)}catch{}
-     const boosted=new AudioBuffer({length:cleaned.length,numberOfChannels:cleaned.numberOfChannels,sampleRate:cleaned.sampleRate});
-     // Measure loudness on the voiced parts only so pauses don't make the take look quieter than it is.
-     const ref=cleaned.getChannelData(0),win=Math.max(256,Math.floor(cleaned.sampleRate*.02));let loud=0,loudN=0,all=0;
-     for(let o=0;o+win<=ref.length;o+=win){let e=0;for(let i=o;i<o+win;i++)e+=ref[i]*ref[i];e/=win;all+=e;if(e>0.00002){loud+=e;loudN++}}
-     const frames=Math.max(1,Math.floor(ref.length/win)),rms=Math.sqrt(loudN?loud/loudN:all/frames);
-     const gain=rms>0?Math.min(8,.2/rms):1;
-     for(let c=0;c<cleaned.numberOfChannels;c++){const src=cleaned.getChannelData(c),dst=boosted.getChannelData(c);for(let i=0;i<src.length;i++)dst[i]=src[i]*gain}
-     // Smooth look-ahead limiting instead of waveshaping: loud notes are turned down, never clipped or distorted.
-     const limited=limitBuffer(engine.ctx,boosted,.89);
-     // Bring the voice close to the beat: drop the dead air before the first word, keeping a short natural lead-in.
-     // Recording from the playhead keeps that exact position; only a take from the very start is pulled up to the beat.
+     // Gain-stage a buffer: loudness measured on voiced parts only, brought to a strong level, then look-ahead limited (never clipped).
+     const levelAndLimit=(buf:AudioBuffer)=>{
+      const out=new AudioBuffer({length:buf.length,numberOfChannels:buf.numberOfChannels,sampleRate:buf.sampleRate});
+      const ref=buf.getChannelData(0),win=Math.max(256,Math.floor(buf.sampleRate*.02));let loud=0,loudN=0,all=0;
+      for(let o=0;o+win<=ref.length;o+=win){let e=0;for(let i=o;i<o+win;i++)e+=ref[i]*ref[i];e/=win;all+=e;if(e>0.00002){loud+=e;loudN++}}
+      const frames=Math.max(1,Math.floor(ref.length/win)),rms=Math.sqrt(loudN?loud/loudN:all/frames);
+      const gain=rms>0?Math.min(8,.2/rms):1;
+      for(let c=0;c<buf.numberOfChannels;c++){const src=buf.getChannelData(c),dst=out.getChannelData(c);for(let i=0;i<src.length;i++)dst[i]=src[i]*gain}
+      return limitBuffer(engine.ctx,out,.89);
+     };
+     // PHASE 1 (fast): the take lands on the timeline straight away from the repaired, levelled recording.
      // Timeline position from the capture clock: sample 0 of the mic arrived at lastCaptureStartCtx,
      // which is the sound's playback time plus the phone's round-trip delay. Falls back to the playhead if timing is unavailable.
+     const quick=levelAndLimit(repaired);
      const timing=engine.nativeTakeStart!==undefined?engine.nativeTakeStart:engine.lastCaptureStartCtx!==undefined&&playStartCtx!==undefined?engine.lastCaptureStartCtx-engine.roundTripSec()-playStartCtx:recFrom;
-     const preTrim=timing<0&&-timing<limited.duration-.05?-timing:0;
-     const aligned=preTrim>0?sliceFrom(engine.ctx,limited,preTrim):limited;
+     const preTrim=timing<0&&-timing<quick.duration-.05?-timing:0;
+     const alignedQ=preTrim>0?sliceFrom(engine.ctx,quick,preTrim):quick;
      const takeStart=Math.max(0,timing);
-     const cutAt=recFrom>0?0:Math.max(0,voiceOnsetSeconds(aligned)-.25);
-     const safe=cutAt>.3?sliceFrom(engine.ctx,aligned,cutAt):aligned;
-     // Match this phone's mic to the reference balance before any tuning or effects.
-     const matched=matchedMicBuffer(engine.ctx,safe);
-     // Analyse the take: cleanup strength follows its measured noise floor, and the user sees a short summary.
-     const voice=analyseVoiceBuffer(safe);
-     // Apply gentle, key-aware note correction on the worker after the take is complete.
-     const tuned=proPolishBuffer(engine.ctx,limitBuffer(engine.ctx,blendBuffers(engine.ctx,matched,await autoTuneBuffer(engine.ctx,matched,musicalKey.replace('♯','#'),musicalScale,RECORDING_DEFAULTS.tuneStrength,5),RECORDING_DEFAULTS.tuneMix),.89),{clean:adaptiveClean(voice),power:.6,width:.6});
+     // Recording from the playhead keeps that exact position; only a take from the very start is pulled up to the beat (short natural lead-in kept).
+     const cutAt=recFrom>0?0:Math.max(0,voiceOnsetSeconds(alignedQ)-.25);
+     const safeQ=cutAt>.3?sliceFrom(engine.ctx,alignedQ,cutAt):alignedQ;
      const target=armedTrackId?tracksRef.current.find(x=>x.id===armedTrackId&&x.kind!=='beat'):undefined;
+     const clipId=uid(),offMs=(takeStart+cutAt)*1000;
+     let trackId:string;
      if(target){
-      notify(describeTake(voice));
-      // Re-recording an existing layer replaces its audio and keeps its name, colour, level, pan and effects.
+      trackId=target.id;
       const replacing=!isEmptyTrack(target);
-      updateTrack(target.id,t=>(replacing?{...t,buffer:tuned,clips:[{id:uid(),buffer:tuned,offsetMs:(takeStart+cutAt)*1000,dry:matched}],offsetMs:(takeStart+cutAt)*1000,pitchSemitones:t.pitchSemitones}:{...t,buffer:tuned,clips:[{id:uid(),buffer:tuned,offsetMs:(takeStart+cutAt)*1000,dry:matched}],offsetMs:(takeStart+cutAt)*1000,effects:{...t.effects,pitch:{...t.effects.pitch,strength:100,retuneSpeedMs:5},bass:{...t.effects.bass,enabled:true,amount:Math.max(t.effects.bass.amount,42),mix:Math.max(t.effects.bass.mix,55)}}}));
+      updateTrack(target.id,t=>(replacing?{...t,buffer:safeQ,clips:[{id:clipId,buffer:safeQ,offsetMs:offMs,dry:safeQ}],offsetMs:offMs,pitchSemitones:t.pitchSemitones}:{...t,buffer:safeQ,clips:[{id:clipId,buffer:safeQ,offsetMs:offMs,dry:safeQ}],offsetMs:offMs,effects:{...t.effects,pitch:{...t.effects.pitch,strength:100,retuneSpeedMs:5},bass:{...t.effects.bass,enabled:true,preset:'Massive deep',amount:Math.max(t.effects.bass.amount,65),mix:Math.max(t.effects.bass.mix,55)}}}));
       setSelected(target.id);
      }else{
+      trackId=takeId;
       const n=tracksRef.current.filter(x=>x.kind==='vocal').length+1;
-      const vocal=makeTrack(`Voice ${n}`,'vocal',tuned,TRACK_COLORS[(n-1)%TRACK_COLORS.length],takeId);
-      vocal.clips=[{id:uid(),buffer:tuned,offsetMs:(takeStart+cutAt)*1000,dry:matched}];vocal.offsetMs=(takeStart+cutAt)*1000;
-      vocal.effects.pitch={...vocal.effects.pitch,strength:100,retuneSpeedMs:5};vocal.effects.bass={...vocal.effects.bass,enabled:true,amount:Math.max(vocal.effects.bass.amount,42),mix:Math.max(vocal.effects.bass.mix,55)};
+      const vocal=makeTrack(`Voice ${n}`,'vocal',safeQ,TRACK_COLORS[(n-1)%TRACK_COLORS.length],takeId);
+      vocal.clips=[{id:clipId,buffer:safeQ,offsetMs:offMs,dry:safeQ}];vocal.offsetMs=offMs;
+      vocal.effects.pitch={...vocal.effects.pitch,strength:100,retuneSpeedMs:5};vocal.effects.bass={...vocal.effects.bass,enabled:true,preset:'Massive deep',amount:Math.max(vocal.effects.bass.amount,65),mix:Math.max(vocal.effects.bass.mix,55)};
       updateProject(p=>({...p,tracks:[vocal,...p.tracks]}));
       setSelected(takeId);
      }
      setArmedTrackId(null);
-     notify(target?`${target.name} recorded · tap its label to re-record, or Add layer for another`:'Voice recorded · tap Add layer to record another');
+     notify('Voice added · polishing and tuning in the background…');
+     // PHASE 2 (slow): denoise, cleanup, mic match, note correction and polish, then swap the finished audio in. Same trim and offset, so nothing shifts.
+     void (async()=>{
+      try{
+       let cleaned=repaired;
+       try{cleaned=fadeBuffer(engine.ctx,cleanVoiceBuffer(engine.ctx,await denoiseBuffer(engine.ctx,repaired,.88)),.008,.04)}catch{}
+       const full=levelAndLimit(cleaned);
+       const alignedF=preTrim>0?sliceFrom(engine.ctx,full,preTrim):full;
+       const safe=cutAt>.3?sliceFrom(engine.ctx,alignedF,cutAt):alignedF;
+       // Match this phone's mic to the reference balance before any tuning or effects.
+       const matched=matchedMicBuffer(engine.ctx,safe);
+       const voice=analyseVoiceBuffer(safe);
+       const tuned=proPolishBuffer(engine.ctx,limitBuffer(engine.ctx,blendBuffers(engine.ctx,matched,await autoTuneBuffer(engine.ctx,matched,musicalKey.replace('♯','#'),musicalScale,RECORDING_DEFAULTS.tuneStrength,5),RECORDING_DEFAULTS.tuneMix),.89),{clean:adaptiveClean(voice),power:.6,width:.6});
+       updateTrack(trackId,t=>({...t,buffer:t.buffer===safeQ?tuned:t.buffer,clips:t.clips?.map(c=>c.id===clipId?{...c,buffer:tuned,dry:matched}:c)}));
+       notify(`${describeTake(voice)}`);
+      }catch{notify('Voice recorded. The extra polish could not finish, so the clean take was kept.')}
+     })();
     }catch(e){notify('Recording saved, but the subtle vocal polish could not be rendered')}
    },()=>{setRecording(false);engine.stop();setPlaying(false);notify('Recording failed. Check microphone access and try again.')});
    if(recAbort.current){engine.stopRecord();engine.stop();setPlaying(false)}
@@ -428,7 +440,7 @@ export function useStudio(){
     if(auto('gate'))fx.gate={...fx.gate,enabled:true};
     if(auto('limiter'))fx.limiter={...fx.limiter,enabled:true};
     if(auto('pitch'))fx.pitch={...fx.pitch,strength:100,retuneSpeedMs:chain.retuneMs};
-    if(auto('bass'))fx.bass={...fx.bass,enabled:true,amount:Math.max(fx.bass.amount,58),mix:Math.max(fx.bass.mix,70)};
+    if(auto('bass'))fx.bass={...fx.bass,enabled:true,preset:'Massive deep',amount:Math.max(fx.bass.amount,68),mix:Math.max(fx.bass.mix,75)};
     // The chain fills in every effect the user has not changed by hand. Brightness nudges EQ and de-essing around the chain values.
     const fxFinal=applyChain(fx,chain,manual,{eq:eqAmt-58,deesser:deAmt-45});
     patches.set(t.id,{buffer:clips[0].buffer,clips,offsetMs:clips[0].offsetMs,fxPresets:undefined,fxBase:undefined,effects:fxFinal,volume:lv>0?Math.max(.6,Math.min(2,TARGET/lv)):t.volume,pan:0,muted:false});
@@ -505,12 +517,12 @@ export function useStudio(){
    }
    const base=safeName(project?.name||'DFox mix');
    if(exportFormat==='wav'){
-    const output=await audioBufferToWavAsync(buffer,{bitDepth:exportBitDepth});downloadBlob(output,`${base}.wav`);haptic.success();notify(`${exportBitDepth}-bit / ${exportSampleRate/1000} kHz WAV saved to your device`);
+    const output=await audioBufferToWavAsync(buffer,{bitDepth:exportBitDepth});await downloadBlob(output,`${base}.wav`);haptic.success();notify(`${exportBitDepth}-bit / ${exportSampleRate/1000} kHz WAV saved to your device`);
    }else{
     const label=exportFormat.toUpperCase();let lastPct=-1;
     notify(`Encoding ${label}…`);
     const output=await encodeCompressed(buffer,exportFormat,exportKbps,done=>{const pct=Math.floor(done*10)*10;if(pct!==lastPct&&pct>0&&pct<100){lastPct=pct;notify(`Encoding ${label}… ${pct}%`)}});
-    downloadBlob(output,`${base}.${exportFormat}`);haptic.success();notify(`${exportKbps} kbps ${label} saved to your device`);
+    await downloadBlob(output,`${base}.${exportFormat}`);haptic.success();notify(`${exportKbps} kbps ${label} saved to your device`);
    }
   }catch{haptic.error();notify(exportFormat==='wav'?'WAV export failed. Try a different bit depth or sample rate.':`${exportFormat.toUpperCase()} export failed. Try a different bitrate, or save as WAV.`)}
   finally{setExportBusy(false)}
@@ -535,7 +547,7 @@ export function useStudio(){
    });
    zip.file('stems.json',JSON.stringify({format:'DFoxStems',version:1,project:project.name,sampleRate:exportSampleRate,requestedBitDepth:exportBitDepth,note:'Stems are the same length, post-fader and pre-master-bus (no glue compressor, master EQ or limiter).',stems:files},null,2));
    notify('Packing ZIP…');
-   downloadBlob(await zip.generateAsync({type:'blob',compression:'STORE'}),`${safeName(project.name)}-stems.zip`);
+   await downloadBlob(await zip.generateAsync({type:'blob',compression:'STORE'}),`${safeName(project.name)}-stems.zip`);
    const floated=files.filter(f=>f.bitDepth!==exportBitDepth).length;
    haptic.success();notify(`${files.length} stems saved (${exportSampleRate/1000} kHz)${floated?`, ${floated} written as 32-bit float to avoid clipping`:''}`);
   }catch{notify('Stem export failed. Try fewer layers or check available storage.')}
@@ -549,7 +561,7 @@ export function useStudio(){
    const manifest={format:'DFoxProject',version:2,name:p.name,updated:p.updated,musicalKey:p.musicalKey||'C',musicalScale:p.musicalScale||'Major',savedSettings:p.savedSettings||[],tracks:p.tracks.map((t,i)=>({id:t.id,name:t.name,kind:t.kind,color:t.color,volume:t.volume,pan:t.pan,muted:t.muted,solo:t.solo,pitchSemitones:t.pitchSemitones,offsetMs:t.offsetMs,trimDb:t.trimDb,sendReverb:t.sendReverb,sendEcho:t.sendEcho,plugins:t.plugins,automation:t.automation,effects:t.effects,clips:trackClips(t).map((c,j)=>({id:c.id,offsetMs:c.offsetMs,volume:c.volume,pan:c.pan,pitchSemitones:c.pitchSemitones,effects:c.effects,audio:`audio/track-${i}-clip-${j}.wav`}))}))};
    zip.file('project.json',JSON.stringify(manifest,null,2));
    for(const [i,t] of p.tracks.entries())for(const [j,c] of trackClips(t).entries())zip.file(`audio/track-${i}-clip-${j}.wav`,await audioBufferToWavAsync(c.buffer));
-   downloadBlob(await zip.generateAsync({type:'blob'}),`${safeName(p.name)}.dfox`);
+   await downloadBlob(await zip.generateAsync({type:'blob'}),`${safeName(p.name)}.dfox`);
    notify('Project archive exported');
   }catch{notify('Archive export failed')}
  }
