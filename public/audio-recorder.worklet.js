@@ -15,7 +15,7 @@ class DfoxRecorderProcessor extends AudioWorkletProcessor {
   flushChunk() {
     if (!this.offset) return;
     const chunk = this.buffer.slice(0, this.offset);
-    this.port.postMessage({ type: 'chunk', buffer: chunk.buffer }, [chunk.buffer]);
+    this.port.postMessage({ type: 'chunk', buffer: chunk.buffer, startFrame: this.startFrame }, [chunk.buffer]);
     this.buffer = new Float32Array(this.capacity);
     this.offset = 0;
   }
