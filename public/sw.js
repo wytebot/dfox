@@ -1,7 +1,7 @@
 // DFox service worker
 // - navigations: network first, fall back to the cached shell (so a new deploy is never hidden behind a stale index.html)
 // - same-origin assets: stale-while-revalidate (Vite hashes bundle names, images rarely change)
-const CACHE = 'dfox-shell-v3';
+const CACHE = 'dfox-shell-v4';
 const SHELL = ['/', '/manifest.webmanifest', '/icons/icon-192.png'];
 
 self.addEventListener('install', (event) => {
