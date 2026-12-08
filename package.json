@@ -1,0 +1,43 @@
+{
+  "name": "dfox-music-studio",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 0.0.0.0",
+    "build": "vite build",
+    "preview": "vite preview --host 0.0.0.0",
+    "typecheck": "tsc --noEmit",
+    "check:any": "! grep -rnE \"(:\\s*any\\b|\\bas any\\b|<any>|\\bany\\[\\])\" src --include=*.ts --include=*.tsx",
+    "build:strict": "npm run check:any && tsc --noEmit && vite build",
+    "test:dsp": "tsc --ignoreConfig src/metering.ts src/masterRender.ts src/mastering.ts --target es2020 --module commonjs --lib es2020,dom --strict --outDir /tmp/t && node tests/test-limiter.cjs && node tests/test-master-render.cjs && node tests/test-metering.cjs",
+    "test:effects": "tsc --ignoreConfig src/audio.ts src/lib.ts --target es2020 --module commonjs --moduleResolution node --lib es2020,dom,dom.iterable --skipLibCheck --outDir /tmp/t; echo '{\"type\":\"commonjs\"}' > /tmp/t/package.json; sed -i 's/import\\.meta\\.env/({})/g; s/import\\.meta\\.url/\"file:\\/\\/\\/x\"/g' /tmp/t/*.js; node tests/test-new-effects.cjs",
+    "test:livetune": "tsc --ignoreConfig src/audio.worker.ts --target es2020 --module commonjs --lib es2020,dom --strict --outDir /tmp/t && node tests/test-live-tune.cjs",
+    "test:automation": "tsc --ignoreConfig src/automation.ts --target es2020 --module commonjs --lib es2020,dom --strict --outDir /tmp/t && node tests/test-automation.cjs"
+  },
+  "dependencies": {
+    "@breezystack/lamejs": "^1.2.7",
+    "@capacitor-firebase/authentication": "^7.3.0",
+    "@capacitor/android": "^7.4.3",
+    "@capacitor/app": "^7.0.2",
+    "@capacitor/core": "^7.4.3",
+    "@capacitor/filesystem": "^7.0.1",
+    "@capacitor/haptics": "^7.0.2",
+    "@capacitor/share": "^7.0.0",
+    "@capacitor/status-bar": "^7.0.2",
+    "firebase": "^11.1.0",
+    "jszip": "^3.10.1",
+    "lucide-react": "^0.468.0",
+    "meyda": "^5.6.3",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^7.4.3",
+    "@types/react": "^18.3.18",
+    "@types/react-dom": "^18.3.5",
+    "@vitejs/plugin-react": "^4.3.4",
+    "typescript": "~5.7.2",
+    "vite": "^6.0.7"
+  }
+}
