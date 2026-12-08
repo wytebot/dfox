@@ -175,6 +175,7 @@ export function useStudio(){
   return()=>window.clearTimeout(id);
  },[engine,project?.tracks]);
  useEffect(()=>{engine.updateLive(project?.tracks||[])},[engine,project?.tracks]);
+ useEffect(()=>{if(monitorOn&&currentTrack)void engine.setMonitor(true,currentTrack.effects).catch(()=>{});},[engine,monitorOn,currentTrack?.id,currentTrack?.effects]);
  // App went to the background (the engine already stopped playback/recording): sync the transport UI and save right away,
  // because the autosave timer may never fire once Android freezes the WebView.
  const projectRef=useRef<Project|null>(null);projectRef.current=project;
@@ -458,7 +459,7 @@ export function useStudio(){
  };
  const toggleMonitor=async()=>{
   const next=!monitorOn;setMonitorOn(next);
-  try{await engine.setMonitor(next);notify(next?'Input monitoring on. Use headphones to prevent feedback.':'Input monitoring off')}
+  try{await engine.setMonitor(next,currentTrack?.effects);notify(next?'Input monitoring on. Use headphones to prevent feedback.':'Input monitoring off')}
   catch{setMonitorOn(!next);notify('Microphone permission is required for monitoring')}
  };
 
@@ -645,6 +646,7 @@ export function useStudio(){
  const shiftClip=(trackId:string,clipId:string,deltaMs:number)=>{patchClip(trackId,clipId,c=>({...c,offsetMs:Math.max(-1000,Math.min(600000,c.offsetMs+deltaMs))}));notify(deltaMs===0?'Clip timing unchanged':`Clip shifted ${deltaMs>0?'later':'earlier'} by ${Math.abs(Math.round(deltaMs))} ms`)};
  const fadeClip=(trackId:string,clipId:string,fadeIn:number,fadeOut:number)=>{const c=findClip(trackId,clipId);if(!c)return;if(fadeIn<=0&&fadeOut<=0){notify('Set a fade length first');return}try{const b=fadeBuffer(engine.ctx,c.buffer,fadeIn,fadeOut);patchClip(trackId,clipId,x=>({...x,buffer:b}));notify('Fade applied to clip')}catch{notify('Could not apply the fade')}};
  const denoiseClip=async(trackId:string,clipId:string,strength=.65)=>{const c=findClip(trackId,clipId);if(!c)return;notify('Reducing background noise…');try{const b=await denoiseBuffer(engine.ctx,c.buffer,Math.max(.05,Math.min(1,strength)));patchClip(trackId,clipId,x=>x.buffer===c.buffer?{...x,buffer:b}:x);notify('Noise reduced on this clip')}catch{notify('Could not denoise this clip on this device')}};
+ const autoCleanClip=async(trackId:string,clipId:string)=>{const c=findClip(trackId,clipId);if(!c)return;notify('Auto Clean is repairing and smoothing this clip…');try{let b=repairVoiceBuffer(engine.ctx,c.buffer).buffer;b=await denoiseBuffer(engine.ctx,b,.38);b=cleanVoiceBuffer(engine.ctx,b);b=limitBuffer(engine.ctx,b,.94);patchClip(trackId,clipId,x=>x.buffer===c.buffer?{...x,buffer:b,dry:x.dry??c.buffer}:x);notify('Auto Clean applied · distortion reduced, noise softened, notes smoothed')}catch{notify('Auto Clean could not process this clip on this device')}};
  // Removes the silence before the first word of a track's first clip and moves that clip to the start of the timeline.
  const bringToBeatStart=(trackId:string)=>{
   const t=tracksRef.current.find(x=>x.id===trackId);if(!t)return;
@@ -864,6 +866,6 @@ export function useStudio(){
  return{engine,user,authReady,authBusy,isPro,billing,signInGoogle,signOutGoogle,previewUrl,previewBlob,previewBuffer,haptics,toggleHaptics,exportBitDepth,setExportBitDepth,exportSampleRate,setExportSampleRate,exportFormat,setExportFormat,exportKbps,setExportKbps,exportBusy,m4aOk,stemBusy,exportStems,premiumUsage,previewMix,exportMix,shareMix,polishTrack,undoPolish,polishBusy,canShareFiles,discardPreview,projects,project,screen,setScreen,menu,setMenu,selected,setSelected,armedTrackId,setArmedTrackId,recording,playing,preparingCount,monitorOn,modal,setModal,toast,query,setQuery,effectTab,setEffectTab,
   showEffects,setShowEffects,previewTrackId,showChoir,setShowChoir,showSearch,setShowSearch,showTuneSettings,setShowTuneSettings,musicalKey,musicalScale,setMusicalKey,setMusicalScale,loaded,fileRef,currentTrack,notify,run,showLegal,
   newProject,openProject,goLibrary,renameProject,deleteProject,projectActions,saveTrackSettings,saveAllSettings,restoreTrackSettings,deleteSavedSettings,resetTrackSettings,resetAllTracks,
-  toggleRecord,addVoiceTrack,addLayer,armTrack,togglePlay,playFromStart,autoBalance,toggleMonitor,undo,redo,importFile,pickBeat,beatRef,exportProject,importProject,onFilePicked,setFx,updateTrack,updateProject,removeTrack,trackActions,previewTrack,mergeSelection,toggleMergeSelection,mergeSelectedTracks,trackClipboard,clipClipboard,copyClip,pasteClip,deleteClip,mergeClips,shiftClip,fadeClip,denoiseClip,pasteTrack,moveTrack,reorderTrack,applyPreset,addFxPreset,removeFxPreset,addEffect,removeEffects,setSubFx,addSubFx,removeSubFx,calibrateTiming,autoPolish,applyAudioEdit,splitTrack,moveClip,trimTrack,makeChoir,autoTune,searchItems};
+  toggleRecord,addVoiceTrack,addLayer,armTrack,togglePlay,playFromStart,autoBalance,toggleMonitor,undo,redo,importFile,pickBeat,beatRef,exportProject,importProject,onFilePicked,setFx,updateTrack,updateProject,removeTrack,trackActions,previewTrack,mergeSelection,toggleMergeSelection,mergeSelectedTracks,trackClipboard,clipClipboard,copyClip,pasteClip,deleteClip,mergeClips,shiftClip,fadeClip,denoiseClip,autoCleanClip,pasteTrack,moveTrack,reorderTrack,applyPreset,addFxPreset,removeFxPreset,addEffect,removeEffects,setSubFx,addSubFx,removeSubFx,calibrateTiming,autoPolish,applyAudioEdit,splitTrack,moveClip,trimTrack,makeChoir,autoTune,searchItems};
 }
 export type Studio=ReturnType<typeof useStudio>;
