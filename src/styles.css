@@ -875,3 +875,6 @@ input[type=range]:focus-visible::-webkit-slider-thumb{box-shadow:var(--ring)}
 .track-row.armed .track-info{box-shadow:inset 3px 0 0 #ff3b30}
 .track-row.armed .track-name small{color:#ff6b61;font-weight:600}
 .track-name[role=button]{cursor:pointer}
+
+.add-fx-group{margin:14px 2px 8px;font-size:12px;font-weight:700;color:var(--text-2);display:flex;align-items:baseline;gap:8px}
+.add-fx-group small{font-weight:500;opacity:.7;font-size:11px}

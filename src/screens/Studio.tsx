@@ -9,16 +9,21 @@ import MeterPanel from '../components/Meters';
 import AutomationEditor from '../components/Automation';
 import {EffectKey,EffectState,Track,presets,pitchSemitones,defaultEffects,trackSpan,trackClips,trackRate,isEmptyTrack,NUDGE_MIN,NUDGE_MAX,DEFAULT_EQ_BANDS,type EqBand} from '../audio';
 import {VOCAL_PLUGINS} from '../plugins';
-import {EFFECT_ART,EFFECT_ORDER,EFFECT_TAB,EFFECT_PRESETS,EFFECT_TITLE,AMOUNT_LABEL,PRESET_AMOUNT,CHOIR_SPEC,TRACK_COLORS,fmtTime,FX_GROUP,FX_CATEGORIES,categoryOf,presetImage,asScale} from '../lib';
+import {EFFECT_ART,EFFECT_ORDER,EFFECT_TAB,EFFECT_PRESETS,EFFECT_TITLE,AMOUNT_LABEL,PRESET_AMOUNT,CHOIR_SPEC,TRACK_COLORS,fmtTime,FX_GROUP,FX_CATEGORIES,categoryOf,presetImage,asScale,SUB_FX,subFxDef,subFxValue,activeSubFx,isSubFx,type SubFxKey} from '../lib';
 
 const panFmt=(v:number)=>v===0?'Center':v<0?`L ${-v}`:`R ${v}`;
 const nudgeFmt=(v:number)=>`${v>0?'+':''}${v} ms`;
 const semi=(t:Track)=>t.pitchSemitones||0;
+/** Anything that can sit in the dock: a whole effect, or a sub-effect with its own slider (Mud cut, Presence, Air, sends). */
+type DockKey=EffectKey|SubFxKey;
+const dockTitle=(k:DockKey)=>isSubFx(k)?subFxDef(k).title:EFFECT_TITLE[k];
+const dockTab=(k:DockKey)=>isSubFx(k)?subFxDef(k).tab:EFFECT_TAB[k];
+const dockArt=(k:DockKey)=>isSubFx(k)?subFxDef(k).art:EFFECT_ART[k];
 
 export default function Studio({s}:{s:StudioState}){
- const [fxCard,setFxCard]=useState<EffectKey|null>(null);
+ const [fxCard,setFxCard]=useState<DockKey|null>(null);
  const [addOpen,setAddOpen]=useState(false);
- const [fxSel,setFxSel]=useState<EffectKey[]>([]);
+ const [fxSel,setFxSel]=useState<DockKey[]>([]);
  useEffect(()=>{setFxCard(null);setFxSel([])},[s.currentTrack?.id]);
  const p=s.project;
  const tracks=p?.tracks||[];
@@ -196,8 +201,8 @@ export default function Studio({s}:{s:StudioState}){
   <footer className="dock reference-dock">
    {s.currentTrack?<PresetEffectRow track={s.currentTrack} active={fxCard&&presetEffectKeys(s.currentTrack).includes(fxCard)?fxCard:null} onOpen={setFxCard} onAdd={()=>setAddOpen(true)}
     selected={fxSel} onSelect={k=>setFxSel([k])} onToggle={k=>setFxSel(l=>l.includes(k)?l.filter(x=>x!==k):[...l,k])} onCancel={()=>setFxSel([])}
-    onDelete={()=>{const track=s.currentTrack;if(!track||!fxSel.length)return;const names=fxSel.length===1?EFFECT_TITLE[fxSel[0]]:`${fxSel.length} effects`;
-     s.setModal({kind:'confirm',title:`Remove ${names}?`,body:`${names} will be switched off on ${track.name}. You can add them back with +.`,confirmLabel:'Remove',danger:true,onConfirm:()=>{s.removeEffects(fxSel,track);setFxSel([]);if(fxCard&&fxSel.includes(fxCard))setFxCard(null)}})}}/>:null}
+    onDelete={()=>{const track=s.currentTrack;if(!track||!fxSel.length)return;const names=fxSel.length===1?dockTitle(fxSel[0]):`${fxSel.length} effects`;
+     s.setModal({kind:'confirm',title:`Remove ${names}?`,body:`${names} will be switched off on ${track.name}. You can add them back with +.`,confirmLabel:'Remove',danger:true,onConfirm:()=>{const subs=fxSel.filter(isSubFx),whole=fxSel.filter((k):k is EffectKey=>!isSubFx(k));if(whole.length)s.removeEffects(whole,track);if(subs.length)s.removeSubFx(subs,track);setFxSel([]);if(fxCard&&fxSel.includes(fxCard))setFxCard(null)}})}}/>:null}
    <button type="button" className="dock-btn" aria-label="Open FX" onClick={()=>s.setScreen('fx')}><AudioLines/><small>FX</small></button>
    <button type="button" className={`dock-btn ${s.monitorOn?'active':''}`} aria-pressed={s.monitorOn} onClick={()=>{if(s.monitorOn)void s.toggleMonitor();else s.run('monitor',()=>{void s.toggleMonitor()})}}><Headphones/><small>Monitor</small></button>
    <button type="button" className={`record-btn ${s.recording?'recording':''}`} aria-label={s.recording?'Stop recording':'Start recording'} onClick={()=>{if(s.recording)void s.toggleRecord();else s.run('record',()=>{void s.toggleRecord()})}}><span/></button>
@@ -222,20 +227,20 @@ function effectGlyph(k:string){
 }
 
 /** Effects the track's presets have switched on, in the FX order. */
-function presetEffectKeys(track:Track):EffectKey[]{return EFFECT_ORDER.filter(k=>track.effects[k]?.enabled)}
+function presetEffectKeys(track:Track):DockKey[]{return [...EFFECT_ORDER.filter(k=>track.effects[k]?.enabled),...activeSubFx(track)]}
 /** Next or previous effect in the list; stops at the ends rather than wrapping. */
-function stepFx(track:Track,current:EffectKey,dir:1|-1):EffectKey{
+function stepFx(track:Track,current:DockKey,dir:1|-1):DockKey{
  const keys=presetEffectKeys(track),i=keys.indexOf(current);
  return keys[Math.max(0,Math.min(keys.length-1,i+dir))]??current;
 }
 
 /** Icons for the preset effects, shown under the dock's action buttons. */
-function PresetEffectRow({track,active,onOpen,onAdd,selected,onSelect,onToggle,onCancel,onDelete}:{track:Track;active:EffectKey|null;onOpen:(k:EffectKey)=>void;onAdd:()=>void;selected:EffectKey[];onSelect:(k:EffectKey)=>void;onToggle:(k:EffectKey)=>void;onCancel:()=>void;onDelete:()=>void}){
+function PresetEffectRow({track,active,onOpen,onAdd,selected,onSelect,onToggle,onCancel,onDelete}:{track:Track;active:DockKey|null;onOpen:(k:DockKey)=>void;onAdd:()=>void;selected:DockKey[];onSelect:(k:DockKey)=>void;onToggle:(k:DockKey)=>void;onCancel:()=>void;onDelete:()=>void}){
  const selecting=selected.length>0;
  const timer=useRef<number|undefined>(undefined);
  const fired=useRef(false);
  // Long-press picks an icon for selection; the click that follows the release is then ignored.
- const press=(k:EffectKey)=>{fired.current=false;window.clearTimeout(timer.current);timer.current=window.setTimeout(()=>{fired.current=true;onSelect(k);haptic.press()},420)};
+ const press=(k:DockKey)=>{fired.current=false;window.clearTimeout(timer.current);timer.current=window.setTimeout(()=>{fired.current=true;onSelect(k);haptic.press()},420)};
  const release=()=>window.clearTimeout(timer.current);
  return <>
   {selecting&&<div className="fx-select-bar" role="group" aria-label="Selected effects">
@@ -244,15 +249,15 @@ function PresetEffectRow({track,active,onOpen,onAdd,selected,onSelect,onToggle,o
    <button type="button" className="fx-cancel" aria-label="Cancel selection" onClick={onCancel}><X size={15}/></button>
   </div>}
   <div className="preset-fx-row" role="toolbar" aria-label="Effects on this track">
-  {presetEffectKeys(track).map(k=>{const sel=selected.includes(k);return <button key={k} type="button" className={`preset-fx-icon ${!selecting&&active===k?'on':''} ${sel?'picked':''}`} aria-label={EFFECT_TITLE[k]} aria-pressed={selecting?sel:active===k} style={{backgroundImage:`url(/images/studio-${EFFECT_ART[k]}.webp)`}}
+  {presetEffectKeys(track).map(k=>{const sel=selected.includes(k);return <button key={k} type="button" className={`preset-fx-icon ${!selecting&&active===k?'on':''} ${sel?'picked':''}`} aria-label={dockTitle(k)} aria-pressed={selecting?sel:active===k} style={{backgroundImage:`url(/images/studio-${dockArt(k)}.webp)`}}
    onPointerDown={()=>press(k)} onPointerUp={release} onPointerLeave={release} onPointerCancel={release} onContextMenu={e=>e.preventDefault()}
-   onClick={()=>{if(fired.current){fired.current=false;return}if(selecting)onToggle(k);else onOpen(k)}}><span>{EFFECT_TAB[k]}</span></button>})}
+   onClick={()=>{if(fired.current){fired.current=false;return}if(selecting)onToggle(k);else onOpen(k)}}><span>{dockTab(k)}</span></button>})}
   {!selecting&&<button type="button" className="preset-fx-icon preset-fx-add" aria-label="Add effect" onClick={onAdd}><Plus size={18}/></button>}
  </div>
  </>;
 }
 
-/** Picker for single effects. Adding an effect that is already on the track shows a popup instead. */
+/** Picker for single effects and sub-effects. Adding one that is already on the track shows a popup instead. */
 function AddEffectSheet({s,track,onClose}:{s:StudioState;track:Track;onClose:()=>void}){
  const tryAdd=(k:EffectKey)=>{
   if(track.effects[k]?.enabled){s.setModal({kind:'info',title:'Already added',body:`${EFFECT_TITLE[k]} is already in ${track.name}. Open it from the effect icons under the dock to adjust it.`});return}
@@ -260,13 +265,39 @@ function AddEffectSheet({s,track,onClose}:{s:StudioState;track:Track;onClose:()=
   s.notify(`${EFFECT_TITLE[k]} added to ${track.name}`);
   onClose();
  };
+ const trySub=(k:SubFxKey)=>{
+  const d=subFxDef(k);
+  if(subFxValue(track,k)>0){s.setModal({kind:'info',title:'Already added',body:`${d.title} is already in ${track.name}. Open it from the effect icons under the dock to adjust it.`});return}
+  s.addSubFx(k,track);
+  s.notify(`${d.title} added to ${track.name}`);
+  onClose();
+ };
+ const groups=[...new Set(SUB_FX.map(d=>d.group))];
  return <Sheet title="Add effect" eyebrow={track.name} subtitle="Tap an effect to add it to this track." onClose={onClose}>
   <div className="add-fx-grid">{EFFECT_ORDER.map(k=>{const on=!!track.effects[k]?.enabled;return <button key={k} type="button" className={`add-fx-item ${on?'on':''}`} onClick={()=>tryAdd(k)}><b>{EFFECT_TITLE[k]}</b><small>{on?'Already added':'Add'}</small></button>})}</div>
+  {groups.map(g=><Fragment key={g}>
+   <p className="add-fx-group">{g} <small>Each one has its own slider</small></p>
+   <div className="add-fx-grid">{SUB_FX.filter(d=>d.group===g).map(d=>{const on=subFxValue(track,d.key)>0;return <button key={d.key} type="button" className={`add-fx-item ${on?'on':''}`} onClick={()=>trySub(d.key)}><b>{d.title}</b><small>{on?'Already added':'Add'}</small></button>})}</div>
+  </Fragment>)}
  </Sheet>;
 }
 
+/** One sub-effect: a single slider, shown in the same card shell as a whole effect. */
+function SubFxPanel({s,track,effect}:{s:StudioState;track:Track;effect:SubFxKey}){
+ const d=subFxDef(effect),v=subFxValue(track,effect);
+ return <article className="fx-panel fx-active">
+  <div className="fx-head">
+   <div className="fx-thumb" style={{backgroundImage:`url(/images/studio-${d.art}.webp)`}}/>
+   <div className="fx-title"><b>{d.title}</b><small>{d.group}</small></div>
+   <button type="button" className="fx-preview" aria-label={s.previewTrackId===track.id?'Stop preview':`Preview ${d.title}`} onClick={()=>s.previewTrack(track)}>{s.previewTrackId===track.id?<Pause size={16}/>:<Play size={16}/>}<span>{s.previewTrackId===track.id?'Stop':'Play'}</span></button>
+  </div>
+  <Control label={d.title} value={Math.max(1,v)} min={1} max={100} onChange={x=>s.setSubFx(effect,x,track)}/>
+  <p className="hint">{d.hint} Drag to change it. Remove it by long-pressing its icon under the dock.</p>
+ </article>;
+}
+
 /** Raised card with one effect's controls. Swipe sideways for the next effect, swipe down from the handle or header to close. */
-function EffectCard({s,track,effect,onClose,onStep}:{s:StudioState;track:Track;effect:EffectKey;onClose:()=>void;onStep:(dir:1|-1)=>void}){
+function EffectCard({s,track,effect,onClose,onStep}:{s:StudioState;track:Track;effect:DockKey;onClose:()=>void;onStep:(dir:1|-1)=>void}){
  const cardRef=useRef<HTMLDivElement>(null);
  const drag=useRef<{x:number;y:number;dx:number;dy:number;fromHead:boolean}|null>(null);
  const keys=presetEffectKeys(track),idx=keys.indexOf(effect);
@@ -288,11 +319,11 @@ function EffectCard({s,track,effect,onClose,onStep}:{s:StudioState;track:Track;e
   if(g.fromHead&&g.dy>90&&g.dy>Math.abs(g.dx)){onClose();return}
   if(Math.abs(g.dx)>60&&Math.abs(g.dx)>Math.abs(g.dy))onStep(g.dx<0?1:-1);
  };
- return <div className="fx-card" ref={cardRef} role="dialog" aria-label={`${EFFECT_TITLE[effect]} controls`} onPointerDown={down} onPointerMove={move} onPointerUp={end} onPointerCancel={end}>
+ return <div className="fx-card" ref={cardRef} role="dialog" aria-label={`${dockTitle(effect)} controls`} onPointerDown={down} onPointerMove={move} onPointerUp={end} onPointerCancel={end}>
   <div className="fx-card-grab" aria-hidden="true"><span/></div>
-  <div className="fx-card-head"><b>{EFFECT_TITLE[effect]}</b><small>{idx+1} of {keys.length} · swipe sideways for the next effect, down to close</small></div>
+  <div className="fx-card-head"><b>{dockTitle(effect)}</b><small>{idx+1} of {keys.length} · swipe sideways for the next effect, down to close</small></div>
   <div className="fx-card-body">
-   <EffectPanel effect={effect} state={track.effects[effect]} onChange={patch=>s.setFx(effect,patch)} onReset={()=>s.updateTrack(track.id,x=>({...x,effects:{...x.effects,[effect]:defaultEffects()[effect]}}))} onPreview={()=>s.previewTrack(track)} previewing={s.previewTrackId===track.id}/>
+   {isSubFx(effect)?<SubFxPanel s={s} track={track} effect={effect}/>:<EffectPanel effect={effect} state={track.effects[effect]} onChange={patch=>s.setFx(effect,patch)} onReset={()=>s.updateTrack(track.id,x=>({...x,effects:{...x.effects,[effect]:defaultEffects()[effect]}}))} onPreview={()=>s.previewTrack(track)} previewing={s.previewTrackId===track.id}/>}
   </div>
  </div>;
 }
@@ -387,7 +418,7 @@ function ReverbShape({state,onChange}:{state:EffectState;onChange:(p:Partial<Eff
 function EffectPanel({effect,state,onChange,onPreview,previewing=false}:{effect:EffectKey;state:EffectState;onChange:(p:Partial<EffectState>)=>void;onReset?:()=>void;onPreview:()=>void;previewing?:boolean}){
  // One control per effect: Strength. It sets the amount and, for wet effects, the wet/dry blend together.
  const isPitch=effect==='pitch';
- const wet=['reverb','echo','chorus','stereo','saturation','ringmod'].includes(effect);
+ const wet=['reverb','echo','chorus','stereo','saturation','ringRobot','ringBell','ringTremor'].includes(effect);
  const setStrength=(v:number)=>onChange({amount:v,enabled:true,mix:wet?Math.min(100,Math.max(14,Math.round(v*1.25+6))):100});
  const pitchFmt=(v:number)=>{const st=pitchSemitones(v,state.strength??70);return `${st>0?'+':''}${st.toFixed(1)} st`};
  return <article className={`fx-panel ${state.enabled?'fx-active':''}`}>
@@ -400,7 +431,7 @@ function EffectPanel({effect,state,onChange,onPreview,previewing=false}:{effect:
   {effect==='eq'&&<ParametricEq state={state} onChange={onChange}/>}
   {!(effect==='eq'&&state.preset==='Parametric')&&<Control label="Strength" value={state.amount} format={isPitch?pitchFmt:undefined} onChange={setStrength}/>}
   {effect==='reverb'&&<ReverbShape state={state} onChange={onChange}/>}
-  <p className="hint">{isPitch?'Pitch changes playback speed. Auto Tune is set in its own panel.':effect==='voice'?'Super high and Baby voice raise pitch by changing playback speed, like Pitch. Behind you makes the voice darker and more distant.':'One slider sets how strongly this effect is applied.'}</p>
+  <p className="hint">{isPitch?'Pitch changes playback speed. Auto Tune is set in its own panel.':effect==='voiceHigh'||effect==='voiceBaby'?'Raises pitch by changing playback speed, like Pitch, and adds a little tone. The slider sets how far it lifts.':effect==='voiceBehind'?'Makes the voice darker and more distant. The slider sets how far back it sits.':'One slider sets how strongly this effect is applied.'}</p>
  </article>;
 }
 function ClipMenu({s,menu,onClose,onTool,onRemoved,onMergePick}:{s:StudioState;menu:{trackId:string;clipId:string;rect:{left:number;top:number;width:number;height:number}};onClose:()=>void;onTool:(k:'shift'|'fade'|'denoise')=>void;onRemoved:()=>void;onMergePick:()=>void}){

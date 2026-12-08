@@ -1,4 +1,4 @@
-import {Track,AudioClip,defaultEffects,audioBufferToWavAsync,trackClips} from './audio';
+import {Track,AudioClip,defaultEffects,migrateEffects,audioBufferToWavAsync,trackClips} from './audio';
 import {normalizeAutomation} from './automation';
 import {asScale,type Project,type TrackSettings} from './lib';
 
@@ -49,11 +49,11 @@ export async function loadProjectsLocal(ctx:AudioContext):Promise<Project[]>{
   for(const t of row.tracks||[]){
    try{
     const clips:AudioClip[]=[];
-    if(Array.isArray(t.clips)&&t.clips.length){for(const c of t.clips){const buffer=await ctx.decodeAudioData(await c.audio.arrayBuffer());wavCache.set(buffer,Promise.resolve(c.audio));const {audio,...meta}=c;clips.push({...meta,buffer})}}
+    if(Array.isArray(t.clips)&&t.clips.length){for(const c of t.clips){const buffer=await ctx.decodeAudioData(await c.audio.arrayBuffer());wavCache.set(buffer,Promise.resolve(c.audio));const {audio,...meta}=c;clips.push({...meta,effects:meta.effects?{...defaultEffects(),...migrateEffects(meta.effects)}:undefined,buffer})}}
     else if(t.audio){const buffer=await ctx.decodeAudioData(await t.audio.arrayBuffer());wavCache.set(buffer,Promise.resolve(t.audio));clips.push({id:`${t.id}:main`,buffer,offsetMs:t.offsetMs||0})}
     if(!clips.length)continue;
     const {audio,...meta}=t;
-    tracks.push({...meta,automation:normalizeAutomation(meta.automation),clips:Array.isArray(t.clips)?clips:undefined,effects:{...defaultEffects(),...(meta.effects||{})},buffer:clips[0].buffer,offsetMs:clips[0].offsetMs||0});
+    tracks.push({...meta,automation:normalizeAutomation(meta.automation),clips:Array.isArray(t.clips)?clips:undefined,effects:{...defaultEffects(),...migrateEffects(meta.effects)},fxBase:meta.fxBase?{...defaultEffects(),...migrateEffects(meta.fxBase)}:undefined,buffer:clips[0].buffer,offsetMs:clips[0].offsetMs||0});
    }catch(e){console.warn('DFox: could not decode a stored track',e)}
   }
   result.push({id:row.id,name:row.name,updated:row.updated,tracks,savedSettings:Array.isArray(row.savedSettings)?row.savedSettings:[],musicalKey:row.musicalKey||'C',musicalScale:asScale(row.musicalScale)});

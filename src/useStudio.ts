@@ -10,10 +10,10 @@ const addManual=(prev:EffectKey[]|undefined,keys:EffectKey[])=>[...new Set([...(
 const changedFx=(a:Record<EffectKey,EffectState>,b:Record<EffectKey,EffectState>)=>ALL_FX.filter(k=>JSON.stringify(a[k])!==JSON.stringify(b[k]));
 import {normalizeAutomation,hasAutomation} from './automation';
 import {encodeCompressed,m4aAvailable,CompressedFormat,CompressedKbps} from './compressedExport';
-import {analyseVoiceBuffer,matchedMicBuffer,RECORDING_DEFAULTS,blendBuffers,AudioStudio,Track,AudioClip,defaultEffects,beatEffects,isEmptyTrack,presets,audioBufferToWavAsync,EffectKey,EffectState,renderHarmonyStackAsync,autoTuneBuffer,limitBuffer,voiceOnsetSeconds,sliceFrom,trackSpan,fadeBuffer,denoiseBuffer,cleanVoiceBuffer,trackRate,trackClips,repairVoiceBuffer,activeLevel,spectralBrightness,detectKey,proPolishBuffer} from './audio';
+import {analyseVoiceBuffer,matchedMicBuffer,RECORDING_DEFAULTS,blendBuffers,migrateEffects,AudioStudio,Track,AudioClip,defaultEffects,beatEffects,isEmptyTrack,presets,audioBufferToWavAsync,EffectKey,EffectState,renderHarmonyStackAsync,autoTuneBuffer,limitBuffer,voiceOnsetSeconds,sliceFrom,trackSpan,fadeBuffer,denoiseBuffer,cleanVoiceBuffer,trackRate,trackClips,repairVoiceBuffer,activeLevel,spectralBrightness,detectKey,proPolishBuffer} from './audio';
 import {saveProjectLocal,loadProjectsLocal,deleteProjectLocal} from './storage';
 import {haptic,setHapticsEnabled,hapticsEnabled} from './haptics';
-import {asScale,errorMessage,errorName,finiteNumber,Project,Screen,TrackSettings,TRACK_COLORS,tips,uid,safeName,downloadBlob,EFFECT_NAMES,CHOIR_SPEC,GENRE_EQ,GENRE_REVERB,GENRE_ECHO,GENRE_COMP,GENRE_SAT,GENRE_LIMIT} from './lib';
+import {asScale,errorMessage,errorName,finiteNumber,Project,Screen,TrackSettings,TRACK_COLORS,tips,uid,safeName,downloadBlob,EFFECT_NAMES,CHOIR_SPEC,GENRE_EQ,GENRE_REVERB,GENRE_ECHO,GENRE_COMP,GENRE_SAT,GENRE_LIMIT,withSubFx,subFxDef,type SubFxKey} from './lib';
 
 export type ModalState={
  kind:'info'|'tip'|'confirm'|'prompt'|'actions';title:string;body?:string;confirmLabel?:string;danger?:boolean;
@@ -25,8 +25,7 @@ type PresetDef=import('./audio').PresetDef;
 function makeTrack(name:string,kind:Track['kind'],buffer:AudioBuffer,color:string,id=uid()):Track{
  const effects=kind==='beat'?beatEffects():defaultEffects();
  effects.pitch={...effects.pitch,strength:0};
- // Clean defaults: defaultEffects() already holds the light vocal chain; RECORDING_DEFAULTS sets the starting amounts (no stacked bass / heavy compression).
- if(kind==='vocal'){const d=RECORDING_DEFAULTS;effects.compressor={...effects.compressor,enabled:true,amount:d.compression};effects.reverb={...effects.reverb,enabled:true,amount:d.reverb};effects.echo={...effects.echo,enabled:true,amount:d.delay}}
+ // No effect is switched on for a new track: the user adds effects from the FX page and they appear in the dock then.
  return{id,name,kind,buffer,color,volume:kind==='vocal'?RECORDING_DEFAULTS.volume:1,pan:0,muted:false,solo:false,pitchSemitones:0,offsetMs:0,effects,createdAt:Date.now()};
 }
 const clone=<T,>(x:T):T=>JSON.parse(JSON.stringify(x));
@@ -189,7 +188,7 @@ export function useStudio(){
  },[engine]);
  const fxSig=useMemo(()=>project?JSON.stringify(project.tracks.map(t=>[t.id,t.effects,t.pitchSemitones,t.offsetMs,t.trimDb,t.plugins])):'',[project?.tracks]);
  // Structure: which effects are on, pitch and nudge. These restart the graph quickly.
- const structSig=useMemo(()=>project?JSON.stringify(project.tracks.map(t=>[t.id,t.pitchSemitones,t.offsetMs,Object.entries(t.plugins||{}).filter(([,v])=>(v||0)>0).map(([k])=>k),(t.sendReverb||0)>0,(t.sendEcho||0)>0,hasAutomation(t),(['pitch','compressor','eq','echo','reverb','bass','chorus','gate','deesser','saturation','limiter','stereo','highpass','flanger','phaser','tremolo','bitcrusher','autopan','ringmod','lofitape','vinyl','filtersweep','voice','exciter','transient','autowah','spring','parallel'] as EffectKey[]).filter(k=>t.effects[k]?.enabled)])):'',[project?.tracks]);
+ const structSig=useMemo(()=>project?JSON.stringify(project.tracks.map(t=>[t.id,t.pitchSemitones,t.offsetMs,Object.entries(t.plugins||{}).filter(([,v])=>(v||0)>0).map(([k])=>k),(t.sendReverb||0)>0,(t.sendEcho||0)>0,hasAutomation(t),(['pitch','compressor','eq','echo','reverb','bass','chorus','gate','deesser','saturation','limiter','stereo','highpass','flanger','phaser','tremolo','bitcrusher','autopan','ringRobot','ringBell','ringTremor','lofitape','vinyl','sweepLow','sweepBand','sweepTide','voiceHigh','voiceBaby','voiceBehind','exciter','transient','autowah','spring','parallel'] as EffectKey[]).filter(k=>t.effects[k]?.enabled)])):'',[project?.tracks]);
  const lastStruct=useRef(structSig);
  useEffect(()=>{
   // Structural changes rebuild the graph quickly. Slider drags wait until the user lets go, so playback is not interrupted mid-drag.
@@ -258,7 +257,7 @@ export function useStudio(){
  };
  const restoreTrackSettings=(s:TrackSettings)=>{
   if(!project?.tracks.some(t=>t.id===s.trackId)){notify('That track no longer exists. Save settings for its replacement first.');return}
-  updateTrack(s.trackId,t=>({...t,volume:s.volume,pan:s.pan,muted:s.muted,solo:s.solo,pitchSemitones:s.pitchSemitones,offsetMs:s.offsetMs,trimDb:s.trimDb,sendReverb:s.sendReverb,sendEcho:s.sendEcho,plugins:s.plugins?{...s.plugins}:undefined,effects:{...defaultEffects(),...clone(s.effects)}}));
+  updateTrack(s.trackId,t=>({...t,volume:s.volume,pan:s.pan,muted:s.muted,solo:s.solo,pitchSemitones:s.pitchSemitones,offsetMs:s.offsetMs,trimDb:s.trimDb,sendReverb:s.sendReverb,sendEcho:s.sendEcho,plugins:s.plugins?{...s.plugins}:undefined,effects:{...defaultEffects(),...migrateEffects(clone(s.effects))}}));
   notify(`${s.trackName} settings restored`);
  };
  const deleteSavedSettings=(id:string)=>updateProject(p=>({...p,savedSettings:(p.savedSettings||[]).filter(x=>x.id!==id)}));
@@ -575,9 +574,9 @@ export function useStudio(){
    for(const [i,t] of m.tracks.entries()){
     const clipDefs:ArchiveClip[]=Array.isArray(t.clips)?t.clips:([{audio:t.audio,offsetMs:t.offsetMs||0}]);
     const clips:AudioClip[]=[];
-    for(const c of clipDefs){const f=c.audio?zip.file(c.audio):null;if(!f)continue;const buffer=await engine.importAudio(await f.async('blob'));clips.push({id:c.id||uid(),buffer,offsetMs:Number(c.offsetMs)||0,volume:finiteNumber(c.volume)??1,pan:finiteNumber(c.pan)??0,pitchSemitones:Number(c.pitchSemitones)||0,effects:c.effects?{...defaultEffects(),...c.effects}:undefined})}
+    for(const c of clipDefs){const f=c.audio?zip.file(c.audio):null;if(!f)continue;const buffer=await engine.importAudio(await f.async('blob'));clips.push({id:c.id||uid(),buffer,offsetMs:Number(c.offsetMs)||0,volume:finiteNumber(c.volume)??1,pan:finiteNumber(c.pan)??0,pitchSemitones:Number(c.pitchSemitones)||0,effects:c.effects?{...defaultEffects(),...migrateEffects(c.effects)}:undefined})}
     if(!clips.length)continue;
-    tracks.push({id:t.id||uid(),name:String(t.name||`Track ${i+1}`),kind:t.kind==='beat'||t.kind==='choir'?t.kind:'vocal',color:t.color||TRACK_COLORS[i%TRACK_COLORS.length],buffer:clips[0].buffer,clips:Array.isArray(t.clips)?clips:undefined,volume:finiteNumber(t.volume)??1,pan:finiteNumber(t.pan)??0,muted:!!t.muted,solo:!!t.solo,pitchSemitones:t.pitchSemitones||0,offsetMs:clips[0].offsetMs,trimDb:clampOpt(t.trimDb,-24,12),sendReverb:clampOpt(t.sendReverb,0,100),sendEcho:clampOpt(t.sendEcho,0,100),plugins:cleanPlugins(t.plugins),automation:normalizeAutomation(t.automation),effects:{...defaultEffects(),...(t.effects||{})},createdAt:Date.now()});
+    tracks.push({id:t.id||uid(),name:String(t.name||`Track ${i+1}`),kind:t.kind==='beat'||t.kind==='choir'?t.kind:'vocal',color:t.color||TRACK_COLORS[i%TRACK_COLORS.length],buffer:clips[0].buffer,clips:Array.isArray(t.clips)?clips:undefined,volume:finiteNumber(t.volume)??1,pan:finiteNumber(t.pan)??0,muted:!!t.muted,solo:!!t.solo,pitchSemitones:t.pitchSemitones||0,offsetMs:clips[0].offsetMs,trimDb:clampOpt(t.trimDb,-24,12),sendReverb:clampOpt(t.sendReverb,0,100),sendEcho:clampOpt(t.sendEcho,0,100),plugins:cleanPlugins(t.plugins),automation:normalizeAutomation(t.automation),effects:{...defaultEffects(),...migrateEffects(t.effects)},createdAt:Date.now()});
    }
    const p:Project={id:uid(),name:String(m.name||'Imported project'),updated:Date.now(),tracks,savedSettings:Array.isArray(m.savedSettings)?m.savedSettings:[],musicalKey:m.musicalKey||'C',musicalScale:asScale(m.musicalScale)};
    setProject(p);setSelected(tracks[0]?.id||null);setScreen('studio');notify('Project restored');
@@ -731,6 +730,22 @@ export function useStudio(){
   const on={...defaultEffects()[key],enabled:true};
   updateTrack(track.id,t=>({...t,effects:{...t.effects,[key]:on},fxBase:t.fxBase?{...t.fxBase,[key]:on}:undefined,manualFx:addManual(t.manualFx,[key])}));
  };
+ /** Sets one sub-effect (Mud cut, Presence, Air, Reverb send, Echo send) to `value` 0..100. Works on the same fields as the Fine-tune sliders. */
+ const setSubFx=(key:SubFxKey,value:number,track:Track|null=currentTrack)=>{
+  if(!track)return;
+  updateTrack(track.id,t=>withSubFx(t,key,value));
+ };
+ /** Adds a sub-effect to the dock at its starting amount. */
+ const addSubFx=(key:SubFxKey,track:Track|null=currentTrack)=>{
+  if(!track)return;
+  setSubFx(key,subFxDef(key).start,track);
+ };
+ /** Switches sub-effects off (their values return to 0). */
+ const removeSubFx=(keys:SubFxKey[],track:Track|null=currentTrack)=>{
+  if(!track||!keys.length)return;
+  updateTrack(track.id,t=>keys.reduce((acc,k)=>withSubFx(acc,k,0),t));
+  notify(keys.length===1?'Effect removed':`${keys.length} effects removed`);
+ };
  const calibrateTiming=async()=>{
   if(engine.recording||engine.playing){notify('Stop playback first');return}
   notify('Calibrating: hold the phone near its speaker and stay quiet for about 4 seconds');
@@ -849,6 +864,6 @@ export function useStudio(){
  return{engine,user,authReady,authBusy,isPro,billing,signInGoogle,signOutGoogle,previewUrl,previewBlob,previewBuffer,haptics,toggleHaptics,exportBitDepth,setExportBitDepth,exportSampleRate,setExportSampleRate,exportFormat,setExportFormat,exportKbps,setExportKbps,exportBusy,m4aOk,stemBusy,exportStems,premiumUsage,previewMix,exportMix,shareMix,polishTrack,undoPolish,polishBusy,canShareFiles,discardPreview,projects,project,screen,setScreen,menu,setMenu,selected,setSelected,armedTrackId,setArmedTrackId,recording,playing,preparingCount,monitorOn,modal,setModal,toast,query,setQuery,effectTab,setEffectTab,
   showEffects,setShowEffects,previewTrackId,showChoir,setShowChoir,showSearch,setShowSearch,showTuneSettings,setShowTuneSettings,musicalKey,musicalScale,setMusicalKey,setMusicalScale,loaded,fileRef,currentTrack,notify,run,showLegal,
   newProject,openProject,goLibrary,renameProject,deleteProject,projectActions,saveTrackSettings,saveAllSettings,restoreTrackSettings,deleteSavedSettings,resetTrackSettings,resetAllTracks,
-  toggleRecord,addVoiceTrack,addLayer,armTrack,togglePlay,playFromStart,autoBalance,toggleMonitor,undo,redo,importFile,pickBeat,beatRef,exportProject,importProject,onFilePicked,setFx,updateTrack,updateProject,removeTrack,trackActions,previewTrack,mergeSelection,toggleMergeSelection,mergeSelectedTracks,trackClipboard,clipClipboard,copyClip,pasteClip,deleteClip,mergeClips,shiftClip,fadeClip,denoiseClip,pasteTrack,moveTrack,reorderTrack,applyPreset,addFxPreset,removeFxPreset,addEffect,removeEffects,calibrateTiming,autoPolish,applyAudioEdit,splitTrack,moveClip,trimTrack,makeChoir,autoTune,searchItems};
+  toggleRecord,addVoiceTrack,addLayer,armTrack,togglePlay,playFromStart,autoBalance,toggleMonitor,undo,redo,importFile,pickBeat,beatRef,exportProject,importProject,onFilePicked,setFx,updateTrack,updateProject,removeTrack,trackActions,previewTrack,mergeSelection,toggleMergeSelection,mergeSelectedTracks,trackClipboard,clipClipboard,copyClip,pasteClip,deleteClip,mergeClips,shiftClip,fadeClip,denoiseClip,pasteTrack,moveTrack,reorderTrack,applyPreset,addFxPreset,removeFxPreset,addEffect,removeEffects,setSubFx,addSubFx,removeSubFx,calibrateTiming,autoPolish,applyAudioEdit,splitTrack,moveClip,trimTrack,makeChoir,autoTune,searchItems};
 }
 export type Studio=ReturnType<typeof useStudio>;
