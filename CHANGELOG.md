@@ -1,0 +1,104 @@
+## Studio effects: easy tier (Dec 2026)
+
+Seven new effects, wired through the same shared graph builder as the existing rack, so live playback and WAV export match.
+
+- **Bitcrusher** (Lo-fi grit, Arcade 8-bit, Crunch): bit-depth quantiser with band-limiting either side. True sample-rate reduction needs an AudioWorklet and is not included.
+- **Auto-pan** (Smooth sweep, Fast flutter, Hard ping): LFO on a stereo panner; LFO is low-passed so Hard ping never clicks.
+- **Ring modulator** (Robot voice, Metallic bell, Slow tremor).
+- **Lo-fi tape** (Warm cassette, Worn VHS, Warped cassette): wow + flutter via a modulated delay, dull tape tone, hiss bed.
+- **Vinyl crackle** (Dusty record, Heavy crackle, Old 78): additive seeded crackle bed; dry voice is untouched.
+- **Filter sweep** (Low-pass sweep, Band-pass sweep, Slow tide): resonant filter swept by an LFO in cents.
+- **Voice character** (Super high, Baby voice, Behind you): Super high (+5..+19 st) and Baby voice (+3..+10 st) raise pitch by playback rate like Pitch Shift (new `voiceSemitones`, used by `trackRate`); Behind you is a darker, pre-delayed, roomy voice.
+
+Tests: `npm run test:effects` (mock-graph smoke test, `tests/test-new-effects.cjs`). Not yet run: `npm run typecheck`/`build` with dependencies installed, and listening checks on a device. None of the new effects are in the premium gate (`PREMIUM_EFFECTS`).
+
+## Haptics, app lifecycle, boundary fades, strict typing
+- `src/haptics.ts`: Capacitor Haptics in the app, Vibration API on the web. Used for record/play, mic clipping, export and preview results and long-press selection. Settings has a Haptic feedback on/off row.
+- `src/lifecycle.ts`: `watchAppState()` uses Capacitor `appStateChange` in the app (needs `npm install` for the new `@capacitor/app` dependency) and `visibilitychange` on the web, de-duplicated. Going to the background stops audio, finalises a take, syncs the transport UI and saves the project immediately.
+- Fades at every boundary: 4 ms ramps at every clip start, end and seek point (before the effects, so reverb/echo tails ring out), a 20 ms session fade on stop and seek instead of cutting sources, 4 ms ramps at both edges of native stems, and a short head/tail ramp on exported mixes and stems.
+- No `any` in `src`: typed worker replies, IndexedDB rows, archive manifest, `unknown` catches, wake lock via the DOM type. `npm run check:any` enforces it and runs in `build:strict`.
+
+## Stem export + channel-strip controls
+- Export: sample-rate selector (44.1 / 48 kHz) and "Save stems (ZIP)": one WAV per audible track, same length, post-fader and pre-master-bus, plus `stems.json`. A stem that exceeds full scale is written as 32-bit float instead of being clipped. `engine.renderStems()` shares `wireTrack()` with `renderMix()`.
+- Per-track input trim (-24..+12 dB, before the effects chain) and reverb / echo sends (post-fader, shared buses; included in mix and stem exports). Sends play through Web Audio, so sessions that use them bypass the native Oboe mixer.
+- Parametric EQ (4 bands: gain, frequency, Q) as an EQ mode; reverb shape overrides (decay, pre-delay, damping). All stored in the project, saved settings and `.dfox` archives.
+
+## Metering suite (studio-grade phase 2)
+- New `src/metering.ts` (pure maths, unit-tested): IEC-style digital peak ballistics (instant attack, 20 dB / 1.7 s fall, 1.5 s peak hold), VU-style RMS (300 ms), latching clip indicator, stereo phase correlation (-1..+1), momentary (400 ms) and short-term (3 s) BS.1770 loudness, log-spaced spectrum bars and 7-band tonal balance.
+- New `src/meterTap.ts`: taps the post-limiter master output (ChannelSplitter -> L/R AnalyserNodes, plus K-weighting BiquadFilterNodes -> AnalyserNodes for LUFS). The spectrum is Meyda's amplitudeSpectrum (AnalyserNode FFT fallback). It is wired into the graph only while the panel is open, so a closed panel costs nothing. Falls back to the native engine's peak when Oboe owns playback.
+- New `components/Meters.tsx`: one canvas drawn from its own requestAnimationFrame loop reading `engine.meter.state`; no React state, no re-renders. Peak + RMS bars with hold, clip LEDs (tap to reset), phase meter, limiter gain reduction, LUFS M / S, spectrum, tonal balance. Low-end devices draw at half rate with a slower spectrum.
+- Studio top bar: new "Level meters" button (Activity icon), state remembered in localStorage.
+- `npm run test:dsp` now runs the limiter, master-render and metering tests.
+
+## Master bus (studio-grade phase 1)
+- New `src/masterBus.ts`: Master Mix -> layer trim -> Glue Compressor (2:1, 30 ms attack, level-neutral) -> Master EQ (20 Hz subsonic HPF + low shelf / mid bell / high shelf, +/-9 dB, zipper-free) -> look-ahead true-peak limiter. `engine.setMasterEq()` drives the EQ.
+- New `public/dfox-limiter.worklet.js`: AudioWorklet brickwall limiter, 3 ms look-ahead, 4x Catmull-Rom inter-sample peak detection, stereo-linked, program-dependent release, ceiling -1 dBTP default. Reports gain reduction / peaks to `engine.masterBus.grDb` in batched MessagePort updates (no React state). A DynamicsCompressor stands in until it loads and takes over again if the processor errors.
+- Export now uses the same graph (master fader, layer trim, glue, EQ) and then the same worklet in an offline pass. `src/masterRender.ts` iterates makeup gain against the BS.1770 measurement (max +12 dB, up to 3 passes), then guards the final true peak. `engine.lastMaster` holds LUFS / dBTP / gain; the preview toast shows them. JS limiter fallback if offline worklets are unavailable.
+- Calibration clicks now play through the master bus so the measured round trip includes the limiter look-ahead.
+- Service worker v6 pre-caches both worklets. Tests: `npm run test:dsp` (limiter) and tests/test-master-render.cjs.
+
+## Compact timeline
+- No gap between track labels and clips: the white line starts at the left edge and eases to the middle during play/record, then the tracks scroll under it. Tap the ruler to place the line.
+- Removed the Add voice track row (still in the track menu, and new takes add a track automatically).
+- Shorter track rows.
+
+- Gap fix: clips can be snapped to the label with 'Snap to start' (clip menu / track actions, beats included); dragging within 0.25s of the start snaps to 0.
+- Toolbar: new 'Play from beginning' button (skip-back icon) restarts playback from 0:00.
+- Toolbar: new Auto Balance button (sparkles). Detects the beat's key, auto-tunes vocals to it, sets tone (EQ/de-esser/compressor) from the voice's brightness, and levels vocal, choir and instrumental so the voice sits clearly on top. One Undo reverts it.
+- Mic repair on every take (any device): rebuilds clipped/distorted peaks, removes DC + rumble, adds bass body (more on thin phone mics), tames harsh 3 kHz; warns when the mic is clipping. Bass boost now on by default for voices (Warmth, 42) and set on recorded / Auto Balanced vocals.
+- Android compatibility / smooth audio: device-tier detection (perf.ts) → bigger audio buffers + start margin and a lighter LIVE effect chain on weaker phones (export stays full quality); screen wake-lock + audio auto-resume while playing/recording; waveform canvas capped so long clips no longer lag or blank; UI updates throttled on low-end; build targets older Android WebViews (Chrome 70+). Override: localStorage 'dfox.perf' = high|mid|low.
+- Playhead (white line): drag the knob/line anywhere, tap the ruler or an empty spot in a track lane to place it. It stays where you put it during play/record (tracks scroll under it). Zoom keeps it in place.
+- Deploy safety: 'npm run build' no longer blocked by type errors (use build:strict to typecheck); Settings shows the build time; service worker v3 reloads automatically on a new deploy.
+
+## Auto Balance uses the smooth chain; manual edits win
+- Auto Balance applies the Smooth Afrobeats chain in order: clean (high-pass 80 Hz, gate), tune (note correction at 35% blend), compress, sweeten (EQ, de-esser, saturation), space (reverb 22%, echo 8%, stereo 15%).
+- Any effect you change by hand (its panel, the card, add, remove, or a preset) is recorded and skipped by Auto Balance from then on.
+- Brightness-based EQ and de-essing still adjust slightly around the chain values.
+- src/autoChain.ts also holds Smooth R&B / Gospel and Smooth Rap / Drill for later selection. Afrobeats is the default.
+- Not included: the notes' Voloco settings, the double-vocal trick, and separate low/mid/high EQ (the app has one EQ amount with preset shapes).
+
+## MP3 / M4A export
+- New `src/compressedExport.ts`. MP3 uses lamejs (`@breezystack/lamejs`, new dependency: run `npm install`), encoded in 1152x24-sample slices that yield to the UI. M4A uses WebCodecs `AudioEncoder` (AAC-LC) plus a dependency-free MP4 muxer (`muxM4a`, moov-first so files stream). M4A is offered only where the device/WebView can encode AAC; otherwise the option is disabled.
+- Preview screen: Format (WAV / MP3 / M4A) and Bitrate (128-320 kbps) selectors; WAV keeps bit depth. Both compressed formats encode the already-mastered preview buffer (-14 LUFS, -1 dBTP), same Pro gate as WAV.
+- `muxM4a` was verified with ffprobe/ffmpeg decode. MP3 and WebCodecs AAC paths need an on-device test (no npm registry access here).
+
+## Parameter automation (volume + pan)
+- New `src/automation.ts` (pure, unit-tested: `npm run test:automation`): per-track lanes of time/value points, linear between points, held before the first and after the last. A lane with points replaces that parameter's static fader; clip-level volume/pan still apply on top.
+- Live playback schedules lanes on the clip gain / panner (`scheduleLane`, sample-accurate, restart-free). Editing points while playing reschedules from the playhead without a gap; clearing a lane hands control back to the fader without a jump. Offline renders (WAV / MP3 / M4A mix, stems) use the same scheduling, so exports match playback.
+- Like sends, automation plays through Web Audio, not the native Oboe mixer (the native stems carry one static gain/pan each). Adding the first lane while native playback is running swaps to Web Audio seamlessly.
+- Editor: FX page > Fine-tune effects > Automation (`components/Automation.tsx`). Tap to add a point, drag to move, select + Point to delete, Clear to remove the lane. One undo step per edit.
+- Saved in the project (IndexedDB) and in `.dfox` archives (`automation` per track). Reset track clears it. Combining tracks is blocked while they have automation (it would be lost); combining clips on one track leaves the lane in place.
+- Not included yet: recording fader moves live (Write/Touch mode), effect-amount lanes, per-clip lanes.
+
+## Interface polish (capsule controls)
+- `styles.css`: new "Professional polish layer" appended at the end (styling only, no markup or layout changes beyond the export selects).
+- Capsule buttons everywhere (`.btn`, small and large sizes), solid blue primary with white text (AA contrast), working hover, disabled and keyboard-focus states. Icon buttons are circles.
+- FX tabs, chips and the tools rail are capsules with a filled-blue selected state; the automation Volume/Pan switch is a segmented capsule.
+- The bottom dock is a floating capsule rail; search box, text input, selects (custom chevron) and toasts are capsules.
+- Removed leftover purple (export preview card, Pro page, premium list, old hover colour) so one blue accent is used throughout. Softer cards, sheets and shadows, translucent top bar, larger slider thumbs, `prefers-reduced-motion` support.
+- Fixed: the export format/bit-depth/bitrate selects were being laid out as a flex row by an older `.premium-usage>div` rule; they are now a clean two-column grid.
+
+## Pro billing: daily plan, naira prices, enforced expiry
+- New Daily plan ($0.50 / 24 h). Every price (menu card, Pro page) shows its naira equivalent; rate comes from the server (`usdNgnRate`) or `VITE_USD_NGN_RATE`.
+- `src/billing.ts`: server-verified entitlement with expiry, clock-rollback guard, offline grace only inside the paid period, auto-lock at period end, re-check on focus and before each export. Previously `isPro` was never set to true.
+- Pro page shows active plan, time left, and "Extend". See `BILLING-SERVER.md` for the endpoints the backend must provide.
+
+## Native features and gestures
+- `src/nativeFeatures.ts`: Android hardware back button / browser back closes the top-most layer (modal, search, menu, panels) then steps back through screens; at the library, press back twice to exit.
+- Left-edge swipe goes back (opens the menu on the library); swipe left closes the menu. Ignored on sliders and while a take is recording or playing.
+- Status bar styled for the dark UI. "Share mix" on the preview screen uses the native share sheet (same Pro gate as saving).
+
+## Vocal tone plugins connected
+- Mud cut, Presence and Air (`src/plugins.ts`) are now part of every track's chain (live, preview/stems, WAV/MP3/M4A export), applied before the effects chain. Amounts are 0 = off, each limited to about 3 dB.
+- New "Vocal tone" sliders in FX > Fine-tune. Settings are saved with the project, with saved track settings, reset with "Reset track", and included in `.dfox` archives (imports are sanitised).
+
+## Vocal Polish button
+- FX page > Vocal Polish (Light / Balanced / Strong, Re-polish, Undo). Runs the existing `vocalPro.ts` chain (clean between phrases, parallel compression, level lift, stereo width, soft ceiling) on the selected vocal track's clips.
+- Non-destructive within the session: re-polishing starts from the pre-polish take (no stacking); Undo restores it. Auto Tune re-applies the polish after re-tuning. After a reload the polish is baked into the saved take (undo is unavailable then).
+
+## Tighter track layout
+- The beat track no longer sticks to the bottom of the timeline: it sits right under the last voice layer. Track rows are shorter (66 px) so more layers fit on screen.
+
+## Record into any layer
+- Tap a layer's label to arm it (red edge and "Armed" status); tap again to disarm. Add layer still creates and arms a new empty layer. Beat tracks cannot be armed.
+- Recording into an armed layer that already has a take replaces that take and keeps the layer's name, colour, level, pan and effects. The old take does not play back during the recording, so it cannot bleed into the mic. Undo restores it.
