@@ -1,0 +1,1 @@
+const mk=()=>new Proxy(function(){},{get:(t,k)=>k==='then'||k==='__esModule'?undefined:mk(),apply:()=>mk()});const base={Capacitor:{isNativePlatform:()=>false,getPlatform:()=>'web',isPluginAvailable:()=>false},App:{addListener:()=>Promise.resolve({remove(){}})}};module.exports=new Proxy(base,{get:(t,k)=>k in t?t[k]:(k==='then'||k==='__esModule'?undefined:mk())});
