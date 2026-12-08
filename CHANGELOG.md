@@ -102,3 +102,12 @@ Tests: `npm run test:effects` (mock-graph smoke test, `tests/test-new-effects.cj
 ## Record into any layer
 - Tap a layer's label to arm it (red edge and "Armed" status); tap again to disarm. Add layer still creates and arms a new empty layer. Beat tracks cannot be armed.
 - Recording into an armed layer that already has a take replaces that take and keeps the layer's name, colour, level, pan and effects. The old take does not play back during the recording, so it cannot bleed into the mic. Undo restores it.
+
+## Sub-effects in the dock
+- Mud cut, Presence, Air (Vocal tone) and Reverb send / Echo send are now individual effects: each has its own entry in the dock + picker, its own dock icon and its own slider.
+- They use the existing `track.plugins` and `track.sendReverb/sendEcho` fields, so the Fine-tune sliders stay in sync and saved projects need no migration. A sub-effect is on while its value is above 0.
+- Code: `SUB_FX` registry and `withSubFx` helpers in `src/lib.ts`; `setSubFx/addSubFx/removeSubFx` in `src/useStudio.ts`; picker section, `SubFxPanel` and dock wiring in `src/screens/Studio.tsx`.
+
+## Voice / Ring mod / Filter sweep split
+- Voice character, Ring modulator and Filter sweep each held three different effects behind one slider. They are now nine separate effects (Super high, Baby voice, Behind you; Robot voice, Metallic bell, Slow tremor; Low-pass, Band-pass, Slow tide sweeps). Each has its own switch and slider, shows in the + picker and the dock, and several can run together.
+- Projects saved with the old `voice`, `ringmod` or `filtersweep` keys are moved onto the matching new effect when loaded or imported (`migrateEffects` in `src/audio.ts`).
