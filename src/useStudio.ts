@@ -481,18 +481,18 @@ export function useStudio(){
  };
 
  // ---------- mixer card (Live + per-layer levels) ----------
- const setLiveDb=(db:number)=>{const v=Math.max(-24,Math.min(12,db));setLiveDbState(v);engine.setMonitorDb(v)};
+ const setLiveDb=(db:number)=>{const v=Math.max(-24,Math.min(9,db));setLiveDbState(v);engine.setMonitorDb(v)};
  /** Call once when a fader drag starts so the whole drag is a single Undo step. */
  const beginMixGesture=()=>{if(!project)return;undoStack.current=[...undoStack.current.slice(-39),project];redoStack.current=[]};
  /** Fader moves are live edits: no Undo entry per tick (see beginMixGesture). */
- const setTrackVolume=(id:string,volume:number)=>setProject(p=>p?{...p,updated:Date.now(),tracks:p.tracks.map(t=>t.id===id?{...t,volume:Math.max(0,Math.min(2,volume))}:t)}:p);
+ const setTrackVolume=(id:string,volume:number)=>setProject(p=>p?{...p,updated:Date.now(),tracks:p.tracks.map(t=>t.id===id?{...t,volume:Math.max(0,Math.min(4,volume))}:t)}:p);
  /** Level-matches every layer: vocals to a common loudness, choirs a little under, beats under the vocals. */
  const autoMixLevels=()=>{
   if(!project)return;
   const rmsOf=(t:Track)=>{let sum=0,n=0;for(const c of trackClips(t)){const d=c.buffer.getChannelData(0),step=Math.max(1,Math.floor(d.length/40000)),g=c.volume??1;for(let i=0;i<d.length;i+=step){sum+=d[i]*d[i]*g*g;n++}}return Math.sqrt(sum/Math.max(1,n))};
-  const T=.13,offset:Record<Track['kind'],number>={vocal:1,choir:.7,beat:.6};
+  const T=.18,offset:Record<Track['kind'],number>={vocal:1,choir:.7,beat:.6};
   const patches=new Map<string,number>();
-  for(const t of project.tracks){if(isEmptyTrack(t))continue;const r=rmsOf(t);if(r<1e-4)continue;patches.set(t.id,Math.max(.1,Math.min(1.2,T*offset[t.kind]/r)))}
+  for(const t of project.tracks){if(isEmptyTrack(t))continue;const r=rmsOf(t);if(r<1e-4)continue;patches.set(t.id,Math.max(.1,Math.min(3,T*offset[t.kind]/r)))}
   if(!patches.size){notify('Record or add a track first');return}
   beginMixGesture();
   setProject(p=>p?{...p,updated:Date.now(),tracks:p.tracks.map(t=>patches.has(t.id)?{...t,volume:patches.get(t.id)!}:t)}:p);

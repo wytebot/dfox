@@ -227,9 +227,9 @@ export default function Studio({s}:{s:StudioState}){
 
 const dbOf=(v:number)=>v<=.001?-Infinity:20*Math.log10(v);
 const fmtDb=(db:number)=>db===-Infinity?'-∞ dB':`${db>0?'+':''}${db.toFixed(1)} dB`;
-/** Fader law: slider 0..100 maps to -∞ … +6 dB (0 dB at 87). Track volume 1 = 0 dB. */
-const volToPos=(v:number)=>{const db=dbOf(v);return db===-Infinity?0:Math.max(0,Math.min(100,87+db*(db<0?2.2:2.17)))};
-const posToVol=(pos:number)=>{if(pos<=0)return 0;const db=pos<87?(pos-87)/2.2:(pos-87)/2.17;return Math.pow(10,db/20)};
+/** Fader law: slider 0..100 maps to -∞ … +12 dB (0 dB at 78). Track volume 1 = 0 dB. */
+const volToPos=(v:number)=>{const db=dbOf(v);return db===-Infinity?0:Math.max(0,Math.min(100,78+db*(db<0?2.2:1.83)))};
+const posToVol=(pos:number)=>{if(pos<=0)return 0;const db=pos<78?(pos-78)/2.2:(pos-78)/1.83;return Math.pow(10,db/20)};
 
 /** Popup mixer: a Live (input monitor) fader plus one fader per recorded layer. New layers appear here automatically. */
 function MixerCard({s,onClose}:{s:StudioState;onClose:()=>void}){
@@ -242,13 +242,13 @@ function MixerCard({s,onClose}:{s:StudioState;onClose:()=>void}){
  },[onClose]);
  const layers=(s.project?.tracks||[]).filter(t=>!isEmptyTrack(t));
  const ordered=[...layers.filter(t=>t.kind!=='beat'),...layers.filter(t=>t.kind==='beat')];
- const liveFill=((s.liveDb+24)/36)*100,livePos=liveFill;
+ const liveFill=((s.liveDb+24)/33)*100,livePos=liveFill;
  return <div className="mixer-card" ref={ref} role="dialog" aria-label="Mixer">
   <div className="mixer-auto"><Wand2 size={20}/><div><b>Auto Mix</b><small>Balance levels across all tracks</small></div><button type="button" className="btn" disabled={layers.length<1} onClick={s.autoMixLevels}>Apply</button></div>
   <div className="mixer-rows">
    <div className={`mixer-row ${s.recording||s.monitorOn?'':'idle'}`}><span className="mixer-ico"><Mic2 size={20}/></span>
     <div className="mixer-body"><div className="mixer-head"><span>Live</span><output>{fmtDb(s.liveDb)}</output></div>
-     <input type="range" aria-label="Live volume" min={-24} max={12} step={.5} value={s.liveDb} style={{'--lo':'0%','--hi':`${livePos}%`} as CSSProperties} onChange={e=>s.setLiveDb(Number(e.target.value))} onDoubleClick={()=>s.setLiveDb(0)}/>
+     <input type="range" aria-label="Live volume" min={-24} max={9} step={.5} value={s.liveDb} style={{'--lo':'0%','--hi':`${livePos}%`} as CSSProperties} onChange={e=>s.setLiveDb(Number(e.target.value))} onDoubleClick={()=>s.setLiveDb(0)}/>
      {!s.monitorOn&&!s.recording&&<small className="mixer-note">Turn on Monitor (headphones) to hear Live</small>}</div></div>
    {ordered.map(t=>{
     const auto=!!laneOf(t,'volume'),pos=volToPos(t.volume);
@@ -378,7 +378,7 @@ export function FxPage({s}:{s:StudioState}){
    <FxPresetPicker s={s} track={t}/>
    <details className="fx-advanced"><summary>Fine-tune effects</summary>
    <div className="card">
-    <Control label="Volume" value={Math.round(t.volume*100)} max={200} onChange={v=>s.updateTrack(t.id,x=>({...x,volume:v/100}))}/>
+    <Control label="Volume" value={Math.round(t.volume*100)} max={400} onChange={v=>s.updateTrack(t.id,x=>({...x,volume:v/100}))}/>
     <Control label="Pan" value={Math.round(t.pan*100)} min={-100} max={100} format={panFmt} onChange={v=>s.updateTrack(t.id,x=>({...x,pan:v/100}))}/>
     <Control label="Nudge (timing)" value={Math.round(t.offsetMs||0)} min={NUDGE_MIN} max={NUDGE_MAX} step={10} format={nudgeFmt} onChange={v=>s.updateTrack(t.id,x=>({...x,offsetMs:v}))}/>
     <Control label="Input trim" value={t.trimDb||0} min={-24} max={12} step={.5} format={dbFmt} onChange={v=>s.updateTrack(t.id,x=>({...x,trimDb:v}))}/>

@@ -254,7 +254,7 @@ function tapSends(ctx:BaseAudioContext,from:AudioNode,t:Pick<Track,'sendReverb'|
  from.connect(sr);sr.connect(sends.rev);from.connect(se);se.connect(sends.echo);return{sr,se};
 }
 /** Master fader before the master bus; shared by the live graph and renderMix so they stay level-matched. */
-const MASTER_FADER=.82;
+const MASTER_FADER=1;
 const mixTrim=(n:number)=>1/Math.sqrt(Math.max(1,(n+1)/2));
 export function connectTrackEffects(ctx:BaseAudioContext,source:AudioNode,fx:Record<EffectKey,EffectState>,when=0,stoppables:AudioScheduledSourceNode[]=[],plugins?:PluginSettings,onLiveReverb?:(tap:GainNode)=>void){
  // Vocal tone plugins sit first: clean the boxiness, then lift presence/air before dynamics and space.
@@ -274,7 +274,18 @@ export function connectTrackEffects(ctx:BaseAudioContext,source:AudioNode,fx:Rec
   else ch=series(ctx,(EQ_SPEC[p]||EQ_SPEC['Vocal clarity']).map(([t,f,q,g])=>bq(ctx,t,f,q,clamp(g*k,-12,12))));
   add('eq',ch.input,ch.output)}
  // ---- Bass: low shelf for weight plus a low-mid body bump ----
- if(fx.bass.enabled){const p=fx.bass.preset,a=clamp(fx.bass.amount/100,0,1),g=18*a;const ch=p==='Massive deep'?series(ctx,[bq(ctx,'lowshelf',78,.72,Math.min(g*1.05,16)),bq(ctx,'peaking',52,1.05,Math.min(g*.48,8)),bq(ctx,'peaking',175,.9,Math.min(g*.22,4)),bq(ctx,'peaking',310,1.1,-Math.min(g*.2,3.5))]):p==='Deep bass'?series(ctx,[bq(ctx,'lowshelf',68,.72,g*.9),bq(ctx,'peaking',58,1,g*.38)]):p==='Bass lift'?series(ctx,[bq(ctx,'lowshelf',95,.72,g*.78),bq(ctx,'peaking',145,.9,g*.32)]):series(ctx,[bq(ctx,'lowshelf',120,.72,g*.72),bq(ctx,'peaking',210,.8,g*.25)]);add('bass',ch.input,ch.output)}
+ if(fx.bass.enabled){const p=fx.bass.preset,a=clamp(fx.bass.amount/100,0,1),g=26*Math.pow(a,.8);const ch=p==='Massive deep'?series(ctx,[bq(ctx,'lowshelf',80,.72,Math.min(g*1.1,22)),bq(ctx,'peaking',52,1.05,Math.min(g*.55,11)),bq(ctx,'peaking',180,.9,Math.min(g*.32,7)),bq(ctx,'peaking',310,1.1,-Math.min(g*.2,3.5))]):p==='Deep bass'?series(ctx,[bq(ctx,'lowshelf',80,.72,g*1.05),bq(ctx,'peaking',58,1,g*.45),bq(ctx,'peaking',150,.9,g*.22)]):p==='Bass lift'?series(ctx,[bq(ctx,'lowshelf',110,.72,g*.95),bq(ctx,'peaking',165,.9,g*.45)]):series(ctx,[bq(ctx,'lowshelf',150,.72,g*.9),bq(ctx,'peaking',230,.8,g*.4)]);
+  // Bass harmonics: low voice energy is saturated so its 2nd/3rd harmonics land at 200-700 Hz, where phone speakers and earbuds can play them.
+  // The ear fills in the missing low note, so the bass is *heard* on small speakers, not only measured. Scales with the amount and preset.
+  const hv=a*(p==='Massive deep'?1:p==='Deep bass'?.9:p==='Bass lift'?.7:.5),inp=ctx.createGain(),out=ctx.createGain();
+  inp.connect(ch.input);ch.output.connect(out);
+  if(hv>.02){
+   const lo=bq(ctx,'lowpass',210,.707),pre=ctx.createGain(),sh=ctx.createWaveShaper(),hp=bq(ctx,'highpass',170,.707),lp=bq(ctx,'lowpass',850,.707),hg=ctx.createGain();
+   const curve=new Float32Array(1024);for(let i=0;i<1024;i++){const x=i/511.5-1;curve[i]=Math.tanh(3*x)/Math.tanh(3)}
+   pre.gain.value=3;sh.curve=curve;sh.oversample='none';hg.gain.value=.55*hv;
+   inp.connect(lo);lo.connect(pre);pre.connect(sh);sh.connect(hp);hp.connect(lp);lp.connect(hg);hg.connect(out);
+  }
+  add('bass',inp,out)}
  // ---- De-esser: split-band (Linkwitz-Riley) so only the sibilant band is compressed, and only when it spikes ----
  if(fx.deesser.enabled){
   const p=fx.deesser.preset,fc=p==='Air control'?9000:p==='Strong S control'?5400:6500,a=fx.deesser.amount;
@@ -533,9 +544,9 @@ export class AudioStudio{
   source.connect(hp1);hp1.connect(hp2);hp2.connect(lp);
   return {out:lp as AudioNode,nodes:[hp1,hp2,lp] as AudioNode[]};
  }
- /** Live (input monitor) level; 0 dB = the default .18 gain. Applies at once if monitoring is running. */
- monitorLevel=.18;
- setMonitorDb(db:number){this.monitorLevel=.18*Math.pow(10,db/20);if(this.monitorGain)this.monitorGain.gain.setTargetAtTime(this.monitorLevel,this.ctx.currentTime,.02)}
+ /** Live (input monitor) level; 0 dB = the default .6 gain. Applies at once if monitoring is running. */
+ monitorLevel=.6;
+ setMonitorDb(db:number){this.monitorLevel=.6*Math.pow(10,db/20);if(this.monitorGain)this.monitorGain.gain.setTargetAtTime(this.monitorLevel,this.ctx.currentTime,.02)}
  async setMonitor(enabled:boolean,fx:Record<EffectKey,EffectState>=defaultEffects()){
   if(enabled){
    const stream=await this.requestMic();
