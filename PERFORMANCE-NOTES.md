@@ -24,3 +24,11 @@
   reverb through the existing send bus would cut convolution cost roughly to one per session.
 - Profile on a physical device with chrome://inspect (Performance tab during playback and during an
   edit) before and after these changes. Compare frame times and the `prepare()` duration.
+
+
+## Adaptive audio buffering (2026-12-08)
+
+- Web Audio now requests the `balanced` latency hint, prioritizing fewer playback dropouts over minimum latency. Browser implementations may ignore this hint.
+- Android's Oboe output path starts with at least two hardware bursts and grows its buffer by one burst after an underrun, throttled to one adjustment per 350 ms and capped at device capacity. The updated size is retained across stream restarts.
+- Buffering cannot guarantee glitch-free audio on every device: CPU overload, thermal throttling, background suspension, driver behavior, and effect-chain cost can still cause dropouts. Larger buffers also increase monitoring latency.
+- Live mic monitoring remains subject to device/browser input latency; test with headphones and on target devices.
