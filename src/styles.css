@@ -899,3 +899,5 @@ input[type=range]:focus-visible::-webkit-slider-thumb{box-shadow:var(--ring)}
 .mixer-note{display:block;font-size:12px;color:#777;margin-top:2px}
 .mixer-empty{padding:10px 16px 4px;font-size:13px;color:var(--text-2)}
 .mixer-row input[type=range]:disabled{opacity:.4}
+
+.fx-empty-hint{align-self:center;margin-left:10px;font-size:12px;color:var(--text-2);white-space:nowrap}

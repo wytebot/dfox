@@ -12,12 +12,12 @@ function Bar({title,s}:{title:string;s:Studio}){
 export function Presets({s}:{s:Studio}){
  return <main className="page">
   <header className="topbar"><IconButton label="Back" onClick={()=>s.setScreen(s.project?'studio':'library')}><ArrowLeft/></IconButton><b className="bar-title">Vocal presets</b><IconButton label="Open menu" onClick={()=>s.setMenu(true)}><Menu/></IconButton></header>
-  <section className="page-title col"><span className="eyebrow">Production starting points</span><h1>Find your sound</h1><p>{s.currentTrack?`Presets apply to “${s.currentTrack.name}”.`:'Open a project and select a track to apply a preset.'}</p></section>
+  <section className="page-title col"><span className="eyebrow">Production starting points</span><h1>Find your sound</h1><p>{s.currentTrack&&s.currentTrack.kind!=='beat'?`Presets apply to “${s.currentTrack.name}”.`:'Presets apply to your voice. No recording needed: they set up an empty voice track you can try live.'}</p></section>
   <div className="preset-grid">{presets.map((p,i)=>
    <article className="preset-card" key={p.name} style={{backgroundImage:`linear-gradient(90deg,rgba(10,11,16,.94) 0%,rgba(10,11,16,.78) 55%,rgba(10,11,16,.35) 100%),url(${presetImage(p.name)}),url(/images/studio-${PRESET_ART[i%PRESET_ART.length]}.webp)`}}>
     <span className="chip">{p.genre}</span><b>{p.name}</b><small>{p.desc}</small>
     <div className="row gap-8">
-     <button type="button" className="btn primary sm" onClick={()=>s.run('preset',()=>{if(s.currentTrack){s.applyPreset(p);s.setScreen('fx')}else s.notify('Open a project and select a track first')})}>Apply <ChevronRight size={14}/></button>
+     <button type="button" className="btn primary sm" onClick={()=>s.run('preset',()=>{const vt=s.ensureVoiceTrack();if(vt){s.applyPreset(p,vt);s.setScreen('fx')}else s.notify('Open a project first')})}>Apply <ChevronRight size={14}/></button>
      <button type="button" className="btn glass sm" onClick={()=>{if(!s.currentTrack){s.notify('Open a project and select a track first');return}s.resetTrackSettings(s.currentTrack.id);s.notify('Track returned to default settings')}}><RotateCcw size={13}/> Reset track</button>
     </div>
    </article>)}</div>

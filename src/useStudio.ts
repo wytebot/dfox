@@ -176,7 +176,8 @@ export function useStudio(){
   return()=>window.clearTimeout(id);
  },[engine,project?.tracks]);
  useEffect(()=>{engine.updateLive(project?.tracks||[])},[engine,project?.tracks]);
- useEffect(()=>{if(monitorOn&&currentTrack)void engine.setMonitor(true,currentTrack.effects).catch(()=>{});},[engine,monitorOn,currentTrack?.id,currentTrack?.effects]);
+ const monitorTrack=currentTrack&&currentTrack.kind!=='beat'?currentTrack:project?.tracks.find(t=>t.id===armedTrackId&&t.kind!=='beat')||null;
+ useEffect(()=>{if(monitorOn&&monitorTrack)void engine.setMonitor(true,monitorTrack.effects).catch(()=>{});},[engine,monitorOn,monitorTrack?.id,monitorTrack?.effects]);
  // App went to the background (the engine already stopped playback/recording): sync the transport UI and save right away,
  // because the autosave timer may never fire once Android freezes the WebView.
  const projectRef=useRef<Project|null>(null);projectRef.current=project;
@@ -382,6 +383,20 @@ export function useStudio(){
   updateProject(p=>({...p,tracks:[t,...p.tracks]}));setSelected(t.id);setArmedTrackId(t.id);notify(`Layer ${n} added · press record to sing on it`);
  };
  /** Tap a layer's label: arm it so the next recording goes into it (replacing what it holds). Tap again to disarm. */
+/** Effects live on a track, so trying them before recording needs one. Returns the voice track to work on: the selected
+  * vocal/choir, else the armed one, else an empty one, else a fresh empty armed "Voice n" (the take lands in it later with the effects kept). */
+ const ensureVoiceTrack=():Track|null=>{
+  if(!project)return null;
+  if(currentTrack&&currentTrack.kind!=='beat')return currentTrack;
+  const armed=project.tracks.find(t=>t.id===armedTrackId&&t.kind!=='beat');
+  if(armed){setSelected(armed.id);return armed}
+  const empty=project.tracks.find(t=>t.kind==='vocal'&&isEmptyTrack(t));
+  if(empty){setSelected(empty.id);setArmedTrackId(empty.id);return empty}
+  const n=project.tracks.filter(t=>t.kind==='vocal').length+1;
+  const t=makeTrack(`Voice ${n}`,'vocal',engine.ctx.createBuffer(1,1,engine.ctx.sampleRate),TRACK_COLORS[(n-1)%TRACK_COLORS.length]);
+  updateProject(p=>({...p,tracks:[t,...p.tracks]}));setSelected(t.id);setArmedTrackId(t.id);
+  return t;
+ };
  const armTrack=(t:Track)=>{
   if(recording||engine.recording)return;
   if(t.kind==='beat'){setSelected(t.id);return}
@@ -460,7 +475,8 @@ export function useStudio(){
  };
  const toggleMonitor=async()=>{
   const next=!monitorOn;setMonitorOn(next);
-  try{await engine.setMonitor(next,currentTrack?.effects);notify(next?'Input monitoring on. Use headphones to prevent feedback.':'Input monitoring off')}
+  const vt=next?ensureVoiceTrack():null;
+  try{await engine.setMonitor(next,vt?.effects??monitorTrack?.effects);notify(next?'Input monitoring on. Use headphones to prevent feedback.':'Input monitoring off')}
   catch{setMonitorOn(!next);notify('Microphone permission is required for monitoring')}
  };
 
@@ -469,7 +485,7 @@ export function useStudio(){
  /** Call once when a fader drag starts so the whole drag is a single Undo step. */
  const beginMixGesture=()=>{if(!project)return;undoStack.current=[...undoStack.current.slice(-39),project];redoStack.current=[]};
  /** Fader moves are live edits: no Undo entry per tick (see beginMixGesture). */
- const setTrackVolume=(id:string,volume:number)=>setProject(p=>p?{...p,updated:Date.now(),tracks:p.tracks.map(t=>t.id===id?{...t,volume:Math.max(0,Math.min(1.5,volume))}:t)}:p);
+ const setTrackVolume=(id:string,volume:number)=>setProject(p=>p?{...p,updated:Date.now(),tracks:p.tracks.map(t=>t.id===id?{...t,volume:Math.max(0,Math.min(2,volume))}:t)}:p);
  /** Level-matches every layer: vocals to a common loudness, choirs a little under, beats under the vocals. */
  const autoMixLevels=()=>{
   if(!project)return;
@@ -876,7 +892,7 @@ export function useStudio(){
  // ---------- search ----------
  const searchItems:SearchItem[]=[
   ...presets.map(p=>({type:'Preset' as const,name:p.name,detail:`${p.genre} · ${p.desc}`,run:()=>{
-   if(currentTrack&&project){applyPreset(p);setScreen('fx')}else{setScreen('presets');notify('Open a project and select a track to apply this preset')}}})),
+   const vt=project?ensureVoiceTrack():null;if(vt){applyPreset(p,vt);setScreen('fx')}else{setScreen('presets');notify('Open a project to try this preset')}}})),
   ...(Object.keys(EFFECT_NAMES) as EffectKey[]).map(k=>({type:'Effect' as const,name:EFFECT_NAMES[k],detail:'Open effect controls',run:()=>{
    if(!project){notify('Create or open a project first');return}setScreen('fx');setEffectTab(k)}})),
   ...([['Project Library','library'],['Vocal Presets','presets'],['Beat Library','beats'],['Settings','settings'],['Help & Tutorials','help']] as [string,Screen][]).map(([n,s])=>({type:'Page' as const,name:n,detail:'Open page',run:()=>setScreen(s)})),
@@ -886,6 +902,6 @@ export function useStudio(){
  return{engine,user,authReady,authBusy,isPro,billing,signInGoogle,signOutGoogle,previewUrl,previewBlob,previewBuffer,haptics,toggleHaptics,exportBitDepth,setExportBitDepth,exportSampleRate,setExportSampleRate,exportFormat,setExportFormat,exportKbps,setExportKbps,exportBusy,m4aOk,stemBusy,exportStems,premiumUsage,previewMix,exportMix,shareMix,polishTrack,undoPolish,polishBusy,canShareFiles,discardPreview,projects,project,screen,setScreen,menu,setMenu,selected,setSelected,armedTrackId,setArmedTrackId,recording,playing,preparingCount,monitorOn,modal,setModal,toast,query,setQuery,effectTab,setEffectTab,
   showEffects,setShowEffects,previewTrackId,showChoir,setShowChoir,showSearch,setShowSearch,showTuneSettings,setShowTuneSettings,musicalKey,musicalScale,setMusicalKey,setMusicalScale,loaded,fileRef,currentTrack,notify,run,showLegal,
   newProject,openProject,goLibrary,renameProject,deleteProject,projectActions,saveTrackSettings,saveAllSettings,restoreTrackSettings,deleteSavedSettings,resetTrackSettings,resetAllTracks,
-  toggleRecord,addVoiceTrack,addLayer,armTrack,togglePlay,playFromStart,autoBalance,toggleMonitor,liveDb,setLiveDb,beginMixGesture,setTrackVolume,autoMixLevels,undo,redo,importFile,pickBeat,beatRef,exportProject,importProject,onFilePicked,setFx,updateTrack,updateProject,removeTrack,trackActions,previewTrack,mergeSelection,toggleMergeSelection,mergeSelectedTracks,trackClipboard,clipClipboard,copyClip,pasteClip,deleteClip,mergeClips,shiftClip,fadeClip,denoiseClip,autoCleanClip,pasteTrack,moveTrack,reorderTrack,applyPreset,addFxPreset,removeFxPreset,addEffect,removeEffects,setSubFx,addSubFx,removeSubFx,calibrateTiming,autoPolish,applyAudioEdit,splitTrack,moveClip,trimTrack,makeChoir,autoTune,searchItems};
+  toggleRecord,addVoiceTrack,addLayer,armTrack,togglePlay,playFromStart,autoBalance,toggleMonitor,ensureVoiceTrack,liveDb,setLiveDb,beginMixGesture,setTrackVolume,autoMixLevels,undo,redo,importFile,pickBeat,beatRef,exportProject,importProject,onFilePicked,setFx,updateTrack,updateProject,removeTrack,trackActions,previewTrack,mergeSelection,toggleMergeSelection,mergeSelectedTracks,trackClipboard,clipClipboard,copyClip,pasteClip,deleteClip,mergeClips,shiftClip,fadeClip,denoiseClip,autoCleanClip,pasteTrack,moveTrack,reorderTrack,applyPreset,addFxPreset,removeFxPreset,addEffect,removeEffects,setSubFx,addSubFx,removeSubFx,calibrateTiming,autoPolish,applyAudioEdit,splitTrack,moveClip,trimTrack,makeChoir,autoTune,searchItems};
 }
 export type Studio=ReturnType<typeof useStudio>;
