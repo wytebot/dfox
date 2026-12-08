@@ -11,7 +11,7 @@ import {MasterBus,DEFAULT_MASTER_EQ,DEFAULT_LIMITER,limitOffline,type MasterEq} 
 import {masterToTarget,type MasterResult} from './masterRender';
 import {MeterTap} from './meterTap';
 import {watchAppState} from './lifecycle';
-export type EffectKey = 'pitch'|'compressor'|'eq'|'echo'|'reverb'|'bass'|'chorus'|'gate'|'deesser'|'saturation'|'limiter'|'stereo'|'highpass'|'flanger'|'phaser'|'tremolo'|'bitcrusher'|'autopan'|'ringRobot'|'ringBell'|'ringTremor'|'lofitape'|'vinyl'|'sweepLow'|'sweepBand'|'sweepTide'|'voiceHigh'|'voiceBaby'|'voiceBehind'|'exciter'|'transient'|'autowah'|'spring'|'parallel';
+export type EffectKey = 'pitch'|'compressor'|'eq'|'echo'|'reverb'|'bass'|'chorus'|'gate'|'deesser'|'saturation'|'limiter'|'stereo'|'highpass'|'flanger'|'phaser'|'tremolo'|'bitcrusher'|'autopan'|'ringRobot'|'ringBell'|'ringTremor'|'lofitape'|'vinyl'|'sweepLow'|'sweepBand'|'sweepTide'|'voiceHigh'|'voiceBaby'|'voiceBehind'|'exciter'|'transient'|'autowah'|'spring'|'parallel'|'vocalDepth';
 /** Effects whose presets used to share one slot are now separate effects, each with its own switch and slider and able to run together. */
 export const VOICE_KEYS=['voiceHigh','voiceBaby','voiceBehind'] as const;
 export const RING_KEYS=['ringRobot','ringBell','ringTremor'] as const;
@@ -73,6 +73,7 @@ export const defaultEffects = ():Record<EffectKey,EffectState> => ({
  autowah:{enabled:false,amount:50,mix:100,preset:'Classic wah'},
  spring:{enabled:false,amount:40,mix:25,preset:'Surf twang'},
  parallel:{enabled:false,amount:55,mix:35,preset:'New York punch'},
+ vocalDepth:{enabled:false,amount:45,mix:32,preset:'Vocal depth'},
  limiter:{enabled:false,amount:30,mix:100,preset:'Transparent peak'}
 });
 /** Beats are instrumentals: every voice effect starts bypassed (still fully editable by hand). */
@@ -225,7 +226,7 @@ function gateCurve(thr:number,power:number){const n=65537,c=new Float32Array(n);
 /** Live-only protection for phones: when a session is heavy, decorative effects and extra reverbs are skipped in the LIVE graph
  *  (exports always render everything). Reset by AudioStudio.play() before each graph build. */
 let liveLite=false,reverbLeft=99;
-const FX_WEIGHT:Record<string,number>={reverb:5,echo:2,chorus:2,flanger:2,phaser:3,stereo:2,tremolo:1,saturation:1,bitcrusher:1,autopan:2,ringRobot:1,ringBell:1,ringTremor:1,lofitape:3,vinyl:2,sweepLow:2,sweepBand:2,sweepTide:2,voiceHigh:2,voiceBaby:2,voiceBehind:2,exciter:2,transient:2,autowah:2,spring:5,parallel:2};
+const FX_WEIGHT:Record<string,number>={reverb:5,echo:2,chorus:2,flanger:2,phaser:3,stereo:2,tremolo:1,saturation:1,bitcrusher:1,autopan:2,ringRobot:1,ringBell:1,ringTremor:1,lofitape:3,vinyl:2,sweepLow:2,sweepBand:2,sweepTide:2,voiceHigh:2,voiceBaby:2,voiceBehind:2,exciter:2,transient:2,autowah:2,spring:5,parallel:2,vocalDepth:3};
 /** Oversampling for a waveshaper: 4x for export and high-tier live playback, 2x on weaker devices (about half the shaper CPU). */
 const shaperOversample=(ctx:BaseAudioContext):OverSampleType=>(typeof OfflineAudioContext!=='undefined'&&ctx instanceof OfflineAudioContext)||perfTier()==='high'?'4x':'2x';
 function effectLoad(fx:Record<string,EffectState>){let w=1;for(const k in fx)if(fx[k]?.enabled)w+=FX_WEIGHT[k]??.6;return w}
@@ -268,12 +269,12 @@ export function connectTrackEffects(ctx:BaseAudioContext,source:AudioNode,fx:Rec
  if(fx.gate.enabled){const p=fx.gate.preset,thr=dbToGain(-62+fx.gate.amount*.42+(p==='Room noise'?6:p==='Strong gate'?9:0)),sh=ctx.createWaveShaper();sh.curve=gateCurve(Math.min(.5,thr),p==='Strong gate'?3.2:p==='Room noise'?2:1.2);sh.oversample='none';add('gate',sh)}
  // ---- EQ: multi-band curves per preset, scaled by the amount control ----
  if(fx.eq.enabled){const p=fx.eq.preset,k=clamp(fx.eq.amount/50,.2,2);let ch;
-  if(p==='Parametric')ch=series(ctx,(fx.eq.bands?.length?fx.eq.bands:DEFAULT_EQ_BANDS).map(b=>bq(ctx,b.type,clamp(b.freq,20,20000),clamp(b.q,.1,18),clamp(b.gain,-18,18))));
+  if(p==='Parametric')ch=series(ctx,(fx.eq.bands?.length?fx.eq.bands:DEFAULT_EQ_BANDS).map(b=>bq(ctx,b.type,clamp(b.freq,20,20000),clamp(b.q,.1,18),clamp(b.gain*k,-18,18))));
   else if(p==='Telephone')ch=series(ctx,[bq(ctx,'highpass',450,.8),bq(ctx,'lowpass',3400,.8),bq(ctx,'peaking',1500,1.2,2+4*k)]);
-  else ch=series(ctx,(EQ_SPEC[p]||EQ_SPEC['Vocal clarity']).map(([t,f,q,g])=>bq(ctx,t,f,q,g*k)));
+  else ch=series(ctx,(EQ_SPEC[p]||EQ_SPEC['Vocal clarity']).map(([t,f,q,g])=>bq(ctx,t,f,q,clamp(g*k,-12,12))));
   add('eq',ch.input,ch.output)}
  // ---- Bass: low shelf for weight plus a low-mid body bump ----
- if(fx.bass.enabled){const p=fx.bass.preset,g=fx.bass.amount*.18;const ch=p==='Massive deep'?series(ctx,[bq(ctx,'lowshelf',85,.7,Math.min(g*1.25,16)),bq(ctx,'peaking',55,1,Math.min(g*.55,9)),bq(ctx,'peaking',190,1,Math.min(g*.3,5)),bq(ctx,'peaking',320,1.1,-Math.min(g*.25,4))]):p==='Deep bass'?series(ctx,[bq(ctx,'lowshelf',70,.7,g*1.1),bq(ctx,'peaking',50,1,g*.4)]):p==='Bass lift'?series(ctx,[bq(ctx,'lowshelf',95,.7,g),bq(ctx,'peaking',150,.9,g*.35)]):series(ctx,[bq(ctx,'lowshelf',125,.7,g),bq(ctx,'peaking',220,.8,g*.3)]);add('bass',ch.input,ch.output)}
+ if(fx.bass.enabled){const p=fx.bass.preset,a=clamp(fx.bass.amount/100,0,1),g=18*a;const ch=p==='Massive deep'?series(ctx,[bq(ctx,'lowshelf',78,.72,Math.min(g*1.05,16)),bq(ctx,'peaking',52,1.05,Math.min(g*.48,8)),bq(ctx,'peaking',175,.9,Math.min(g*.22,4)),bq(ctx,'peaking',310,1.1,-Math.min(g*.2,3.5))]):p==='Deep bass'?series(ctx,[bq(ctx,'lowshelf',68,.72,g*.9),bq(ctx,'peaking',58,1,g*.38)]):p==='Bass lift'?series(ctx,[bq(ctx,'lowshelf',95,.72,g*.78),bq(ctx,'peaking',145,.9,g*.32)]):series(ctx,[bq(ctx,'lowshelf',120,.72,g*.72),bq(ctx,'peaking',210,.8,g*.25)]);add('bass',ch.input,ch.output)}
  // ---- De-esser: split-band (Linkwitz-Riley) so only the sibilant band is compressed, and only when it spikes ----
  if(fx.deesser.enabled){
   const p=fx.deesser.preset,fc=p==='Air control'?9000:p==='Strong S control'?5400:6500,a=fx.deesser.amount;
@@ -286,7 +287,7 @@ export function connectTrackEffects(ctx:BaseAudioContext,source:AudioNode,fx:Rec
   add('deesser',inp,out,.006)}
  // ---- Compressor: per-preset threshold / ratio / knee / attack / release with make-up gain handled ----
  if(fx.compressor.enabled){const sp=COMP_SPEC[fx.compressor.preset]||COMP_SPEC['Vocal'],a=fx.compressor.amount;
-  const d=dynamics(ctx,{thr:sp.thr-(a-50)*.25,ratio:sp.ratio*(.75+a/100),knee:sp.knee,att:sp.att,rel:sp.rel,netDb:3+a*.08});add('compressor',d.input,d.output,.006)}
+  const d=dynamics(ctx,{thr:sp.thr-(a-50)*.32,ratio:Math.min(20,sp.ratio*(.65+a/70)),knee:Math.max(2,sp.knee-(a*.06)),att:sp.att,rel:sp.rel,netDb:Math.min(6,1.5+a*.045)});add('compressor',d.input,d.output,.006)}
  // ---- Saturation: analogue-style colour with level compensation and tone shaping per preset ----
  if(fx.saturation.enabled){
   const p=fx.saturation.preset,drive=1+fx.saturation.amount*(p==='Vintage drive'?.14:p==='Tube colour'?.1:.08),n=4096,curve=new Float32Array(n),bias=p==='Tube colour'?.22:0;
@@ -338,6 +339,16 @@ export function connectTrackEffects(ctx:BaseAudioContext,source:AudioNode,fx:Rec
  // ---- Parallel (New York) compression: the untouched signal plus a heavily squashed copy, blended in.
  //      Keeps the transients of the dry signal while lifting body and sustain. Amount 0 is a true bypass
  //      (threshold 0 dB, ratio 1:1); makeup gain follows the threshold so the squashed copy sits at a usable level. ----
+ // ---- Vocal Depth: gentle level smoothing + forward presence + short early-reflection depth.
+ // Parallel blend preserves articulation; compressor controls peaks while subtle micro-delay/room cues add dimension.
+ if(fx.vocalDepth?.enabled){
+  const a=clamp(fx.vocalDepth.amount/100,0,1),mix=clamp(fx.vocalDepth.mix/100,0,1);
+  const comp=ctx.createDynamicsCompressor();comp.threshold.value=-18-10*a;comp.knee.value=8;comp.ratio.value=2.2+2.8*a;comp.attack.value=.012;comp.release.value=.11;
+  const makeup=ctx.createGain();makeup.gain.value=dbToGain(1.2*a);
+  const body=bq(ctx,'peaking',260,.8,-1.5*a),presence=bq(ctx,'peaking',2600,.85,1.8*a),air=bq(ctx,'highshelf',9000,.7,.7*a);
+  const wet=series(ctx,[comp,makeup,body,presence,air]);
+  last=effectMix(ctx,last,wet.input,{...fx.vocalDepth,mix:mix*100},wet.output,.006);
+ }
  if(fx.parallel?.enabled){const pr=PAR_SPEC[fx.parallel.preset]||PAR_SPEC['New York punch'],a=clamp(fx.parallel.amount/100,0,1);
   const comp=ctx.createDynamicsCompressor(),mk=ctx.createGain(),dry=ctx.createGain(),wet=ctx.createGain(),sum=ctx.createGain();
   comp.threshold.value=pr.thr*a;comp.knee.value=6;comp.ratio.value=1+(pr.ratio-1)*a;comp.attack.value=pr.att;comp.release.value=pr.rel;
@@ -354,7 +365,7 @@ export function connectTrackEffects(ctx:BaseAudioContext,source:AudioNode,fx:Rec
  if(fx.stereo.enabled&&!lite('stereo')){
   const up=ctx.createGain();up.channelCount=2;up.channelCountMode='explicit';up.channelInterpretation='speakers';last.connect(up);
   const split=ctx.createChannelSplitter(2),merge=ctx.createChannelMerger(2),out=ctx.createGain();up.connect(split);
-  const pr=fx.stereo.preset,width=Math.min(2,(pr==='Narrow centre'?.25:pr==='Wide vocal'?1.8:1.25)*(.75+fx.stereo.amount/100)),hs=pr==='Narrow centre'?0:pr==='Wide vocal'?.016:.009,a=(1+width)/2,b=(1-width)/2;
+  const pr=fx.stereo.preset,width=Math.min(2.4,(pr==='Narrow centre'?.2:pr==='Wide vocal'?2.15:1.45)*(.55+fx.stereo.amount/75)),hs=pr==='Narrow centre'?0:pr==='Wide vocal'?.021:.012,a=(1+width)/2,b=(1-width)/2;
   const dly=ctx.createDelay(.05);dly.delayTime.value=hs;
   const ll=ctx.createGain(),lr=ctx.createGain(),rl=ctx.createGain(),rr=ctx.createGain();ll.gain.value=a;lr.gain.value=b;rl.gain.value=b;rr.gain.value=a;
   split.connect(ll,0);split.connect(lr,0);split.connect(dly,1);dly.connect(rl);dly.connect(rr);ll.connect(merge,0,0);rl.connect(merge,0,0);lr.connect(merge,0,1);rr.connect(merge,0,1);merge.connect(out);
@@ -444,7 +455,9 @@ export class AudioStudio{
  private sends?:SendBuses;private liveRevBus?:GainNode;private sources:AudioBufferSourceNode[]=[];private extras:AudioScheduledSourceNode[]=[];private live=new Map<string,Live>();
  private endTimer?:number;private meterBuf:Float32Array<ArrayBuffer>;
  constructor(){
-  this.ctx=new AudioContext({latencyHint:'interactive'});
+  // Balanced buffering favors stable playback on slower phones over the smallest possible latency.
+  // Browsers may ignore the hint; Android native Oboe independently grows its output buffer after underruns.
+  this.ctx=new AudioContext({latencyHint:'balanced'});
   if(nativeSupported())this.native=new NativeMixer({clipsOf:trackClips,rateOf:(t,c)=>trackRate({...t,pitchSemitones:c.pitchSemitones??t.pitchSemitones,effects:c.effects||t.effects}),renderStem:(c,t)=>this.renderClipStem(c,t),sampleRate:this.ctx.sampleRate});
   if(this.native)this.native.onStatus=n=>this.onNativeStatus?.(n);
   // Android can suspend audio when the app is backgrounded/foregrounded or the screen dims: recover instead of going silent.
@@ -520,12 +533,12 @@ export class AudioStudio{
   source.connect(hp1);hp1.connect(hp2);hp2.connect(lp);
   return {out:lp as AudioNode,nodes:[hp1,hp2,lp] as AudioNode[]};
  }
- async setMonitor(enabled:boolean){
+ async setMonitor(enabled:boolean,fx:Record<EffectKey,EffectState>=defaultEffects()){
   if(enabled){
    const stream=await this.requestMic();
    this.monitorNode?.disconnect();this.monitorGain?.disconnect();
    this.monitorNode=this.ctx.createMediaStreamSource(stream);this.monitorGain=this.ctx.createGain();this.monitorGain.gain.value=.18;
-   const mc=this.inputChain(this.monitorNode);mc.out.connect(this.monitorGain);this.monitorGain.connect(this.master);
+   const mc=this.inputChain(this.monitorNode);const effected=connectTrackEffects(this.ctx,mc.out,fx);effected.connect(this.monitorGain);this.monitorGain.connect(this.master);
   }else{
    this.monitorNode?.disconnect();this.monitorGain?.disconnect();this.monitorNode=undefined;this.monitorGain=undefined;
    if(!this.recording){this.stream?.getTracks().forEach(t=>t.stop());this.stream=undefined}
