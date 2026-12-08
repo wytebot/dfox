@@ -878,3 +878,24 @@ input[type=range]:focus-visible::-webkit-slider-thumb{box-shadow:var(--ring)}
 
 .add-fx-group{margin:14px 2px 8px;font-size:12px;font-weight:700;color:var(--text-2);display:flex;align-items:baseline;gap:8px}
 .add-fx-group small{font-weight:500;opacity:.7;font-size:11px}
+
+/* Mixer card (Live + per-layer faders), anchored above the editing toolbar */
+.studio-toolbar{position:relative}
+.studio-toolbar .icon-btn.mixer-toggle{color:#eee}
+.studio-toolbar .icon-btn.mixer-toggle[aria-pressed=true]{color:var(--accent);background:var(--accent-soft)}
+.mixer-card{position:absolute;left:8px;right:8px;bottom:calc(100% + 8px);z-index:40;max-height:min(52dvh,460px);display:flex;flex-direction:column;background:#0c0c0e;border:1px solid var(--border-strong);border-radius:20px;box-shadow:0 12px 40px rgba(0,0,0,.6);animation:rise .18s ease-out;overflow:hidden}
+.mixer-auto{display:flex;align-items:center;gap:14px;padding:14px 16px;border-bottom:1px solid #1d1d20;flex:none}
+.mixer-auto>svg{color:#ddd;flex:none}.mixer-auto>div{flex:1;min-width:0}
+.mixer-auto b{display:block;font-size:16px;font-weight:600}.mixer-auto small{display:block;font-size:13px;color:var(--text-2);margin-top:2px}
+.mixer-auto .btn{flex:none;padding:8px 18px;border-radius:99px;background:var(--accent);color:#fff;font-weight:600}
+.mixer-auto .btn:disabled{background:#1c1c1f;color:#666}
+.mixer-rows{overflow-y:auto;overscroll-behavior:contain;padding:6px 0 10px}
+.mixer-row{display:flex;gap:12px;align-items:flex-start;padding:10px 16px;border-radius:0}
+.mixer-row.sel{background:#0f1a2e}.mixer-row.idle .mixer-head span{color:#888}
+.mixer-ico{width:24px;flex:none;display:grid;place-items:center;padding-top:2px;color:#ddd}
+.mixer-body{flex:1;min-width:0}
+.mixer-head{display:flex;justify-content:space-between;align-items:baseline;font-size:15px}
+.mixer-head output{font-size:14px;color:var(--text-2);font-variant-numeric:tabular-nums}
+.mixer-note{display:block;font-size:12px;color:#777;margin-top:2px}
+.mixer-empty{padding:10px 16px 4px;font-size:13px;color:var(--text-2)}
+.mixer-row input[type=range]:disabled{opacity:.4}

@@ -533,11 +533,14 @@ export class AudioStudio{
   source.connect(hp1);hp1.connect(hp2);hp2.connect(lp);
   return {out:lp as AudioNode,nodes:[hp1,hp2,lp] as AudioNode[]};
  }
+ /** Live (input monitor) level; 0 dB = the default .18 gain. Applies at once if monitoring is running. */
+ monitorLevel=.18;
+ setMonitorDb(db:number){this.monitorLevel=.18*Math.pow(10,db/20);if(this.monitorGain)this.monitorGain.gain.setTargetAtTime(this.monitorLevel,this.ctx.currentTime,.02)}
  async setMonitor(enabled:boolean,fx:Record<EffectKey,EffectState>=defaultEffects()){
   if(enabled){
    const stream=await this.requestMic();
    this.monitorNode?.disconnect();this.monitorGain?.disconnect();
-   this.monitorNode=this.ctx.createMediaStreamSource(stream);this.monitorGain=this.ctx.createGain();this.monitorGain.gain.value=.18;
+   this.monitorNode=this.ctx.createMediaStreamSource(stream);this.monitorGain=this.ctx.createGain();this.monitorGain.gain.value=this.monitorLevel;
    const mc=this.inputChain(this.monitorNode);const effected=connectTrackEffects(this.ctx,mc.out,fx);effected.connect(this.monitorGain);this.monitorGain.connect(this.master);
   }else{
    this.monitorNode?.disconnect();this.monitorGain?.disconnect();this.monitorNode=undefined;this.monitorGain=undefined;

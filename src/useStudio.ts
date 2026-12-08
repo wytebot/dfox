@@ -84,6 +84,7 @@ export function useStudio(){
  const [preparingCount,setPreparingCount]=useState(0);
  const [previewTrackId,setPreviewTrackId]=useState<string|null>(null);
  const [monitorOn,setMonitorOn]=useState(false);
+ const [liveDb,setLiveDbState]=useState(0);
  const [modal,setModal]=useState<ModalState|null>(null);
  const [toast,setToast]=useState('');
  const [query,setQuery]=useState('');
@@ -461,6 +462,25 @@ export function useStudio(){
   const next=!monitorOn;setMonitorOn(next);
   try{await engine.setMonitor(next,currentTrack?.effects);notify(next?'Input monitoring on. Use headphones to prevent feedback.':'Input monitoring off')}
   catch{setMonitorOn(!next);notify('Microphone permission is required for monitoring')}
+ };
+
+ // ---------- mixer card (Live + per-layer levels) ----------
+ const setLiveDb=(db:number)=>{const v=Math.max(-24,Math.min(12,db));setLiveDbState(v);engine.setMonitorDb(v)};
+ /** Call once when a fader drag starts so the whole drag is a single Undo step. */
+ const beginMixGesture=()=>{if(!project)return;undoStack.current=[...undoStack.current.slice(-39),project];redoStack.current=[]};
+ /** Fader moves are live edits: no Undo entry per tick (see beginMixGesture). */
+ const setTrackVolume=(id:string,volume:number)=>setProject(p=>p?{...p,updated:Date.now(),tracks:p.tracks.map(t=>t.id===id?{...t,volume:Math.max(0,Math.min(1.5,volume))}:t)}:p);
+ /** Level-matches every layer: vocals to a common loudness, choirs a little under, beats under the vocals. */
+ const autoMixLevels=()=>{
+  if(!project)return;
+  const rmsOf=(t:Track)=>{let sum=0,n=0;for(const c of trackClips(t)){const d=c.buffer.getChannelData(0),step=Math.max(1,Math.floor(d.length/40000)),g=c.volume??1;for(let i=0;i<d.length;i+=step){sum+=d[i]*d[i]*g*g;n++}}return Math.sqrt(sum/Math.max(1,n))};
+  const T=.13,offset:Record<Track['kind'],number>={vocal:1,choir:.7,beat:.6};
+  const patches=new Map<string,number>();
+  for(const t of project.tracks){if(isEmptyTrack(t))continue;const r=rmsOf(t);if(r<1e-4)continue;patches.set(t.id,Math.max(.1,Math.min(1.2,T*offset[t.kind]/r)))}
+  if(!patches.size){notify('Record or add a track first');return}
+  beginMixGesture();
+  setProject(p=>p?{...p,updated:Date.now(),tracks:p.tracks.map(t=>patches.has(t.id)?{...t,volume:patches.get(t.id)!}:t)}:p);
+  notify('Levels balanced across tracks');
  };
 
  // ---------- importing / exporting ----------
@@ -866,6 +886,6 @@ export function useStudio(){
  return{engine,user,authReady,authBusy,isPro,billing,signInGoogle,signOutGoogle,previewUrl,previewBlob,previewBuffer,haptics,toggleHaptics,exportBitDepth,setExportBitDepth,exportSampleRate,setExportSampleRate,exportFormat,setExportFormat,exportKbps,setExportKbps,exportBusy,m4aOk,stemBusy,exportStems,premiumUsage,previewMix,exportMix,shareMix,polishTrack,undoPolish,polishBusy,canShareFiles,discardPreview,projects,project,screen,setScreen,menu,setMenu,selected,setSelected,armedTrackId,setArmedTrackId,recording,playing,preparingCount,monitorOn,modal,setModal,toast,query,setQuery,effectTab,setEffectTab,
   showEffects,setShowEffects,previewTrackId,showChoir,setShowChoir,showSearch,setShowSearch,showTuneSettings,setShowTuneSettings,musicalKey,musicalScale,setMusicalKey,setMusicalScale,loaded,fileRef,currentTrack,notify,run,showLegal,
   newProject,openProject,goLibrary,renameProject,deleteProject,projectActions,saveTrackSettings,saveAllSettings,restoreTrackSettings,deleteSavedSettings,resetTrackSettings,resetAllTracks,
-  toggleRecord,addVoiceTrack,addLayer,armTrack,togglePlay,playFromStart,autoBalance,toggleMonitor,undo,redo,importFile,pickBeat,beatRef,exportProject,importProject,onFilePicked,setFx,updateTrack,updateProject,removeTrack,trackActions,previewTrack,mergeSelection,toggleMergeSelection,mergeSelectedTracks,trackClipboard,clipClipboard,copyClip,pasteClip,deleteClip,mergeClips,shiftClip,fadeClip,denoiseClip,autoCleanClip,pasteTrack,moveTrack,reorderTrack,applyPreset,addFxPreset,removeFxPreset,addEffect,removeEffects,setSubFx,addSubFx,removeSubFx,calibrateTiming,autoPolish,applyAudioEdit,splitTrack,moveClip,trimTrack,makeChoir,autoTune,searchItems};
+  toggleRecord,addVoiceTrack,addLayer,armTrack,togglePlay,playFromStart,autoBalance,toggleMonitor,liveDb,setLiveDb,beginMixGesture,setTrackVolume,autoMixLevels,undo,redo,importFile,pickBeat,beatRef,exportProject,importProject,onFilePicked,setFx,updateTrack,updateProject,removeTrack,trackActions,previewTrack,mergeSelection,toggleMergeSelection,mergeSelectedTracks,trackClipboard,clipClipboard,copyClip,pasteClip,deleteClip,mergeClips,shiftClip,fadeClip,denoiseClip,autoCleanClip,pasteTrack,moveTrack,reorderTrack,applyPreset,addFxPreset,removeFxPreset,addEffect,removeEffects,setSubFx,addSubFx,removeSubFx,calibrateTiming,autoPolish,applyAudioEdit,splitTrack,moveClip,trimTrack,makeChoir,autoTune,searchItems};
 }
 export type Studio=ReturnType<typeof useStudio>;

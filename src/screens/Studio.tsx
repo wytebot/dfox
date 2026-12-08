@@ -1,7 +1,7 @@
 import {Fragment,useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react';
 import type {CSSProperties,ReactNode} from 'react';
 import {perfTier} from '../perf';
-import {SkipBack,ArrowLeft,AudioLines,Download,Headphones,Layers,Menu,Mic2,MoreHorizontal,Music2,Pause,Play,Plus,RotateCcw,Save,Search,SlidersHorizontal,Sparkles,Volume2,VolumeX,Package,Copy,Move,Settings2,Clock3,Settings,AudioWaveform,Activity,ChevronDown,ArrowLeftRight,TrendingUp,Wand2,Trash2,Send,X} from 'lucide-react';
+import {SkipBack,ArrowLeft,AudioLines,Download,Headphones,Layers,Menu,Mic2,MoreHorizontal,Music2,Pause,Play,Plus,RotateCcw,Save,Search,SlidersHorizontal,Sparkles,Volume2,VolumeX,Package,Copy,Move,Settings2,Clock3,Settings,AudioWaveform,Activity,ChevronDown,ArrowLeftRight,TrendingUp,Wand2,Trash2,Send,X,SlidersVertical} from 'lucide-react';
 import type {Studio as StudioState} from '../useStudio';
 import {haptic} from '../haptics';
 import {IconButton,Sheet,Control,Toggle,Waveform,Picker} from '../components/ui';
@@ -9,6 +9,7 @@ import MeterPanel from '../components/Meters';
 import AutomationEditor from '../components/Automation';
 import {EffectKey,EffectState,Track,presets,pitchSemitones,defaultEffects,trackSpan,trackClips,trackRate,isEmptyTrack,NUDGE_MIN,NUDGE_MAX,DEFAULT_EQ_BANDS,type EqBand} from '../audio';
 import {VOCAL_PLUGINS} from '../plugins';
+import {laneOf} from '../automation';
 import {EFFECT_ART,EFFECT_ORDER,EFFECT_TAB,EFFECT_PRESETS,EFFECT_TITLE,AMOUNT_LABEL,PRESET_AMOUNT,CHOIR_SPEC,TRACK_COLORS,fmtTime,FX_GROUP,FX_CATEGORIES,categoryOf,presetImage,asScale,SUB_FX,subFxDef,subFxValue,activeSubFx,isSubFx,type SubFxKey} from '../lib';
 
 const panFmt=(v:number)=>v===0?'Center':v<0?`L ${-v}`:`R ${v}`;
@@ -23,6 +24,7 @@ const dockArt=(k:DockKey)=>isSubFx(k)?subFxDef(k).art:EFFECT_ART[k];
 export default function Studio({s}:{s:StudioState}){
  const [fxCard,setFxCard]=useState<DockKey|null>(null);
  const [addOpen,setAddOpen]=useState(false);
+ const [mixerOpen,setMixerOpen]=useState(false);
  const [fxSel,setFxSel]=useState<DockKey[]>([]);
  useEffect(()=>{setFxCard(null);setFxSel([])},[s.currentTrack?.id]);
  const p=s.project;
@@ -136,7 +138,7 @@ export default function Studio({s}:{s:StudioState}){
  },[clipMenu]);
  if(!p)return null;
  const cur=s.currentTrack;
- return <main className="page studio" onClick={e=>{const target=e.target as HTMLElement;if(!target.closest('button,input,textarea,select,.track-row,.track-info,.track-lane,.clip,.track-buttons,.track-more'))s.setSelected(null)}}>
+ return <main className="page studio" onClick={e=>{const target=e.target as HTMLElement;if(!target.closest('button,input,textarea,select,.mixer-card,.track-row,.track-info,.track-lane,.clip,.track-buttons,.track-more'))s.setSelected(null)}}>
   <header className="topbar studio-top reference-top">
    <IconButton label="Back to projects" onClick={s.goLibrary}><ArrowLeft/></IconButton>
    <div className="studio-mode-switch"><button type="button" className={!lyricsMode?'mode-active':''} aria-label="Main Studio" aria-pressed={!lyricsMode} onClick={()=>setLyricsMode(false)}><AudioWaveform/></button><button type="button" className={lyricsMode?'mode-active':''} aria-label="Lyrics Studio" aria-pressed={lyricsMode} onClick={()=>setLyricsMode(true)}><Mic2/></button></div>
@@ -192,6 +194,8 @@ export default function Studio({s}:{s:StudioState}){
    <IconButton label="Play from beginning" onClick={()=>void s.playFromStart()}><SkipBack/></IconButton>
    <IconButton label={s.playing?'Pause tracks':'Play tracks'} pressed={s.playing} onClick={()=>void s.togglePlay()}>{s.playing?<Pause/>:<Play/>}</IconButton>
    <IconButton label="Auto balance pitch, tone and mix" onClick={()=>void s.autoBalance()}><Sparkles/></IconButton>
+   <IconButton label="Mixer: Live and layer volume" pressed={mixerOpen} className="mixer-toggle" onClick={()=>setMixerOpen(v=>!v)}><SlidersVertical/></IconButton>
+   {mixerOpen&&<MixerCard s={s} onClose={()=>setMixerOpen(false)}/>}
    {selectedClipIds.length>1&&cur&&clipMergeTrackId===cur.id&&<IconButton label={`Merge ${selectedClipIds.length} selected clips`} onClick={()=>{void s.mergeClips(cur.id,selectedClipIds);setSelectedClipIds([]);setClipMergeTrackId(undefined)}}><Layers/></IconButton>}
    {s.mergeSelection.length>1&&<IconButton label={`Merge ${s.mergeSelection.length} selected tracks`} onClick={()=>void s.mergeSelectedTracks()}><Layers/></IconButton>}
   </section>
@@ -219,6 +223,43 @@ export default function Studio({s}:{s:StudioState}){
    <button type="button" className="btn primary lg full" onClick={s.makeChoir}><Sparkles size={17}/> Generate one harmony track</button>
   </Sheet>}
  </main>;
+}
+
+const dbOf=(v:number)=>v<=.001?-Infinity:20*Math.log10(v);
+const fmtDb=(db:number)=>db===-Infinity?'-∞ dB':`${db>0?'+':''}${db.toFixed(1)} dB`;
+/** Fader law: slider 0..100 maps to -∞ … +6 dB (0 dB at 87). Track volume 1 = 0 dB. */
+const volToPos=(v:number)=>{const db=dbOf(v);return db===-Infinity?0:Math.max(0,Math.min(100,87+db*(db<0?2.2:2.17)))};
+const posToVol=(pos:number)=>{if(pos<=0)return 0;const db=pos<87?(pos-87)/2.2:(pos-87)/2.17;return Math.pow(10,db/20)};
+
+/** Popup mixer: a Live (input monitor) fader plus one fader per recorded layer. New layers appear here automatically. */
+function MixerCard({s,onClose}:{s:StudioState;onClose:()=>void}){
+ const ref=useRef<HTMLDivElement>(null);
+ useEffect(()=>{
+  const outside=(e:PointerEvent)=>{const t=e.target as HTMLElement;if(ref.current&&!ref.current.contains(t)&&!t.closest('.mixer-toggle'))onClose()};
+  const key=(e:KeyboardEvent)=>{if(e.key==='Escape')onClose()};
+  window.addEventListener('pointerdown',outside);window.addEventListener('keydown',key);
+  return()=>{window.removeEventListener('pointerdown',outside);window.removeEventListener('keydown',key)};
+ },[onClose]);
+ const layers=(s.project?.tracks||[]).filter(t=>!isEmptyTrack(t));
+ const ordered=[...layers.filter(t=>t.kind!=='beat'),...layers.filter(t=>t.kind==='beat')];
+ const liveFill=((s.liveDb+24)/36)*100,livePos=liveFill;
+ return <div className="mixer-card" ref={ref} role="dialog" aria-label="Mixer">
+  <div className="mixer-auto"><Wand2 size={20}/><div><b>Auto Mix</b><small>Balance levels across all tracks</small></div><button type="button" className="btn" disabled={layers.length<1} onClick={s.autoMixLevels}>Apply</button></div>
+  <div className="mixer-rows">
+   <div className={`mixer-row ${s.recording||s.monitorOn?'':'idle'}`}><span className="mixer-ico"><Mic2 size={20}/></span>
+    <div className="mixer-body"><div className="mixer-head"><span>Live</span><output>{fmtDb(s.liveDb)}</output></div>
+     <input type="range" aria-label="Live volume" min={-24} max={12} step={.5} value={s.liveDb} style={{'--lo':'0%','--hi':`${livePos}%`} as CSSProperties} onChange={e=>s.setLiveDb(Number(e.target.value))} onDoubleClick={()=>s.setLiveDb(0)}/>
+     {!s.monitorOn&&!s.recording&&<small className="mixer-note">Turn on Monitor (headphones) to hear Live</small>}</div></div>
+   {ordered.map(t=>{
+    const auto=!!laneOf(t,'volume'),pos=volToPos(t.volume);
+    return <div key={t.id} className={`mixer-row ${s.currentTrack?.id===t.id?'sel':''} ${t.muted?'idle':''}`} onClick={()=>s.setSelected(t.id)}><span className="mixer-ico" style={{color:t.color}}>{t.kind==='beat'?<Music2 size={20}/>:t.kind==='choir'?<Layers size={20}/>:<Mic2 size={20}/>}</span>
+     <div className="mixer-body"><div className="mixer-head"><span style={{color:s.currentTrack?.id===t.id?'var(--accent)':undefined}}>{t.name}</span><output>{auto?'Automated':fmtDb(dbOf(t.volume))}</output></div>
+      <input type="range" aria-label={`${t.name} volume`} min={0} max={100} step={.5} disabled={auto} value={pos} style={{'--lo':'0%','--hi':`${pos}%`} as CSSProperties}
+       onPointerDown={s.beginMixGesture} onKeyDown={e=>{if(e.key.startsWith('Arrow'))s.beginMixGesture()}} onChange={e=>s.setTrackVolume(t.id,posToVol(Number(e.target.value)))} onDoubleClick={()=>{s.beginMixGesture();s.setTrackVolume(t.id,1)}}/></div></div>;
+   })}
+   {!ordered.length&&<p className="mixer-empty">Record a vocal and it gets its own fader here.</p>}
+  </div>
+ </div>;
 }
 
 function effectGlyph(k:string){
