@@ -7,7 +7,7 @@ import {haptic} from '../haptics';
 import {IconButton,Sheet,Control,Toggle,Waveform,Picker} from '../components/ui';
 import MeterPanel from '../components/Meters';
 import AutomationEditor from '../components/Automation';
-import {EffectKey,EffectState,Track,presets,pitchSemitones,defaultEffects,trackSpan,trackClips,trackRate,isEmptyTrack,NUDGE_MIN,NUDGE_MAX,DEFAULT_EQ_BANDS,type EqBand} from '../audio';
+import {EffectKey,EffectState,Track,presets,pitchSemitones,defaultEffects,retuneForStrength,trackSpan,trackClips,trackRate,isEmptyTrack,NUDGE_MIN,NUDGE_MAX,type EqBand} from '../audio';
 import {VOCAL_PLUGINS} from '../plugins';
 import {laneOf} from '../automation';
 import {EFFECT_ART,EFFECT_ORDER,EFFECT_TAB,EFFECT_PRESETS,EFFECT_TITLE,AMOUNT_LABEL,PRESET_AMOUNT,CHOIR_SPEC,TRACK_COLORS,fmtTime,FX_GROUP,FX_CATEGORIES,categoryOf,presetImage,asScale,SUB_FX,subFxDef,subFxValue,activeSubFx,isSubFx,type SubFxKey} from '../lib';
@@ -33,9 +33,9 @@ const VOCAL_PACK_GROUPS=[
 function applyQuickVocalPack(s:StudioState,track:Track,name:string){
  const fx=defaultEffects();
  const put=(key:EffectKey,patch:Partial<EffectState>)=>{fx[key]={...fx[key],...patch,enabled:true}};
- let pitch=0,retune=18,comp='Moderate',compAmount=50,eq='Vocal clarity',bass=36,bassPreset='Warmth',chorus=0,sat=12,stereo=0,rev='Small club',revAmount=24,revMix=16,echo='8th note bounce',echoAmount=0,echoMix=0,exciter=0,character:EffectKey|undefined,characterAmount=0,transpose=0;
+ let pitch=0,retune=18,comp:string|undefined,compAmount=0,eq:string|undefined,bass=0,bassPreset='Warmth',chorus=0,sat=0,stereo=0,rev:string|undefined,revAmount=0,revMix=16,echo='8th note bounce',echoAmount=0,echoMix=0,exciter=0,character:EffectKey|undefined,characterAmount=0,transpose=0;
  switch(name){
-  case 'Hard Tune':pitch=98;retune=2;comp='Rap';compAmount=72;eq='Brightness';bass=42;chorus=12;revAmount=20;break;
+  case 'Hard Tune':pitch=98;retune=2;break;
   case 'Natural Tune':pitch=68;retune=34;comp='Pop';compAmount=42;revAmount=18;break;
   case 'Big Chorus':pitch=72;chorus=82;stereo=58;rev='Large hall';revAmount=44;revMix=26;break;
   case 'Super Vocoder':pitch=100;retune=2;comp='Blasted';compAmount=88;character='ringRobot';characterAmount=82;exciter=55;break;
@@ -67,19 +67,17 @@ function applyQuickVocalPack(s:StudioState,track:Track,name:string){
   void s.autoTune(0,retune);s.notify('Clean vocal chain applied');return;
  }
  if(pitch>0)put('pitch',{strength:pitch,retuneSpeedMs:retune,mix:100,preset:pitch>=90?'Hard Tune':'Natural'});
- put('compressor',{preset:comp,amount:compAmount});
- put('eq',{preset:eq,amount:56});
- put('bass',{preset:bassPreset,amount:bass,mix:100});
+ if(comp)put('compressor',{preset:comp,amount:compAmount});
+ if(eq)put('eq',{preset:eq,amount:56});
+ if(bass>0)put('bass',{preset:bassPreset,amount:bass,mix:100});
  if(chorus>0)put('chorus',{preset:'Wide chorus',amount:chorus,mix:Math.min(60,chorus*.55)});
  if(sat>0)put('saturation',{preset:'Warm tape',amount:sat,mix:26});
  if(stereo>0)put('stereo',{preset:'Wide vocal',amount:stereo,mix:stereo});
- if(revAmount>0)put('reverb',{preset:rev,amount:revAmount,mix:revMix});
+ if(revAmount>0&&rev)put('reverb',{preset:rev,amount:revAmount,mix:revMix});
  if(echoAmount>0)put('echo',{preset:echo,amount:echoAmount,mix:echoMix,timeMs:echo==='Slapback'?110:echo==='Ping-pong'?360:240,feedback:28});
  if(exciter>0)put('exciter',{preset:'Air lift',amount:exciter,mix:28});
  if(character&&character!=='vinyl')put(character,{preset:character==='ringRobot'?'Robot voice':character==='ringBell'?'Metallic bell':character==='autopan'?'Smooth sweep':'Warm cassette',amount:characterAmount,mix:character==='autopan'?100:55});
- put('deesser',{preset:'Soft S control',amount:34});
- put('limiter',{preset:'Transparent peak',amount:35});
- s.updateTrack(track.id,t=>({...t,effects:fx,plugins:{mudCut:.65,presence:.60,air:.55},fxPresets:[name],manualFx:[],pitchSemitones:transpose}));
+ s.updateTrack(track.id,t=>({...t,effects:fx,plugins:undefined,fxPresets:[name],manualFx:[],pitchSemitones:transpose}));
  if(pitch>0)void s.autoTune(pitch,retune);
  s.notify(`${name} applied to ${track.name}`);
 }
@@ -251,7 +249,7 @@ export default function Studio({s}:{s:StudioState}){
       })}
     </div>
     <div className="vocal-quick-controls">
-     <label>Pitch correction <b>{cur.effects.pitch.strength??85}%</b><input aria-label="Pitch correction strength" type="range" min="0" max="100" value={cur.effects.pitch.strength??85} onChange={e=>{s.updateTrack(cur.id,t=>({...t,effects:{...t.effects,pitch:{...t.effects.pitch,enabled:Number(e.target.value)>0,strength:Number(e.target.value),retuneSpeedMs:Number(e.target.value)>=85?2:Number(e.target.value)>=65?8:Math.round(80-(Number(e.target.value)*.85))}}}));window.clearTimeout(vocalTuneTimer.current);vocalTuneTimer.current=window.setTimeout(()=>void s.autoTune(Number(e.target.value),Number(e.target.value)>=85?2:Number(e.target.value)>=65?8:Math.round(80-(Number(e.target.value)*.85))),450)}}/></label>
+     <label>Pitch correction <b>{cur.effects.pitch.strength??85}%</b><input aria-label="Pitch correction strength" type="range" min="0" max="100" value={cur.effects.pitch.strength??85} onChange={e=>{s.updateTrack(cur.id,t=>({...t,effects:{...t.effects,pitch:{...t.effects.pitch,enabled:Number(e.target.value)>0,strength:Number(e.target.value),retuneSpeedMs:retuneForStrength(Number(e.target.value))}}}));window.clearTimeout(vocalTuneTimer.current);vocalTuneTimer.current=window.setTimeout(()=>void s.autoTune(Number(e.target.value),Number(e.target.value)>=85?2:Number(e.target.value)>=65?8:Math.round(80-(Number(e.target.value)*.85))),450)}}/></label>
      <button type="button" className="pro-tweaks-toggle" onClick={()=>setProTweaksOpen(v=>!v)}>{proTweaksOpen?'Hide':'Pro Tweaks'} <ChevronDown size={14}/></button>
     </div>
     {proTweaksOpen&&<div className="vocal-pro-note"><b>Advanced controls</b><p>Open FX to adjust individual effect parameters. Raw DSP controls remain grouped by effect to avoid accidental changes while recording.</p><button type="button" className="btn subtle sm" onClick={()=>s.setScreen('fx')}>Open full FX controls</button></div>}
@@ -436,6 +434,8 @@ function AddEffectSheet({s,track,onClose}:{s:StudioState;track:Track;onClose:()=
  const tryAdd=(k:EffectKey)=>{
   if(track.effects[k]?.enabled){s.setModal({kind:'info',title:'Already added',body:`${EFFECT_TITLE[k]} is already in ${track.name}. Open it from the effect icons under the dock to adjust it.`});return}
   s.addEffect(k,track);
+  // Adding Pitch tunes the take straight away, so the dock and the take agree.
+  if(k==='pitch')void s.autoTune(100,2);
   s.notify(`${EFFECT_TITLE[k]} added to ${track.name}`);
   onClose();
  };
@@ -497,7 +497,7 @@ function EffectCard({s,track,effect,onClose,onStep}:{s:StudioState;track:Track;e
   <div className="fx-card-grab" aria-hidden="true"><span/></div>
   <div className="fx-card-head"><b>{dockTitle(effect)}</b><small>{idx+1} of {keys.length} · swipe sideways for the next effect, down to close</small></div>
   <div className="fx-card-body">
-   {isSubFx(effect)?<SubFxPanel s={s} track={track} effect={effect}/>:<EffectPanel effect={effect} state={track.effects[effect]} onChange={patch=>s.setFx(effect,patch)} onReset={()=>s.updateTrack(track.id,x=>({...x,effects:{...x.effects,[effect]:defaultEffects()[effect]}}))} onPreview={()=>s.previewTrack(track)} previewing={s.previewTrackId===track.id}/>}
+   {isSubFx(effect)?<SubFxPanel s={s} track={track} effect={effect}/>:<EffectPanel effect={effect} state={track.effects[effect]} onChange={patch=>s.setFx(effect,patch)} onTune={(v,r)=>void s.autoTune(v,r)} onReset={()=>s.updateTrack(track.id,x=>({...x,effects:{...x.effects,[effect]:defaultEffects()[effect]}}))} onPreview={()=>s.previewTrack(track)} previewing={s.previewTrackId===track.id}/>}
   </div>
  </div>;
 }
@@ -537,7 +537,7 @@ export function FxPage({s}:{s:StudioState}){
    </div>})()}
    <nav className="fx-tabs" aria-label="Effect categories">{FX_CATEGORIES.map(c=><button type="button" key={c.id} className={`${categoryOf(s.effectTab)===c.id?'chosen':''}`} aria-pressed={categoryOf(s.effectTab)===c.id} onClick={()=>s.setEffectTab(c.id==='fx'?(categoryOf(s.effectTab)==='fx'?s.effectTab:'pitch'):c.id as EffectKey)}>{c.label}</button>)}</nav>
    {categoryOf(s.effectTab)==='fx'&&<FxList s={s} track={t}/>}
-   <div className="fx-card-list"><EffectPanel effect={s.effectTab} state={t.effects[s.effectTab]} onChange={patch=>s.updateTrack(t.id,x=>({...x,effects:{...x.effects,[s.effectTab]:{...x.effects[s.effectTab],...patch}}}))} onReset={()=>s.updateTrack(t.id,x=>({...x,effects:{...x.effects,[s.effectTab]:defaultEffects()[s.effectTab]}}))} onPreview={()=>s.previewTrack(t)} previewing={s.previewTrackId===t.id} /></div>
+   <div className="fx-card-list"><EffectPanel effect={s.effectTab} state={t.effects[s.effectTab]} onTune={(v,r)=>void s.autoTune(v,r)} onChange={patch=>s.updateTrack(t.id,x=>({...x,effects:{...x.effects,[s.effectTab]:{...x.effects[s.effectTab],...patch}}}))} onReset={()=>s.updateTrack(t.id,x=>({...x,effects:{...x.effects,[s.effectTab]:defaultEffects()[s.effectTab]}}))} onPreview={()=>s.previewTrack(t)} previewing={s.previewTrackId===t.id} /></div>
    <div className="row gap-8 pad-top">
     <button type="button" className="btn subtle" onClick={()=>s.resetTrackSettings(t.id)}><RotateCcw size={14}/> Reset track</button>
     <button type="button" className="btn subtle" onClick={()=>{s.setShowEffects(false);s.setShowChoir(true)}}><Layers size={14}/> Choir Studio</button>
@@ -562,39 +562,15 @@ const dbFmt=(v:number)=>`${v>0?'+':''}${v.toFixed(1)} dB`;
 const hzFmt=(f:number)=>f>=1000?`${(f/1000).toFixed(f>=10000?0:1)} kHz`:`${Math.round(f)} Hz`;
 const freqToPos=(f:number)=>Math.round(Math.log(Math.max(20,f)/20)/Math.log(1000)*100),posToFreq=(p:number)=>Math.round(20*Math.pow(1000,p/100));
 const BAND_NAMES=['Low shelf','Low-mid','High-mid','High shelf'];
-/** Four-band parametric EQ (gain, frequency, Q per band). Switching it on seeds flat bands; switching it off returns to the preset EQ. */
-function ParametricEq({state,onChange}:{state:EffectState;onChange:(p:Partial<EffectState>)=>void}){
- const on=state.preset==='Parametric',bands=state.bands?.length===4?state.bands:DEFAULT_EQ_BANDS;
- const setBand=(i:number,patch:Partial<EqBand>)=>onChange({enabled:true,preset:'Parametric',bands:bands.map((b,j)=>j===i?{...b,...patch}:b)});
- return <div className="eq-param">
-  <div className="eq-param-head"><div><b>Parametric mode</b><small>Four bands with gain, frequency and Q</small></div><Toggle on={on} label="Parametric EQ on or off" onChange={v=>onChange(v?{enabled:true,preset:'Parametric',bands}:{preset:'Vocal clarity'})}/></div>
-  {on&&<>{bands.map((b,i)=><div className="eq-band" key={i}>
-   <b>{BAND_NAMES[i]}</b>
-   <Control label="Gain" value={b.gain} min={-18} max={18} step={.5} format={dbFmt} onChange={v=>setBand(i,{gain:v})}/>
-   <Control label="Frequency" value={freqToPos(b.freq)} min={0} max={100} format={()=>hzFmt(b.freq)} onChange={v=>setBand(i,{freq:posToFreq(v)})}/>
-   {b.type==='peaking'&&<Control label="Q (width)" value={b.q} min={.3} max={8} step={.1} format={v=>v.toFixed(1)} onChange={v=>setBand(i,{q:v})}/>}
-  </div>)}
-  <button type="button" className="btn subtle sm" onClick={()=>onChange({bands:DEFAULT_EQ_BANDS})}>Flatten all bands</button></>}
- </div>;
-}
-/** Reverb shape overrides. Unset means "follow the room preset"; touching a slider sets all three so the tail is predictable. */
-function ReverbShape({state,onChange}:{state:EffectState;onChange:(p:Partial<EffectState>)=>void}){
- const custom=state.decayS!=null||state.preDelayMs!=null||state.damping!=null;
- const cur={decayS:state.decayS??1.5,preDelayMs:state.preDelayMs??14,damping:state.damping??50};
- const set=(patch:Partial<EffectState>)=>onChange({enabled:true,...cur,...patch});
- return <div className="eq-param">
-  <div className="eq-param-head"><div><b>Reverb shape</b><small>{custom?'Custom tail':'Following the room preset'}</small></div>{custom&&<button type="button" className="btn subtle sm" onClick={()=>onChange({decayS:undefined,preDelayMs:undefined,damping:undefined})}>Use preset</button>}</div>
-  <Control label="Decay" value={cur.decayS} min={.2} max={8} step={.1} format={v=>`${v.toFixed(1)} s`} onChange={v=>set({decayS:v})}/>
-  <Control label="Pre-delay" value={cur.preDelayMs} min={0} max={120} step={1} format={v=>`${v} ms`} onChange={v=>set({preDelayMs:v})}/>
-  <Control label="Damping (darker tail)" value={cur.damping} min={0} max={100} step={5} format={v=>`${v}%`} onChange={v=>set({damping:v})}/>
- </div>;
-}
-function EffectPanel({effect,state,onChange,onPreview,previewing=false}:{effect:EffectKey;state:EffectState;onChange:(p:Partial<EffectState>)=>void;onReset?:()=>void;onPreview:()=>void;previewing?:boolean}){
+function EffectPanel({effect,state,onChange,onPreview,previewing=false,onTune}:{effect:EffectKey;state:EffectState;onChange:(p:Partial<EffectState>)=>void;onReset?:()=>void;onPreview:()=>void;previewing?:boolean;onTune?:(strength:number,retuneMs:number)=>void}){
  // One control per effect: Strength. It sets the amount and, for wet effects, the wet/dry blend together.
  const isPitch=effect==='pitch';
  const wet=['reverb','echo','chorus','stereo','saturation','ringRobot','ringBell','ringTremor'].includes(effect);
  const setStrength=(v:number)=>onChange({amount:v,enabled:true,mix:wet?Math.min(100,Math.max(14,Math.round(v*1.25+6))):100});
- const pitchFmt=(v:number)=>{const st=pitchSemitones(v,state.strength??70);return `${st>0?'+':''}${st.toFixed(1)} st`};
+ // Hard Tune strength is the Pitch effect's own tune strength (not the pitch shift). Moving it updates the live monitor at once and re-tunes the take after a short pause.
+ const tuneTimer=useRef<number|undefined>(undefined);
+ const retuneFor=retuneForStrength;
+ const setTune=(v:number)=>{onChange({enabled:v>0,strength:v,retuneSpeedMs:retuneFor(v)});window.clearTimeout(tuneTimer.current);tuneTimer.current=window.setTimeout(()=>onTune?.(v,retuneFor(v)),350)};
  return <article className={`fx-panel ${state.enabled?'fx-active':''}`}>
   <div className="fx-head">
    <div className="fx-thumb" style={{backgroundImage:`url(/images/studio-${EFFECT_ART[effect]}.webp)`}}/>
@@ -602,17 +578,9 @@ function EffectPanel({effect,state,onChange,onPreview,previewing=false}:{effect:
    <button type="button" className="fx-preview" aria-label={previewing?'Stop preview':`Preview ${EFFECT_TITLE[effect]}`} onClick={onPreview}>{previewing?<Pause size={16}/>:<Play size={16}/>}<span>{previewing?'Stop':'Play'}</span></button>
    <Toggle on={state.enabled} label={`${EFFECT_TITLE[effect]} on or off`} onChange={v=>onChange({enabled:v})}/>
   </div>
-  {effect==='eq'&&<><EqResponse state={state}/><ParametricEq state={state} onChange={onChange}/></>}
-  {!(effect==='eq'&&state.preset==='Parametric')&&<Control label="Strength" value={state.amount} format={isPitch?pitchFmt:undefined} onChange={setStrength}/>}
-  {effect==='reverb'&&<ReverbShape state={state} onChange={onChange}/>}
-  <p className="hint">{isPitch?'Pitch changes playback speed. Auto Tune is set in its own panel.':effect==='voiceHigh'||effect==='voiceBaby'?'Raises pitch by changing playback speed, like Pitch, and adds a little tone. The slider sets how far it lifts.':effect==='voiceBehind'?'Makes the voice darker and more distant. The slider sets how far back it sits.':'One slider sets how strongly this effect is applied.'}</p>
+  {isPitch?<Control label="Hard tune strength" value={state.strength??85} min={0} max={100} format={v=>v===0?'Off':`${v}%`} onChange={setTune}/>:<Control label="Strength" value={state.amount} onChange={setStrength}/>}
+  <p className="hint">{isPitch?'Hard tune snaps the voice to the project key. The slider sets how strongly; 100% is the classic hard-tuned sound.':effect==='voiceHigh'||effect==='voiceBaby'?'Raises pitch by changing playback speed, like Pitch, and adds a little tone. The slider sets how far it lifts.':effect==='voiceBehind'?'Makes the voice darker and more distant. The slider sets how far back it sits.':'One slider sets how strongly this effect is applied.'}</p>
  </article>;
-}
-
-function EqResponse({state}:{state:EffectState}){
- const bands=state.bands?.length===4?state.bands:DEFAULT_EQ_BANDS;
- const points=Array.from({length:96},(_,i)=>{const hz=20*Math.pow(1000,i/95),x=12+i/95*276;let db=0;if(state.preset==='Parametric'){for(const b of bands){const oct=Math.log2(hz/b.freq),width=Math.max(.12,1/(b.q||.7));db+=(b.gain||0)*Math.exp(-.5*(oct/width)**2)}}else{const presets:Record<string,[number,number,number]>={'Vocal clarity':[1,-1,2],'Brightness':[-.5,0,3],'Mid-range scoop':[0,-3,1],'Low and high boost':[2,-1,2],'Deep & clear':[3,-2,1],'Telephone':[-5,2,-7]};const a=presets[state.preset]||[0,0,0];db=a[0]*Math.exp(-Math.pow(Math.log(hz/120)/1.1,2))+a[1]*Math.exp(-Math.pow(Math.log(hz/700)/.9,2))+a[2]/(1+Math.exp(-(Math.log(hz/3500))*2))}return `${x.toFixed(1)},${48-Math.max(-12,Math.min(12,db))*2.65}`}).join(' ');
- return <div className="eq-response"><div className="eq-response-label"><span>+12 dB</span><span>0 dB</span><span>−12 dB</span></div><svg viewBox="0 0 300 82" role="img" aria-label="Live EQ frequency response"><path d="M12 16H288M12 48H288M12 80H288" stroke="#343a46" strokeDasharray="3 4" fill="none"/><polygon points={`12,48 ${points} 288,48`} fill="rgba(47,123,255,.16)"/><polyline points={points} fill="none" stroke="#2f7bff" strokeWidth="2.4" strokeLinejoin="round"/><text x="12" y="11" fill="#9099aa" fontSize="8">20 Hz</text><text x="145" y="11" fill="#9099aa" fontSize="8">1 kHz</text><text x="263" y="11" fill="#9099aa" fontSize="8">20 kHz</text></svg></div>
 }
 
 function ClipMenu({s,menu,onClose,onTool,onRemoved,onMergePick}:{s:StudioState;menu:{trackId:string;clipId:string;rect:{left:number;top:number;width:number;height:number}};onClose:()=>void;onTool:(k:'shift'|'fade'|'denoise'|'autoclean')=>void;onRemoved:()=>void;onMergePick:()=>void}){
@@ -689,7 +657,18 @@ function ClipToolSheet({s,tool,onClose}:{s:StudioState;tool:{kind:'shift'|'fade'
 }
 
 
-const TUNE_STYLES=[{name:'Natural',strength:40,retune:150},{name:'Studio',strength:62,retune:80},{name:'Hard Tune',strength:100,retune:5}];
+const TUNE_STYLES=[{name:'Smooth',strength:70,retune:retuneForStrength(70)},{name:'Studio',strength:88,retune:retuneForStrength(88)},{name:'Hard Tune',strength:100,retune:retuneForStrength(100)}];
+/** One tap for the big sound: switches on Bass (Massive deep) and Punch (Punchy attack) together, both at full strength to start. Strength is then set on each tab. */
+function applyBassPunch(s:StudioState,track:Track){
+ s.updateTrack(track.id,t=>({...t,
+  effects:{...t.effects,
+   bass:{...t.effects.bass,enabled:true,amount:70,mix:100,preset:'Massive deep'},
+   transient:{...t.effects.transient,enabled:true,amount:65,mix:100,preset:'Punchy attack'}},
+  fxBase:t.fxBase?{...t.fxBase,bass:{...t.fxBase.bass,enabled:true,amount:70,mix:100,preset:'Massive deep'},transient:{...t.fxBase.transient,enabled:true,amount:65,mix:100,preset:'Punchy attack'}}:undefined,
+  manualFx:[...new Set([...(t.manualFx??[]),'bass','transient'])]}));
+ s.setEffectTab('bass');
+ s.notify(`Bass & Punch on for ${track.name}`);
+}
 function FxList({s,track}:{s:StudioState;track:Track}){
- return <nav className="fx-tabs fx-sublist" aria-label="Effects in FX">{FX_GROUP.map(k=><button type="button" key={k} className={`${s.effectTab===k?'chosen':''} ${track.effects[k].enabled?'enabled':''}`} aria-pressed={s.effectTab===k} onClick={()=>s.setEffectTab(k)}>{EFFECT_TAB[k]}</button>)}</nav>;
+ return <nav className="fx-tabs fx-sublist" aria-label="Effects in FX"><button type="button" className="fx-bass-punch" onClick={()=>applyBassPunch(s,track)}>Bass &amp; Punch</button>{FX_GROUP.map(k=><button type="button" key={k} className={`${s.effectTab===k?'chosen':''} ${track.effects[k].enabled?'enabled':''}`} aria-pressed={s.effectTab===k} onClick={()=>{if(!track.effects[k].enabled){s.addEffect(k,track);if(k==='pitch')void s.autoTune(100,2)}s.setEffectTab(k)}}>{EFFECT_TAB[k]}</button>)}</nav>;
 }
