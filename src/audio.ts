@@ -39,7 +39,7 @@ export type Track = {id:string;name:string;kind:'vocal'|'beat'|'choir';color:str
 export const hasSend=(t:Pick<Track,'sendReverb'|'sendEcho'>)=>(t.sendReverb||0)>0||(t.sendEcho||0)>0;
 export function trackClips(t:Track):AudioClip[]{return t.clips?.length?t.clips:[{id:`${t.id}:main`,buffer:t.buffer,offsetMs:t.offsetMs||0}]};
 export const defaultEffects = ():Record<EffectKey,EffectState> => ({
- pitch:{enabled:false,amount:50,mix:100,preset:'Natural',strength:100,retuneSpeedMs:5},
+ pitch:{enabled:false,amount:50,mix:100,preset:'Natural',strength:95,retuneSpeedMs:retuneForStrength(95)},
  // Every effect starts OFF: a new track is a clean signal and the dock shows no effect icons. The numbers below are only the starting
  // amount/preset an effect gets when the user switches it on (FX page toggle or Strength slider, the dock + picker, or a preset).
  highpass:{enabled:false,amount:22,mix:100,preset:'Vocal rumble cut'},
@@ -84,6 +84,8 @@ export const isEmptyTrack=(t:Track)=>trackClips(t).every(c=>c.buffer.length<=1);
 export const NUDGE_MIN=-1000,NUDGE_MAX=2000;
 /** Soft pitch/speed curve: small slider moves give tiny changes (about 0.5 semitone for 10 steps off centre),
  *  and only the far ends reach a big shift. Curve is quadratic so fine control sits around the centre. */
+/** Retune speed for a Pitch strength: the stronger the correction, the faster it snaps (100% = 4 ms robotic, 40% = about 26 ms smooth). */
+export function retuneForStrength(strength:number){return Math.round(Math.max(4,40-Math.max(0,Math.min(100,strength))*.36))}
 export function pitchSemitones(amount:number,strength=70){const d=Math.max(-1,Math.min(1,(amount-50)/50));return Math.sign(d)*d*d*12*(strength/100)}
 /** Voice character pitch offset: 'Super high' (+5..+19 st) and 'Baby voice' (+3..+10 st) raise pitch by playback rate, like the Pitch effect. 'Behind you' does not change pitch. */
 export function voiceSemitones(preset:string,amount:number){const a=Math.max(0,Math.min(100,Number.isFinite(amount)?amount:0))/100;return preset==='Super high'?5+14*a:preset==='Baby voice'?3+7*a:0}
@@ -652,6 +654,8 @@ export class AudioStudio{
  private monitorFx(fx:Record<EffectKey,EffectState>):Record<EffectKey,EffectState>{
   if(!this.monitorPunchy)return fx;
   const own=(Object.keys(fx) as EffectKey[]).filter(k=>fx[k]?.enabled);
+  // Once the user has added any effect, the monitor plays exactly what they added: no EQ, de-esser or compressor appears by itself.
+  if(own.length)return fx;
   // Live monitor pushes bass weight, punch and loudness further than the recorded chain, so the voice is heard clearly over a beat.
   return applyChain(fx,chainFor('punchy-bass-vocal'),[...own,'gate'],{bass:18,transient:20,compressor:10,saturation:8});
  }
