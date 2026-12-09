@@ -758,7 +758,8 @@ export function useStudio(){
  const presetEffects=(base:Record<EffectKey,EffectState>,preset:PresetDef):Record<EffectKey,EffectState>=>{
   const effects={...base},g=preset.genre;
   // Stronger, audible presets: every preset also rebuilds the professional base chain, so switching presets really changes the sound.
-  const v={highpass:34,deesser:42,saturation:20,limiter:42,...preset.values} as Record<string,number>;
+  // Only the values the preset names are applied. Nothing else is added or switched off.
+  const v={...preset.values} as Record<string,number>;
   for(const [k,raw] of Object.entries(v) as [EffectKey,number][]){
    const prev=effects[k];
    // boost the preset's own numbers a little so differences between presets are obvious
@@ -766,8 +767,6 @@ export function useStudio(){
    const name=k==='eq'?(GENRE_EQ[g]??'Vocal clarity'):k==='reverb'?(GENRE_REVERB[g]??'Small club'):k==='echo'?(GENRE_ECHO[g]??'Slapback'):k==='compressor'?(GENRE_COMP[g]??'Vocal'):k==='saturation'?(GENRE_SAT[g]??'Warm tape'):k==='limiter'?(GENRE_LIMIT[g]??'Transparent peak'):prev.preset;
    effects[k]={...prev,enabled:n>0,amount:n,mix:['reverb','echo','chorus','stereo','saturation'].includes(k)?Math.min(70,Math.max(14,Math.round(n*(k==='saturation'?1.3:1.25)+6))):100,preset:name};
   }
-  // effects the preset does not mention are tidied so presets do not inherit leftovers from a previous one
-  for(const k of ['chorus','stereo','echo','reverb','bass'] as EffectKey[])if(!(k in v))effects[k]={...effects[k],enabled:false};
   return effects;
  };
  /** Effects for a track: its base with every listed preset applied in order. */
