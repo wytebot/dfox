@@ -314,6 +314,7 @@ export function useStudio(){
     if(recAbort.current){engine.stop();setPlaying(false);return}
    }
    engine.onClip=()=>{haptic.warning();notify('Mic is clipping: move back from the mic or lower your input volume')};
+   engine.onMonitorFallback=(m)=>notify(m);
    await engine.record(async rawBuffer=>{
     try{
      // Loudness-first input stage: clean up the noise floor, bring the voice to a strong level, then soft-limit peaks.

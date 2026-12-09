@@ -89,6 +89,13 @@ export default function Studio({s}:{s:StudioState}){
  const [addOpen,setAddOpen]=useState(false);
  const [mixerOpen,setMixerOpen]=useState(false);
  const [fxSel,setFxSel]=useState<DockKey[]>([]);
+ const [vocalPresetOpen,setVocalPresetOpen]=useState(false);
+ const [savedVocalPresets,setSavedVocalPresets]=useState<SavedVocalPreset[]>(()=>{try{const v=JSON.parse(localStorage.getItem('dfox.vocal-presets')||'[]');return Array.isArray(v)?v as SavedVocalPreset[]:[]}catch{return[]}});
+ useEffect(()=>{try{localStorage.setItem('dfox.vocal-presets',JSON.stringify(savedVocalPresets))}catch{s.notify('Could not save custom vocal presets on this device')}},[savedVocalPresets]);
+ const [vocalPanelExpanded,setVocalPanelExpanded]=useState(false);
+ const [proTweaksOpen,setProTweaksOpen]=useState(false);
+ const [vocalNodeTab,setVocalNodeTab]=useState<'fx'|'compressor'|'eq'|'echo'|'reverb'>('fx');
+ const vocalTuneTimer=useRef<number|undefined>(undefined);
  useEffect(()=>{setFxCard(null);setFxSel([])},[s.currentTrack?.id]);
  const p=s.project;
  const tracks=p?.tracks||[];
@@ -228,6 +235,43 @@ export default function Studio({s}:{s:StudioState}){
    <div className="top-actions"><IconButton label="Level meters and key" pressed={meterOpen} onClick={toggleMeters}><Activity/></IconButton><IconButton label="Studio settings" onClick={()=>setSettingsOpen(true)}><Settings/></IconButton></div>
   </header>
 
+  <section className="vocal-quick-studio" aria-label="One-tap vocal studio">
+   <div className="vocal-quick-head"><div><span className="eyebrow">VOCAL CHAIN</span><b>{cur?.fxPresets?.[0] || 'One-tap vocal sound'}</b></div><div className="vocal-head-actions"><button type="button" className="vocal-preset-open" onClick={()=>setVocalPresetOpen(true)}>Preset <ChevronDown size={15}/></button><button type="button" className="vocal-preset-open" aria-expanded={vocalPanelExpanded} onClick={()=>setVocalPanelExpanded(v=>!v)}>{vocalPanelExpanded?'Collapse':'Open FX'} <ChevronDown size={15}/></button></div></div>
+   {cur&&cur.kind!=='beat'?<>
+    <div className="vocal-node-row">
+     {([['FX','fx'],['COMP','compressor'],['EQ','eq'],['ECHO','echo'],['VERB','reverb']] as const).map(([label,key],i)=><button type="button" key={key} className={`vocal-node ${vocalNodeTab===key?'active':''}`} onClick={()=>{setVocalNodeTab(key);setVocalPanelExpanded(true)}}><span>{i+1}</span><b>{label}</b><small>{key==='fx'?(cur.effects.pitch.enabled?'Tuned':'Off'):cur.effects[key].enabled?cur.effects[key].preset:'Off'}</small></button>)}
+    </div>
+    {vocalPanelExpanded&&<div className="vocal-expanded-panel">
+    <div className="vocal-chip-panel" aria-label={`${vocalNodeTab} quick presets`}>
+     {vocalNodeTab==='fx'?VOCAL_PACK_GROUPS.map(group=><div className="vocal-pack-category" key={group.label}><b>{group.label}</b><div>{group.names.map(name=><button type="button" key={name} className="vocal-chip" onClick={()=>applyQuickVocalPack(s,cur,name)}>{name}</button>)}</div></div>):
+      (vocalNodeTab==='compressor'?['Rap','Pop','Moderate','Parallel Compression','Blasted']:vocalNodeTab==='eq'?['Low and high boost','Vocal clarity','Mid-range scoop','Brightness','Telephone']:vocalNodeTab==='echo'?['8th note bounce','Right to left','Slapback','Resonant buzz','Dream tail']:['Small club','Medium room','Large hall','Stereo width','Cathedral']).map(name=>{
+       const key:EffectKey=vocalNodeTab==='compressor'?'compressor':vocalNodeTab==='eq'?'eq':vocalNodeTab==='echo'?'echo':'reverb';
+       const patch:Partial<EffectState>=key==='compressor'?{preset:name,amount:name==='Blasted'?92:name==='Rap'?76:name==='Pop'?58:48}:key==='eq'?{preset:name,amount:50}:key==='echo'?{preset:name==='Dream tail'?'8th note bounce':name,amount:32,mix:22}:{preset:name,amount:name==='Cathedral'?65:42,mix:22};
+       return <button type="button" key={name} className="vocal-chip" onClick={()=>s.updateTrack(cur.id,t=>({...t,effects:{...t.effects,[key]:{...t.effects[key],...patch,enabled:true}}}))}>{name}</button>;
+      })}
+    </div>
+    <div className="vocal-quick-controls">
+     <label>Pitch correction <b>{cur.effects.pitch.strength??85}%</b><input aria-label="Pitch correction strength" type="range" min="0" max="100" value={cur.effects.pitch.strength??85} onChange={e=>{s.updateTrack(cur.id,t=>({...t,effects:{...t.effects,pitch:{...t.effects.pitch,enabled:Number(e.target.value)>0,strength:Number(e.target.value),retuneSpeedMs:Number(e.target.value)>=85?2:Number(e.target.value)>=65?8:Math.round(80-(Number(e.target.value)*.85))}}}));window.clearTimeout(vocalTuneTimer.current);vocalTuneTimer.current=window.setTimeout(()=>void s.autoTune(Number(e.target.value),Number(e.target.value)>=85?2:Number(e.target.value)>=65?8:Math.round(80-(Number(e.target.value)*.85))),450)}}/></label>
+     <button type="button" className="pro-tweaks-toggle" onClick={()=>setProTweaksOpen(v=>!v)}>{proTweaksOpen?'Hide':'Pro Tweaks'} <ChevronDown size={14}/></button>
+    </div>
+    {proTweaksOpen&&<div className="vocal-pro-note"><b>Advanced controls</b><p>Open FX to adjust individual effect parameters. Raw DSP controls remain grouped by effect to avoid accidental changes while recording.</p><button type="button" className="btn subtle sm" onClick={()=>s.setScreen('fx')}>Open full FX controls</button></div>}
+     </div>}
+   </>:<div className="vocal-quick-empty">Select or create a vocal track to shape your sound.</div>}
+  </section>
+  {vocalPresetOpen&&<Sheet title="One-Tap Vocal Presets" eyebrow="Artist & vibe chains" subtitle="Each preset configures pitch, compression, EQ, echo and reverb together." onClose={()=>setVocalPresetOpen(false)}>
+   {cur&&cur.kind!=='beat'&&<button type="button" className="btn primary full" onClick={()=>s.setModal({kind:'prompt',title:'Save vocal preset as',placeholder:'My signature sound',confirmLabel:'Save preset',onConfirm:name=>{const clean=name.trim().slice(0,40);if(!clean)return;setSavedVocalPresets(v=>[...v.filter(x=>x.name.toLowerCase()!==clean.toLowerCase()),{id:`vp-${Date.now()}`,name:clean,effects:cur.effects,plugins:cur.plugins}]);s.notify(`${clean} saved`)}})}><Save size={15}/> Save As</button>}
+   {savedVocalPresets.length>0&&<div className="saved-vocal-presets"><b>Your presets</b>{savedVocalPresets.map(preset=><div key={preset.id}><button type="button" onClick={()=>{if(!cur||cur.kind==='beat')return;s.updateTrack(cur.id,t=>({...t,effects:preset.effects,plugins:preset.plugins,fxPresets:[preset.name],manualFx:[]}));const pitch=preset.effects.pitch;void s.autoTune(pitch.enabled?pitch.strength||0:0,pitch.retuneSpeedMs||18);setVocalPresetOpen(false);s.notify(`${preset.name} loaded`)}}>{preset.name}</button><button type="button" aria-label={`Delete ${preset.name}`} onClick={()=>setSavedVocalPresets(v=>v.filter(x=>x.id!==preset.id))}>×</button></div>)}</div>}
+   <div className="vocal-preset-grid">{[
+    {name:'Afrobeats Hit',desc:'Warm chest, crisp air and rhythmic space',pitch:88,comp:66,eq:'Low and high boost',echo:'8th note bounce',reverb:'Small club',bass:68,sat:24},
+    {name:'Punchy Bass Vocal',desc:'Full low-end weight with a tight, punchy attack',pitch:88,comp:78,eq:'Low and high boost',echo:'Slapback',reverb:'Small club',bass:76,sat:28,punch:46},
+    {name:'Hard Trap',desc:'Hard tune, tight punch and bright presence',pitch:98,comp:86,eq:'Brightness',echo:'Slapback',reverb:'Small club',bass:42,sat:38},
+    {name:'Bass Rap Boss',desc:'Heavy vocal body with forward attack',pitch:90,comp:82,eq:'Low and high boost',echo:'Right to left',reverb:'Medium room',bass:82,sat:35},
+    {name:'Smooth R&B / P-Tain',desc:'Soft tuning, rounded warmth and lush tail',pitch:72,comp:48,eq:'Vocal clarity',echo:'Dream tail',reverb:'Large hall',bass:54,sat:16},
+    {name:'Radio Pop',desc:'Clear, controlled and polished',pitch:84,comp:62,eq:'Brightness',echo:'Slapback',reverb:'Medium room',bass:36,sat:18},
+    {name:'Podcast / Studio Clean',desc:'Natural tone, close and dry',pitch:0,comp:58,eq:'Vocal clarity',echo:'Slapback',reverb:'Small club',bass:28,sat:8},
+    {name:'Wide Doubler',desc:'Wide stereo vocal with gentle ambience',pitch:78,comp:54,eq:'Vocal clarity',echo:'Right to left',reverb:'Stereo width',bass:38,sat:14}
+   ].map(preset=><button type="button" key={preset.name} className="vocal-preset-card" onClick={()=>{if(!cur||cur.kind==='beat'){s.notify('Select a vocal track first');return}const base=defaultEffects();const next={...base};const put=(k:EffectKey,patch:Partial<EffectState>)=>{next[k]={...next[k],...patch,enabled:true}};if(preset.pitch>0)put('pitch',{strength:preset.pitch,amount:50,mix:100,preset:'Hard Tune',retuneSpeedMs:preset.pitch>=90?2:preset.pitch>=80?5:16});put('compressor',{amount:preset.comp,preset:preset.comp>=80?'Blasted':preset.comp>=60?'Rap':'Pop'});put('eq',{amount:50,preset:preset.eq});put('echo',{amount:30,mix:22,preset:preset.echo==='Dream tail'?'8th note bounce':preset.echo,timeMs:preset.echo==='Slapback'?110:240,feedback:28});put('reverb',{amount:42,mix:preset.reverb==='Large hall'?34:18,preset:preset.reverb==='Stereo width'?'Stereo width':preset.reverb});put('bass',{amount:preset.bass,mix:100,preset:preset.bass>=65?'Deep bass':'Warmth'});if(preset.punch)put('transient',{amount:preset.punch,preset:'Punchy attack'});put('saturation',{amount:preset.sat,mix:24,preset:'Warm tape'});put('deesser',{amount:42,preset:'Soft S control'});put('gate',{amount:28,preset:'Room noise'});put('highpass',{amount:16,preset:'Vocal rumble cut'});if(preset.name==='Podcast / Studio Clean'){next.echo.enabled=false;next.reverb.enabled=false;}s.updateTrack(cur.id,t=>({...t,effects:next,fxPresets:[preset.name],fxBase:undefined,manualFx:[]}));void s.autoTune(preset.pitch,preset.pitch>=90?2:preset.pitch>=80?5:16);setVocalPresetOpen(false);s.notify(`${preset.name} applied to ${cur.name}`)}}><b>{preset.name}</b><span>{preset.desc}</span><small>Apply full chain <ArrowLeftRight size={12}/></small></button>)}</div>
+  </Sheet>}
 
   <section className="transport-readout" aria-label="Transport">
    <span ref={timeRef} className={`time ${s.recording?'rec':''}`}>00:00.0</span>
@@ -460,55 +504,46 @@ function EffectCard({s,track,effect,onClose,onStep}:{s:StudioState;track:Track;e
 
 export function FxPage({s}:{s:StudioState}){
  const t=s.currentTrack;
+ const tuneTimer=useRef<number|undefined>(undefined);
  return <main className="page">
   <header className="topbar"><IconButton label="Back" onClick={()=>s.setScreen('studio')}><ArrowLeft/></IconButton><b className="bar-title">{t?`FX · ${t.name}`:'FX'}</b>{t?<button type="button" className="btn subtle sm" onClick={()=>s.saveTrackSettings(t)}><Save size={14}/> Save</button>:<span/>}</header>
-  {!t?<div className="empty slim"><p>Select a track in the studio, then open FX again.</p><button type="button" className="btn primary sm" onClick={()=>s.setScreen('studio')}>Go to studio</button></div>:<VocalChain s={s}/>}
+  {!t?<div className="empty slim"><p>Select a track in the studio, then open FX again.</p><button type="button" className="btn primary sm" onClick={()=>s.setScreen('studio')}>Go to studio</button></div>:<>
+   <FxPresetPicker s={s} track={t}/>
+   <details className="fx-advanced"><summary>Fine-tune effects</summary>
+   <div className="card">
+    <Control label="Volume" value={Math.round(t.volume*100)} max={400} onChange={v=>s.updateTrack(t.id,x=>({...x,volume:v/100}))}/>
+    <Control label="Pan" value={Math.round(t.pan*100)} min={-100} max={100} format={panFmt} onChange={v=>s.updateTrack(t.id,x=>({...x,pan:v/100}))}/>
+    <Control label="Nudge (timing)" value={Math.round(t.offsetMs||0)} min={NUDGE_MIN} max={NUDGE_MAX} step={10} format={nudgeFmt} onChange={v=>s.updateTrack(t.id,x=>({...x,offsetMs:v}))}/>
+    <Control label="Input trim" value={t.trimDb||0} min={-24} max={12} step={.5} format={dbFmt} onChange={v=>s.updateTrack(t.id,x=>({...x,trimDb:v}))}/>
+    <Control label="Reverb send" value={t.sendReverb||0} onChange={v=>s.updateTrack(t.id,x=>({...x,sendReverb:v}))}/>
+    <Control label="Echo send" value={t.sendEcho||0} onChange={v=>s.updateTrack(t.id,x=>({...x,sendEcho:v}))}/>
+    <div className="auto-section"><b>Vocal tone</b><small>Gentle studio EQ at the start of the chain. Each is limited to about 3 dB, so it cannot overdo it.</small>
+     {VOCAL_PLUGINS.map(pl=><Control key={pl.id} label={pl.name} value={Math.round((t.plugins?.[pl.id]??0)*100)} min={0} max={100} format={v=>v===0?'Off':`${v}%`} onChange={v=>s.updateTrack(t.id,x=>{const next={...x.plugins,[pl.id]:v/100};if(v===0)delete next[pl.id];return{...x,plugins:Object.keys(next).length?next:undefined}})}/>)}
+     <p className="hint">{VOCAL_PLUGINS.map(pl=>pl.description).join(' ')}</p></div>
+    <p className="hint">Input trim sets the level going into the effects. Sends feed a shared reverb and echo after the fader, so one space can glue several tracks together.</p>
+    <div className="auto-section"><b>Automation</b><small>Draw volume or pan changes over time. They play live and are included in WAV, MP3, M4A and stem exports.</small>
+     <AutomationEditor track={t} headSec={s.engine.cursor()} onChange={(k,pts)=>s.updateTrack(t.id,x=>{const a={...x.automation};if(pts)a[k]=pts;else delete a[k];return{...x,automation:Object.keys(a).length?a:undefined}})}/></div>
+   </div>
+   <div className="tuning-settings">
+    <div className="tuning-head"><div><b>Auto Tune</b><small>Drag to set how strongly notes are pulled into the key</small></div><button type="button" className="btn subtle sm" onClick={()=>s.setShowTuneSettings(v=>!v)}><Settings2 size={15}/>{s.showTuneSettings?'Hide':'Key'}</button></div>
+    <div className="chips tune-styles" aria-label="Auto Tune style">{TUNE_STYLES.map(st=>{const on=(t.effects.pitch.strength??0)===st.strength&&(t.effects.pitch.retuneSpeedMs??55)===st.retune;return <button type="button" key={st.name} className={on?'selected':''} onClick={()=>{window.clearTimeout(tuneTimer.current);s.updateTrack(t.id,x=>({...x,effects:{...x.effects,pitch:{...x.effects.pitch,strength:st.strength,retuneSpeedMs:st.retune}}}));void s.autoTune(st.strength,st.retune)}}>{st.name}</button>})}</div>
+    <Control label="Auto Tune strength" value={t.effects.pitch.strength??0} min={0} max={100} format={v=>v===0?'Off':`${v}%`} onChange={v=>{s.updateTrack(t.id,x=>({...x,effects:{...x.effects,pitch:{...x.effects.pitch,strength:v}}}));window.clearTimeout(tuneTimer.current);tuneTimer.current=window.setTimeout(()=>void s.autoTune(v),450)}}/>
+    {s.showTuneSettings&&<div className="tuning-selects"><Picker label="Key" value={s.musicalKey} options={['C','C♯','D','D♯','E','F','F♯','G','G♯','A','A♯','B']} onChange={s.setMusicalKey}/><Picker label="Scale" value={s.musicalScale} options={['Major','Minor','Harmonic Minor','Pentatonic Major','Pentatonic Minor']} onChange={v=>s.setMusicalScale(asScale(v))}/></div>}
+   </div>
+   {t.kind!=='beat'&&(()=>{const pl=trackClips(t)[0]?.polishLevel;const done=trackClips(t).some(c=>c.polish);return <div className="tuning-settings">
+    <div className="tuning-head"><div><b>Vocal Polish</b><small>One tap: clean between phrases, even out and lift the level, add width, then protect the peaks</small></div></div>
+    <div className="chips" aria-label="Vocal Polish strength">{(['light','balanced','strong'] as const).map(l=><button type="button" key={l} disabled={s.polishBusy} className={pl===l?'selected':''} onClick={()=>{void s.polishTrack(l)}}>{l[0].toUpperCase()+l.slice(1)}</button>)}</div>
+    <div className="row gap-8 pad-top"><button type="button" className="btn primary sm" disabled={s.polishBusy} onClick={()=>{void s.polishTrack(pl||'balanced')}}><Sparkles size={14}/> {s.polishBusy?'Polishing…':done?'Re-polish':'Polish vocal'}</button>{done&&<button type="button" className="btn subtle sm" disabled={s.polishBusy} onClick={s.undoPolish}><RotateCcw size={14}/> Undo</button>}</div>
+   </div>})()}
+   <nav className="fx-tabs" aria-label="Effect categories">{FX_CATEGORIES.map(c=><button type="button" key={c.id} className={`${categoryOf(s.effectTab)===c.id?'chosen':''}`} aria-pressed={categoryOf(s.effectTab)===c.id} onClick={()=>s.setEffectTab(c.id==='fx'?(categoryOf(s.effectTab)==='fx'?s.effectTab:'pitch'):c.id as EffectKey)}>{c.label}</button>)}</nav>
+   {categoryOf(s.effectTab)==='fx'&&<FxList s={s} track={t}/>}
+   <div className="fx-card-list"><EffectPanel effect={s.effectTab} state={t.effects[s.effectTab]} onChange={patch=>s.updateTrack(t.id,x=>({...x,effects:{...x.effects,[s.effectTab]:{...x.effects[s.effectTab],...patch}}}))} onReset={()=>s.updateTrack(t.id,x=>({...x,effects:{...x.effects,[s.effectTab]:defaultEffects()[s.effectTab]}}))} onPreview={()=>s.previewTrack(t)} previewing={s.previewTrackId===t.id} /></div>
+   <div className="row gap-8 pad-top">
+    <button type="button" className="btn subtle" onClick={()=>s.resetTrackSettings(t.id)}><RotateCcw size={14}/> Reset track</button>
+    <button type="button" className="btn subtle" onClick={()=>{s.setShowEffects(false);s.setShowChoir(true)}}><Layers size={14}/> Choir Studio</button>
+   </div>
+  </details></>}
  </main>;
-}
-function VocalChain({s}:{s:StudioState}){
- const cur=s.currentTrack;
- const [vocalPresetOpen,setVocalPresetOpen]=useState(false);
- const [savedVocalPresets,setSavedVocalPresets]=useState<SavedVocalPreset[]>(()=>{try{const v=JSON.parse(localStorage.getItem('dfox.vocal-presets')||'[]');return Array.isArray(v)?v as SavedVocalPreset[]:[]}catch{return[]}});
- useEffect(()=>{try{localStorage.setItem('dfox.vocal-presets',JSON.stringify(savedVocalPresets))}catch{s.notify('Could not save custom vocal presets on this device')}},[savedVocalPresets]);
- const [vocalNodeTab,setVocalNodeTab]=useState<'fx'|'compressor'|'eq'|'echo'|'reverb'>('fx');
- const vocalTuneTimer=useRef<number|undefined>(undefined);
- return <>
-  <section className="vocal-quick-studio fx-vocal-chain" aria-label="One-tap vocal studio">
-   <div className="vocal-quick-head"><div><span className="eyebrow">VOCAL CHAIN</span><b>{cur?.fxPresets?.[0] || 'One-tap vocal sound'}</b></div><div className="vocal-head-actions"><button type="button" className="vocal-preset-open" onClick={()=>setVocalPresetOpen(true)}>Preset <ChevronDown size={15}/></button></div></div>
-   {cur&&cur.kind!=='beat'?<>
-    <div className="vocal-node-row">
-     {([['FX','fx'],['COMP','compressor'],['EQ','eq'],['ECHO','echo'],['VERB','reverb']] as const).map(([label,key],i)=><button type="button" key={key} className={`vocal-node ${vocalNodeTab===key?'active':''}`} onClick={()=>{setVocalNodeTab(key)}}><span>{i+1}</span><b>{label}</b><small>{key==='fx'?(cur.effects.pitch.enabled?'Tuned':'Off'):cur.effects[key].enabled?cur.effects[key].preset:'Off'}</small></button>)}
-    </div>
-    <div className="vocal-expanded-panel">
-    <div className="vocal-chip-panel" aria-label={`${vocalNodeTab} quick presets`}>
-     {vocalNodeTab==='fx'?VOCAL_PACK_GROUPS.map(group=><div className="vocal-pack-category" key={group.label}><b>{group.label}</b><div>{group.names.map(name=><button type="button" key={name} className="vocal-chip" onClick={()=>applyQuickVocalPack(s,cur,name)}>{name}</button>)}</div></div>):
-      (vocalNodeTab==='compressor'?['Rap','Pop','Moderate','Parallel Compression','Blasted']:vocalNodeTab==='eq'?['Low and high boost','Vocal clarity','Mid-range scoop','Brightness','Telephone']:vocalNodeTab==='echo'?['8th note bounce','Right to left','Slapback','Resonant buzz','Dream tail']:['Small club','Medium room','Large hall','Stereo width','Cathedral']).map(name=>{
-       const key:EffectKey=vocalNodeTab==='compressor'?'compressor':vocalNodeTab==='eq'?'eq':vocalNodeTab==='echo'?'echo':'reverb';
-       const patch:Partial<EffectState>=key==='compressor'?{preset:name,amount:name==='Blasted'?92:name==='Rap'?76:name==='Pop'?58:48}:key==='eq'?{preset:name,amount:50}:key==='echo'?{preset:name==='Dream tail'?'8th note bounce':name,amount:32,mix:22}:{preset:name,amount:name==='Cathedral'?65:42,mix:22};
-       return <button type="button" key={name} className="vocal-chip" onClick={()=>s.updateTrack(cur.id,t=>({...t,effects:{...t.effects,[key]:{...t.effects[key],...patch,enabled:true}}}))}>{name}</button>;
-      })}
-    </div>
-    <div className="vocal-quick-controls">
-     <label>Pitch correction <b>{cur.effects.pitch.strength??85}%</b><input aria-label="Pitch correction strength" type="range" min="0" max="100" value={cur.effects.pitch.strength??85} onChange={e=>{s.updateTrack(cur.id,t=>({...t,effects:{...t.effects,pitch:{...t.effects.pitch,enabled:Number(e.target.value)>0,strength:Number(e.target.value),retuneSpeedMs:Number(e.target.value)>=85?2:Number(e.target.value)>=65?8:Math.round(80-(Number(e.target.value)*.85))}}}));window.clearTimeout(vocalTuneTimer.current);vocalTuneTimer.current=window.setTimeout(()=>void s.autoTune(Number(e.target.value),Number(e.target.value)>=85?2:Number(e.target.value)>=65?8:Math.round(80-(Number(e.target.value)*.85))),450)}}/></label>
-    </div>
-     </div>
-   </>:<div className="vocal-quick-empty">Select or create a vocal track to shape your sound.</div>}
-  </section>
-  {vocalPresetOpen&&<Sheet title="One-Tap Vocal Presets" eyebrow="Artist & vibe chains" subtitle="Each preset configures pitch, compression, EQ, echo and reverb together." onClose={()=>setVocalPresetOpen(false)}>
-   {cur&&cur.kind!=='beat'&&<button type="button" className="btn primary full" onClick={()=>s.setModal({kind:'prompt',title:'Save vocal preset as',placeholder:'My signature sound',confirmLabel:'Save preset',onConfirm:name=>{const clean=name.trim().slice(0,40);if(!clean)return;setSavedVocalPresets(v=>[...v.filter(x=>x.name.toLowerCase()!==clean.toLowerCase()),{id:`vp-${Date.now()}`,name:clean,effects:cur.effects,plugins:cur.plugins}]);s.notify(`${clean} saved`)}})}><Save size={15}/> Save As</button>}
-   {savedVocalPresets.length>0&&<div className="saved-vocal-presets"><b>Your presets</b>{savedVocalPresets.map(preset=><div key={preset.id}><button type="button" onClick={()=>{if(!cur||cur.kind==='beat')return;s.updateTrack(cur.id,t=>({...t,effects:preset.effects,plugins:preset.plugins,fxPresets:[preset.name],manualFx:[]}));const pitch=preset.effects.pitch;void s.autoTune(pitch.enabled?pitch.strength||0:0,pitch.retuneSpeedMs||18);setVocalPresetOpen(false);s.notify(`${preset.name} loaded`)}}>{preset.name}</button><button type="button" aria-label={`Delete ${preset.name}`} onClick={()=>setSavedVocalPresets(v=>v.filter(x=>x.id!==preset.id))}>×</button></div>)}</div>}
-   <div className="vocal-preset-grid">{[
-    {name:'Afrobeats Hit',desc:'Warm chest, crisp air and rhythmic space',pitch:88,comp:66,eq:'Low and high boost',echo:'8th note bounce',reverb:'Small club',bass:68,sat:24},
-    {name:'Punchy Bass Vocal',desc:'Full low-end weight with a tight, punchy attack',pitch:88,comp:78,eq:'Low and high boost',echo:'Slapback',reverb:'Small club',bass:76,sat:28,punch:46},
-    {name:'Hard Trap',desc:'Hard tune, tight punch and bright presence',pitch:98,comp:86,eq:'Brightness',echo:'Slapback',reverb:'Small club',bass:42,sat:38},
-    {name:'Bass Rap Boss',desc:'Heavy vocal body with forward attack',pitch:90,comp:82,eq:'Low and high boost',echo:'Right to left',reverb:'Medium room',bass:82,sat:35},
-    {name:'Smooth R&B / P-Tain',desc:'Soft tuning, rounded warmth and lush tail',pitch:72,comp:48,eq:'Vocal clarity',echo:'Dream tail',reverb:'Large hall',bass:54,sat:16},
-    {name:'Radio Pop',desc:'Clear, controlled and polished',pitch:84,comp:62,eq:'Brightness',echo:'Slapback',reverb:'Medium room',bass:36,sat:18},
-    {name:'Podcast / Studio Clean',desc:'Natural tone, close and dry',pitch:0,comp:58,eq:'Vocal clarity',echo:'Slapback',reverb:'Small club',bass:28,sat:8},
-    {name:'Wide Doubler',desc:'Wide stereo vocal with gentle ambience',pitch:78,comp:54,eq:'Vocal clarity',echo:'Right to left',reverb:'Stereo width',bass:38,sat:14}
-   ].map(preset=><button type="button" key={preset.name} className="vocal-preset-card" onClick={()=>{if(!cur||cur.kind==='beat'){s.notify('Select a vocal track first');return}const base=defaultEffects();const next={...base};const put=(k:EffectKey,patch:Partial<EffectState>)=>{next[k]={...next[k],...patch,enabled:true}};if(preset.pitch>0)put('pitch',{strength:preset.pitch,amount:50,mix:100,preset:'Hard Tune',retuneSpeedMs:preset.pitch>=90?2:preset.pitch>=80?5:16});put('compressor',{amount:preset.comp,preset:preset.comp>=80?'Blasted':preset.comp>=60?'Rap':'Pop'});put('eq',{amount:50,preset:preset.eq});put('echo',{amount:30,mix:22,preset:preset.echo==='Dream tail'?'8th note bounce':preset.echo,timeMs:preset.echo==='Slapback'?110:240,feedback:28});put('reverb',{amount:42,mix:preset.reverb==='Large hall'?34:18,preset:preset.reverb==='Stereo width'?'Stereo width':preset.reverb});put('bass',{amount:preset.bass,mix:100,preset:preset.bass>=65?'Deep bass':'Warmth'});if(preset.punch)put('transient',{amount:preset.punch,preset:'Punchy attack'});put('saturation',{amount:preset.sat,mix:24,preset:'Warm tape'});put('deesser',{amount:42,preset:'Soft S control'});put('gate',{amount:28,preset:'Room noise'});put('highpass',{amount:16,preset:'Vocal rumble cut'});if(preset.name==='Podcast / Studio Clean'){next.echo.enabled=false;next.reverb.enabled=false;}s.updateTrack(cur.id,t=>({...t,effects:next,fxPresets:[preset.name],fxBase:undefined,manualFx:[]}));void s.autoTune(preset.pitch,preset.pitch>=90?2:preset.pitch>=80?5:16);setVocalPresetOpen(false);s.notify(`${preset.name} applied to ${cur.name}`)}}><b>{preset.name}</b><span>{preset.desc}</span><small>Apply full chain <ArrowLeftRight size={12}/></small></button>)}</div>
-  </Sheet>}
- </>;
 }
 function FxPresetPicker({s,track}:{s:StudioState;track:Track}){
  const [genre,setGenre]=useState('All');
