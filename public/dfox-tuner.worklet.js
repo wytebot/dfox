@@ -9,10 +9,10 @@
  * and place PSOLA grains around pitch marks it found ahead of time. A live signal gives you neither, so this is a causal
  * re-design that keeps the same musical decisions:
  *
- *   Detect   YIN (same CMND estimator, octave guards and 0.42 confidence gate as the worker) on the last ~37 ms,
+ *   Detect   YIN (same CMND estimator, octave guards and 0.30 confidence gate as the worker) on the last ~37 ms,
  *            re-run every 10 ms. Isolated spikes are rejected with a causal 5-frame median (octave jumps > 5 st).
  *   Decide   nearest note of the project's key/scale (a little hysteresis so vibrato on a note boundary does not flip),
- *            strength curve identical to the worker: 1 - (1 - s)^2.2.
+ *            strength curve identical to the worker: 1 - (1 - s)^1.2 (heavy correction).
  *   Smooth   one-pole retune filter on the correction in cents. A voiced onset starts on the full correction (as offline);
  *            unvoiced stretches (breath, consonants, silence) are left untouched and the correction relaxes to zero.
  *   Shift    a period-synchronous delay-line shifter: the read head runs at `ratio` x the write head, so the delay drifts;
@@ -40,7 +40,7 @@
   var RING = 16384;           // power of two; the input history AND the shifter's delay line
   var MASK = RING - 1;
   var MIN_HZ = 65, MAX_HZ = 1000, DOWN = 4;
-  var CONF_GATE = 0.42;       // same voiced/unvoiced gate as the offline worker
+  var CONF_GATE = 0.30;       // same voiced/unvoiced gate as the offline worker (lower = weaker voices still get corrected)
   var XF_MAX = 256;           // longest cross-fade (samples)
   var LO = XF_MAX + 48;       // smallest allowed delay: keeps cross-fade reads and cubic interpolation in the past
   var MAX_RATIO = Math.pow(2, 3 / 12), MIN_RATIO = 1 / MAX_RATIO;
@@ -187,7 +187,7 @@
         // hysteresis: stay on the current note until another one is clearly closer
         if (this.curNote !== null && this.curNote !== note && Math.abs(this.curNote - midi) < Math.abs(note - midi) + 0.2) note = this.curNote;
         this.curNote = note;
-        var amount = 1 - Math.pow(1 - this.strength / 100, 2.2);
+        var amount = 1 - Math.pow(1 - this.strength / 100, 1.2);
         cents = (note - midi) * amount * 100;
       } else this.curNote = null;
       var alpha = 1 - Math.exp(-hopSec / (Math.max(2, Math.min(60, this.retuneMs)) / 1000));
