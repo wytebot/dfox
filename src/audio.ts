@@ -119,6 +119,9 @@ function effectMix(ctx:BaseAudioContext,last:AudioNode,node:AudioNode,state:Effe
  last.connect(node);(out||node).connect(wet);wet.connect(sum);return sum;
 }
 const dbToGain=(db:number)=>Math.pow(10,db/20);
+/** Monitor amplifier: base 0.6 plus a fixed +6 dB boost, then the slider's dB offset. */
+const MONITOR_BASE=.6,MONITOR_BOOST_DB=6;
+const monitorGainFor=(db:number)=>MONITOR_BASE*dbToGain(MONITOR_BOOST_DB+db);
 const clamp=(v:number,lo:number,hi:number)=>Math.max(lo,Math.min(hi,v));
 const bq=(ctx:BaseAudioContext,type:BiquadFilterType,f:number,q=.707,gain=0)=>{const n=ctx.createBiquadFilter();n.type=type;n.frequency.value=f;n.Q.value=q;n.gain.value=gain;return n};
 /** Chain nodes in series and return {input,output}. */
@@ -268,7 +271,16 @@ export function connectTrackEffects(ctx:BaseAudioContext,source:AudioNode,fx:Rec
  let last=plugins?applyVocalPlugins(ctx,source,plugins):source;
  const liveCtx=typeof OfflineAudioContext==='undefined'||!(ctx instanceof OfflineAudioContext),tier=perfTier();
  // On weak devices the LIVE chain drops purely decorative modulation effects (the exported mix keeps everything).
- const lite=(k:string)=>liveCtx&&(tier==='low'||liveLite)&&(k==='chorus'||k==='flanger'||k==='phaser'||k==='tremolo'||k==='stereo'||k==='lofitape'||k==='vinyl'||k==='autopan'||k==='filtersweep');
+ // Keep core vocal tone (tune/EQ/dynamics) while bypassing expensive decorative DSP.
+ // Spring is convolution-based and costly on constrained phones.
+ const lite=(k:string)=>liveCtx&&(tier==='low'||liveLite)&&(
+  // Keep pitch correction, EQ, compression, de-essing and gate intact. These are
+  // the high-cost, non-essential colour/modulation effects to bypass in live mode.
+  k==='chorus'||k==='flanger'||k==='phaser'||k==='tremolo'||k==='stereo'||
+  k==='lofitape'||k==='vinyl'||k==='autopan'||k==='filtersweep'||k==='spring'||
+  k==='ringRobot'||k==='ringBell'||k==='ringTremor'||k==='sweepLow'||
+  k==='sweepBand'||k==='sweepTide'||k==='autowah'||k==='vocalDepth'
+ );
  const add=(key:EffectKey,node:AudioNode,out?:AudioNode,latencySec=0)=>{if(fx[key]?.enabled)last=effectMix(ctx,last,node,fx[key],out,latencySec)};
  // ---- High-pass: two cascaded 12 dB stages = 24 dB/oct, a proper studio low-cut ----
  if(fx.highpass.enabled){const p=fx.highpass.preset,a=fx.highpass.amount;let ch:ReturnType<typeof series>;if(p==='Plosive cleanup'||p==='Thin radio'){const f=p==='Plosive cleanup'?130+a*.6:300+a*1.2;ch=series(ctx,[bq(ctx,'highpass',f,.54),bq(ctx,'highpass',f,1.3)])}else{/* the ONE vocal high-pass: 12 dB/oct, ~65-85 Hz depending on amount */ch=series(ctx,[bq(ctx,'highpass',clamp(55+a*.5,55,90),.707)])}add('highpass',ch.input,ch.output)}
@@ -529,6 +541,7 @@ export class AudioStudio{
   // Balanced buffering favors stable playback on slower phones over the smallest possible latency.
   // Browsers may ignore the hint; Android native Oboe independently grows its output buffer after underruns.
   this.ctx=new AudioContext({latencyHint:'balanced'});
+  try{(window as Window&{__dfoxAudioLatency?:number}).__dfoxAudioLatency=this.ctx.baseLatency||0}catch{}
   if(nativeSupported())this.native=new NativeMixer({clipsOf:trackClips,rateOf:(t,c)=>trackRate({...t,pitchSemitones:c.pitchSemitones??t.pitchSemitones,effects:c.effects||t.effects}),renderStem:(c,t)=>this.renderClipStem(c,t),sampleRate:this.ctx.sampleRate});
   if(this.native)this.native.onStatus=n=>this.onNativeStatus?.(n);
   // Android can suspend audio when the app is backgrounded/foregrounded or the screen dims: recover instead of going silent.
@@ -605,8 +618,9 @@ export class AudioStudio{
   return {out:lp as AudioNode,nodes:[hp,lp] as AudioNode[]};
  }
  /** Live (input monitor) level; 0 dB = the default .6 gain. Applies at once if monitoring is running. */
- monitorLevel=.6;
- setMonitorDb(db:number){this.monitorLevel=.6*Math.pow(10,db/20);if(this.monitorGain)this.monitorGain.gain.setTargetAtTime(this.monitorLevel,this.ctx.currentTime,.02)}
+ /** Live input amplifier: the 0 dB default is now +6 dB louder than before (gain 1.2 instead of 0.6). The slider adds to it. */
+ monitorLevel=monitorGainFor(0);
+ setMonitorDb(db:number){this.monitorLevel=monitorGainFor(db);if(this.monitorGain)this.monitorGain.gain.setTargetAtTime(this.monitorLevel,this.ctx.currentTime,.02)}
  /** Loads the live Auto Tune worklet once. Resolves false where AudioWorklet is missing or the module fails (monitor then plays untuned). */
  prepareTuner():Promise<boolean>{
   this.tunerLoad??=(async()=>{
@@ -638,20 +652,78 @@ export class AudioStudio{
  private monitorFx(fx:Record<EffectKey,EffectState>):Record<EffectKey,EffectState>{
   if(!this.monitorPunchy)return fx;
   const own=(Object.keys(fx) as EffectKey[]).filter(k=>fx[k]?.enabled);
-  return applyChain(fx,chainFor('punchy-bass-vocal'),[...own,'gate']);
+  // Live monitor pushes bass weight, punch and loudness further than the recorded chain, so the voice is heard clearly over a beat.
+  return applyChain(fx,chainFor('punchy-bass-vocal'),[...own,'gate'],{bass:18,transient:20,compressor:10,saturation:8});
+ }
+ /** Monitor bookkeeping. `monitorGen` cancels any older build still waiting on the mic or the worklet, so a quick run
+  * of effect edits can never leave two chains (or a stale one) connected at once. */
+ private monitorGen=0;
+ private monitorRequest?:{fx:Record<EffectKey,EffectState>;tune?:LiveTune};
+ private monitorWatch?:{timer:ReturnType<typeof setInterval>;nodes:AudioNode[]};
+ private monitorStops:AudioScheduledSourceNode[]=[];
+ private monitorLimiter?:AudioNode;
+ /** Called when the live monitor detected silence from its effect chain and fell back to a dry voice. */
+ onMonitorFallback?:(message:string)=>void;
+ /** Disconnects the whole monitor graph and STOPS every oscillator / noise bed it started. Before this, effect edits left
+  * the old chain's LFOs and noise sources running forever, which on phones added CPU load and dropouts. */
+ private releaseMonitorGraph(){
+  if(this.monitorWatch){clearInterval(this.monitorWatch.timer);this.monitorWatch.nodes.forEach(n=>{try{n.disconnect()}catch{}});this.monitorWatch=undefined}
+  for(const s of this.monitorStops){try{s.stop()}catch{}}
+  this.monitorStops=[];
+  this.monitorNode?.disconnect();this.monitorGain?.disconnect();this.monitorTuner?.disconnect();this.monitorLimiter?.disconnect();
+  this.monitorNode=undefined;this.monitorGain=undefined;this.monitorLimiter=undefined;
  }
  async setMonitor(enabled:boolean,fx:Record<EffectKey,EffectState>=defaultEffects(),tune?:LiveTune){
-  if(enabled){
-   fx=this.monitorFx(fx);
-   const stream=await this.requestMic();
-   const tunerOk=fx.pitch?.enabled&&(fx.pitch.strength??0)>0&&tune?await this.prepareTuner():false;
-   this.monitorNode?.disconnect();this.monitorGain?.disconnect();this.monitorTuner?.disconnect();
-   this.monitorNode=this.ctx.createMediaStreamSource(stream);this.monitorGain=this.ctx.createGain();this.monitorGain.gain.value=this.monitorLevel;
-   const mc=this.inputChain(this.monitorNode);let head:AudioNode=mc.out;const tuner=this.tunerFor(fx.pitch,tune,tunerOk);if(tuner){head.connect(tuner);head=tuner}const effected=connectTrackEffects(this.ctx,head,fx);effected.connect(this.monitorGain);this.monitorGain.connect(this.master);
-  }else{
-   this.monitorNode?.disconnect();this.monitorGain?.disconnect();this.monitorNode=undefined;this.monitorGain=undefined;this.disposeTuner();
+  if(!enabled){
+   this.monitorGen++;this.monitorRequest=undefined;this.releaseMonitorGraph();this.disposeTuner();
    if(!this.recording){this.stream?.getTracks().forEach(t=>t.stop());this.stream=undefined}
+   return;
   }
+  this.monitorRequest={fx,tune};
+  await this.buildMonitor(false);
+ }
+ /** Builds the live monitor from the latest request. `raw` = dry mic straight to the output (the safety fallback). */
+ private async buildMonitor(raw:boolean){
+  const req=this.monitorRequest;if(!req)return;
+  const gen=++this.monitorGen;
+  const fx=this.monitorFx(req.fx);
+  const stream=await this.requestMic();
+  const tunerOk=!raw&&fx.pitch?.enabled&&(fx.pitch.strength??0)>0&&req.tune?await this.prepareTuner():false;
+  if(gen!==this.monitorGen||!this.monitorRequest)return;   // superseded by a newer edit, or monitoring was switched off
+  this.releaseMonitorGraph();
+  const source=this.ctx.createMediaStreamSource(stream);this.monitorNode=source;
+  const gain=this.ctx.createGain();gain.gain.value=this.monitorLevel;this.monitorGain=gain;
+  // Peak limiter after the amplifier: the boost can get louder without clipping the output.
+  const limiter=dynamics(this.ctx,{thr:-1,ratio:20,knee:0,att:.001,rel:.08});this.monitorLimiter=limiter.output;
+  const mc=this.inputChain(source);
+  let effected:AudioNode=mc.out;
+  if(raw){this.disposeTuner()}
+  else{
+   let head:AudioNode=mc.out;const tuner=this.tunerFor(fx.pitch,req.tune,tunerOk);if(tuner){head.connect(tuner);head=tuner}
+   const stops:AudioScheduledSourceNode[]=[];
+   effected=connectTrackEffects(this.ctx,head,fx,0,stops);this.monitorStops=stops;
+  }
+  effected.connect(gain);gain.connect(limiter.input);limiter.output.connect(this.master);
+  // Safety net: the monitor must never stay silent while the mic is loud. The gate is a deliberate downward expander,
+  // so it is excluded from the check.
+  if(!raw&&!fx.gate?.enabled)this.watchMonitor(gen,mc.out,gain);
+ }
+ private watchMonitor(gen:number,input:AudioNode,output:AudioNode){
+  const inTap=this.ctx.createAnalyser(),outTap=this.ctx.createAnalyser(),mute=this.ctx.createGain();
+  inTap.fftSize=512;outTap.fftSize=512;mute.gain.value=0;
+  input.connect(inTap);output.connect(outTap);inTap.connect(mute);outTap.connect(mute);mute.connect(this.ctx.destination);
+  const buf=new Float32Array(512);
+  const peak=(a:AnalyserNode)=>{a.getFloatTimeDomainData(buf);let m=0;for(let i=0;i<buf.length;i++){const v=buf[i]<0?-buf[i]:buf[i];if(v>m)m=v}return m};
+  let silentMs=0;
+  const timer=setInterval(()=>{
+   if(gen!==this.monitorGen)return;
+   if(peak(inTap)>.02&&peak(outTap)<1e-4)silentMs+=250;else silentMs=0;
+   if(silentMs>=1500){
+    this.onMonitorFallback?.('Live effects went silent, so your voice is monitoring dry. Change an effect to try them again.');
+    void this.buildMonitor(true);
+   }
+  },250);
+  this.monitorWatch={timer,nodes:[inTap,outTap,mute]};
  }
  async record(onStop:(buffer:AudioBuffer)=>void|Promise<void>,onError?:(e:unknown)=>void){
   this.lastCaptureStartCtx=undefined;this.nativeTakeStart=undefined;
@@ -880,8 +952,21 @@ export class AudioStudio{
   // Live load budget: heavy sessions skip decorative effects / extra reverbs in the live graph so audio never stutters (export keeps everything).
   const audible=tracks.filter(audibleOf);
   let load=0;for(const t of audible)for(const c of trackClips(t))load+=effectLoad((c.effects||t.effects) as Record<string,EffectState>);
-  const limit=tier==='low'?22:tier==='mid'?38:64;
-  liveLite=load>limit;reverbLeft=tier==='low'?2:tier==='mid'?4:7;
+  // Leave CPU headroom for Android WebView, UI, Bluetooth and system work.
+  // Offline export continues to render the complete chain.
+  const clipCount=audible.reduce((n,t)=>n+trackClips(t).filter(c=>c.buffer.length>1).length,0);
+  const baseLatency=Number(this.ctx.baseLatency)||0;
+  const outputLatency=Number((this.ctx as AudioContext&{outputLatency?:number}).outputLatency)||0;
+  // A high reported device/output latency is often a sign of a constrained WebView or
+  // Bluetooth route. Reduce the live DSP budget before glitches become audible.
+  const latencyPenalty=(baseLatency>0.08||outputLatency>0.14)?0.62:(baseLatency>0.04||outputLatency>0.08)?0.8:1;
+  const layerPenalty=clipCount>12?0.62:clipCount>8?0.78:clipCount>4?0.9:1;
+  const baseLimit=tier==='low'?13:tier==='mid'?27:46;
+  const limit=Math.max(7,Math.floor(baseLimit*latencyPenalty*layerPenalty));
+  liveLite=load>limit;
+  // Convolution reverb is one of the heaviest live nodes. Keep the cap lower on
+  // small phones and with many clips; offline export still renders every instance.
+  reverbLeft=tier==='low'?1:tier==='mid'?(clipCount>6?2:3):(clipCount>10?3:5);
   // Layer headroom, eased in so adding a layer never clicks.
   this.mixTrimNode.gain.setTargetAtTime(mixTrim(audible.length),this.ctx.currentTime,.05);
   const bus=this.ctx.createGain();bus.connect(this.master);this.bus=bus;
