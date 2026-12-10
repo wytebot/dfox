@@ -460,9 +460,7 @@ for main_activity in (project / 'app/src/main/java').rglob('MainActivity.java'):
             source = source.replace('import com.getcapacitor.BridgeActivity;', 'import com.getcapacitor.BridgeActivity;\nimport com.wybuild.sharetarget.WyBuildShareTargetPlugin;')
         plugin_registrations.append('        registerPlugin(WyBuildShareTargetPlugin.class);')
     if plugin_registrations:
-        # Accept `onCreate(Bundle b)` as well as `onCreate(android.os.Bundle b)`: projects that ship their own native plugin
-        # (for example DfoxAudioPlugin) already override onCreate, and a second override would not compile.
-        on_create = re.search(r'(?:public\s+)?void\s+onCreate\s*\(\s*(?:android\.os\.)?Bundle\s+\w+\s*\)\s*\{', source)
+        on_create = re.search(r'public void onCreate\(android\.os\.Bundle savedInstanceState\)\s*\{', source)
         if on_create:
             body_start = on_create.end()
             missing = []
@@ -473,70 +471,12 @@ for main_activity in (project / 'app/src/main/java').rglob('MainActivity.java'):
                 source = source[:body_start] + '\n' + '\n'.join(missing) + source[body_start:]
         else:
             class_match = re.search(r'public class MainActivity extends BridgeActivity\s*\{', source)
-            if re.search(r'\bvoid\s+onCreate\s*\(', source):
-                raise SystemExit('MainActivity already declares an onCreate WyBuild cannot extend automatically. Register WyBuild plugins there or remove the custom override.')
             if class_match:
                 block = '\n    @Override\n    public void onCreate(android.os.Bundle savedInstanceState) {\n' + '\n'.join(plugin_registrations) + '\n        super.onCreate(savedInstanceState);\n    }\n'
                 if share_plugin.exists() and 'protected void onNewIntent(' not in source:
                     block += '    @Override\n    protected void onNewIntent(android.content.Intent intent) {\n        super.onNewIntent(intent);\n        setIntent(intent);\n    }\n'
                 source = source[:class_match.end()] + block + source[class_match.end():]
     main_activity.write_text(source, encoding='utf-8')
-
-# ---------------------------------------------------------------------------------------------------------------
-# Projects that ship their own native (NDK/CMake) code, for example DFox's Oboe audio engine. The committed android/
-# project is used as-is; this block only checks that the native build is really wired and fills small, safe gaps so a
-# missing piece fails the build here instead of producing an APK that silently falls back to browser audio.
-# ---------------------------------------------------------------------------------------------------------------
-_main_dir = project / 'app/src/main'
-_cmake_lists = sorted(_main_dir.rglob('CMakeLists.txt')) if _main_dir.exists() else []
-_g = gradle.read_text(encoding='utf-8')
-if _cmake_lists or 'externalNativeBuild' in _g:
-    if 'externalNativeBuild' not in _g:
-        raise SystemExit('Native sources (' + str(_cmake_lists[0].relative_to(project)) + ') are committed but app/build.gradle has no externalNativeBuild { cmake { path ... } }, so the native library would never be built and the app would silently use browser audio. Follow native/README-ANDROID-INSTALL.md step 2 (or run the installer) and commit the android/ folder.')
-    _changed = False
-    # Pin the NDK that the workflow installed, so Gradle never tries to download a different one mid-build.
-    _ndk = os.environ.get('WB_NDK_VERSION', '').strip()
-    if _ndk and not re.search(r'\bndkVersion\b', _g):
-        _m = re.search(r'(?m)^android\s*\{', _g)
-        if _m:
-            _g = _g[:_m.end()] + f'\n    ndkVersion "{_ndk}"' + _g[_m.end():]; _changed = True
-            print(f'Pinned ndkVersion {_ndk}')
-    # Oboe is delivered as a prefab package; without prefab the CMake find_package(oboe) step fails.
-    if re.search(r'com\.google\.oboe:oboe', _g) and not re.search(r'\bprefab\b', _g):
-        _bf = re.search(r'(?m)^(\s*)buildFeatures\s*\{', _g)
-        if _bf:
-            _g = _g[:_bf.end()] + '\n        prefab true' + _g[_bf.end():]
-        else:
-            _m = re.search(r'(?m)^android\s*\{', _g)
-            if not _m: raise SystemExit('Could not find the android { } block in app/build.gradle to enable prefab for Oboe.')
-            _g = _g[:_m.end()] + '\n    buildFeatures { prefab true }' + _g[_m.end():]
-        _changed = True
-        print('Enabled buildFeatures.prefab for Oboe')
-    if _changed:
-        gradle.write_text(_g, encoding='utf-8')
-    # A low-latency audio engine needs the microphone and audio routing permissions in the final manifest.
-    if re.search(r'com\.google\.oboe:oboe', _g) and manifest.exists():
-        add_permissions(manifest, ['android.permission.RECORD_AUDIO', 'android.permission.MODIFY_AUDIO_SETTINGS'])
-    # Loopback-only cleartext (used by fast native stem upload) is permitted only through the committed network security config.
-    _nsc = project / 'app/src/main/res/xml/network_security_config.xml'
-    if _nsc.exists() and manifest.exists():
-        _mt = manifest.read_text(encoding='utf-8')
-        if 'networkSecurityConfig' not in _mt:
-            _mt2 = re.sub(r'<application\b', '<application android:networkSecurityConfig="@xml/network_security_config"', _mt, count=1)
-            if _mt2 != _mt:
-                manifest.write_text(_mt2, encoding='utf-8')
-                print('Added android:networkSecurityConfig for the loopback-only native stem upload.')
-    # Tell the workflow which shared libraries must be inside the finished APK.
-    _libs = []
-    for _cm in _cmake_lists:
-        _libs += re.findall(r'add_library\(\s*([A-Za-z0-9_.+-]+)\s+SHARED', _cm.read_text(encoding='utf-8', errors='replace'), flags=re.I)
-    _meta_dir = Path(os.environ.get('GITHUB_WORKSPACE', '.')) / '.wybuild-out'
-    _meta_dir.mkdir(parents=True, exist_ok=True)
-    (_meta_dir / 'native-libs.txt').write_text('\n'.join(sorted(set(_libs))) + ('\n' if _libs else ''), encoding='utf-8')
-    print('Native code project detected; shared libraries required in the APK: ' + (', '.join(sorted(set(_libs))) or '(none declared)'))
-    _app_id = re.search(r'applicationId\s*=?\s*["\']([^"\']+)["\']', _g)
-    if _app_id and meta.get('packageId') and _app_id.group(1) != meta.get('packageId'):
-        print(f"::warning::The committed android project uses applicationId {_app_id.group(1)} but WyBuild is configured for {meta.get('packageId')}. The APK keeps the committed applicationId; set the same package ID in WyBuild so Firebase and Play match.")
 
 if any(f in (config.get('nativeFeatures') or []) for f in ('googleauth', 'push')) and not source_google.exists():
     raise SystemExit('Native Google/Apple sign-in or remote push was selected, but google-services.json is missing at the repository root. Add the Firebase Android config for the exact package ID and rebuild.')
