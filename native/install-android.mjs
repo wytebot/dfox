@@ -131,13 +131,13 @@ if (!act.includes(`registerPlugin(${PLUGIN_CLASS}`)) {
   } else {
     const cls = isKt ? /class\s+MainActivity\s*:\s*BridgeActivity\(\)\s*(\{)?/ : /class\s+MainActivity\s+extends\s+BridgeActivity\s*\{/;
     if (!cls.test(act)) throw new Error('MainActivity does not extend BridgeActivity in the expected form.');
-    addImport(isKt ? 'import android.os.Bundle' : 'import android.os.Bundle;');   // add the import first: it shifts every later offset
+    if (isKt) addImport('import android.os.Bundle');   // add the import first: it shifts every later offset
     const m = cls.exec(act);
     if (isKt) {
       const body = `\n    override fun onCreate(savedInstanceState: Bundle?) {\n${registerLine}\n        super.onCreate(savedInstanceState)\n    }\n`;
       act = m[1] ? act.slice(0, m.index + m[0].length) + body + act.slice(m.index + m[0].length) : act.slice(0, m.index + m[0].length) + ` {${body}}` + act.slice(m.index + m[0].length);
     } else {
-      const body = `\n    @Override\n    public void onCreate(Bundle savedInstanceState) {\n${registerLine}\n        super.onCreate(savedInstanceState);\n    }\n`;
+      const body = `\n    @Override\n    public void onCreate(android.os.Bundle savedInstanceState) {\n${registerLine}\n        super.onCreate(savedInstanceState);\n    }\n`;
       act = act.slice(0, m.index + m[0].length) + body + act.slice(m.index + m[0].length);
     }
   }
@@ -145,6 +145,9 @@ if (!act.includes(`registerPlugin(${PLUGIN_CLASS}`)) {
 } else if (act.indexOf(`registerPlugin(${PLUGIN_CLASS}`) > act.search(/super\.onCreate\s*\(/) && /super\.onCreate\s*\(/.test(act)) {
   console.warn(`[dfox-native] WARNING: registerPlugin(${PLUGIN_CLASS}) comes after super.onCreate in ${path.basename(activityFile)}. Capacitor loads plugins inside super.onCreate, so move it above.`);
 }
+// WyBuild's finalizer (older copies especially) only recognises onCreate(android.os.Bundle ...). With the short
+// form it adds a second onCreate and javac fails with "method onCreate(Bundle) is already defined".
+if (!isKt) act = act.replace(/(\bvoid\s+onCreate\s*\(\s*)Bundle(\s)/, '$1android.os.Bundle$2');
 write(activityFile, act, path.basename(activityFile));
 
 // 5) Manifest ---------------------------------------------------------------------------------------------------------
