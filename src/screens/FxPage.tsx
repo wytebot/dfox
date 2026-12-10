@@ -50,7 +50,7 @@ export function FxPage({s}:{s:Studio}){
   if(change.bake)void s.bakeTrack({...t,...change.over},change.bake.strength,change.bake.retune);
   s.notify(card.kind==='shift'&&card.base===0?'Voice shift removed':`${card.name} on`);
  };
- return <main className="page">
+ return <main className="page fx-page">
   <header className="topbar"><IconButton label="Back to Studio" onClick={()=>s.setScreen('studio')}><ArrowLeft/></IconButton><b className="bar-title">Effects</b><span/></header>
   {GROUPS.map(g=><section key={g.label} className="vocal-pack-category">
    <b>{g.label}</b>

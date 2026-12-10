@@ -191,7 +191,7 @@ export class NativeMixer{
    this.clipLast.set(c.id,s);
    items.push({id:s.id,startSec:c.offsetMs/1000,gain:aud(t)?t.volume*(c.volume??1):0,pan:c.pan??t.pan});
   }
-  await Plugin.setMix({items,master:.82*mixTrim(tracks.filter(aud).length),endSec});
+  await Plugin.setMix({items,master:1.4*mixTrim(tracks.filter(aud).length),endSec});
  }
  play(fromSec:number){return Plugin.play({fromSec})}
  halt(){return Plugin.halt().catch(()=>{})}
