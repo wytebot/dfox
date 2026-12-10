@@ -159,7 +159,7 @@ class DfoxAudioPlugin : Plugin() {
 
     @PluginMethod
     fun start(call: PluginCall) {
-        val r = n.nStart(call.getInt("sampleRate") ?: 48000)
+        val r = n.nStart(call.getInt("sampleRate") ?: 44100)
         if (r == null) { call.reject("Native audio could not start"); return }
         val res = JSObject().put("sampleRate", r[0]).put("framesPerBurst", r[1]).put("mmap", r[2] == 1)
         try { val port = ensureUploadServer(); res.put("uploadPort", port).put("uploadToken", uploadToken) } catch (e: Exception) {}   // no port = JS uses the Base64 bridge
