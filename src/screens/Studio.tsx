@@ -1,7 +1,7 @@
 import {Fragment,useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react';
 import type {CSSProperties,ReactNode,PointerEvent as ReactPointerEvent} from 'react';
 import {perfTier,setAudioSafeMode,isAudioSafeMode} from '../perf';
-import {SkipBack,ArrowLeft,LoaderCircle,AudioLines,Download,Headphones,Layers,Menu,Mic2,MoreHorizontal,Music2,Pause,Play,Plus,RotateCcw,Save,Search,SlidersHorizontal,Sparkles,Volume2,VolumeX,Package,Copy,Move,Settings2,Clock3,Settings,AudioWaveform,Activity,ChevronDown,ArrowLeftRight,TrendingUp,Wand2,Trash2,Send,X,SlidersVertical} from 'lucide-react';
+import {SkipBack,ArrowLeft,ArrowRight,LoaderCircle,AudioLines,Download,Headphones,Layers,Menu,Mic2,MoreHorizontal,Music2,Pause,Play,Plus,RotateCcw,Save,Search,SlidersHorizontal,Sparkles,Volume2,VolumeX,Package,Copy,Move,Settings2,Clock3,Settings,AudioWaveform,Activity,ChevronDown,ArrowLeftRight,TrendingUp,Wand2,Trash2,Send,X,SlidersVertical} from 'lucide-react';
 import type {Studio as StudioState} from '../useStudio';
 import {haptic} from '../haptics';
 import {IconButton,Sheet,Control,Toggle,Waveform,Picker} from '../components/ui';
@@ -336,7 +336,7 @@ export default function Studio({s}:{s:StudioState}){
    <button type="button" className="dock-btn" aria-label="Open FX" onClick={()=>{s.ensureVoiceTrack();s.setScreen('fx')}}><AudioLines/><small>FX</small></button>
    <button type="button" className={`dock-btn ${s.monitorOn?'active':''}`} aria-pressed={s.monitorOn} onClick={()=>{if(s.monitorOn)void s.toggleMonitor();else s.run('monitor',()=>{void s.toggleMonitor()})}}><Headphones/><small>Monitor</small></button>
    <button type="button" className={`record-btn ${s.recording?'recording':''}`} aria-label={s.recording?'Stop recording':'Start recording'} onClick={()=>{if(s.recording)void s.toggleRecord();else s.run('record',()=>{void s.toggleRecord()})}}><span/></button>
-   {s.recording?<button type="button" className="add-beat-dock next-review" onClick={()=>void s.toggleRecord()}><b>Stop</b><span><Pause/></span></button>:hasTracks?<button type="button" className="add-beat-dock next-review" onClick={()=>void s.previewMix()} disabled={s.previewBusy}><b>Next</b><span><ArrowLeftRight/></span></button>:<button type="button" className="add-beat-dock" onClick={s.pickBeat}><b>Add Beat</b><span><Plus/></span></button>}
+   {s.recording?<button type="button" className="add-beat-dock next-review" onClick={()=>void s.toggleRecord()}><b>Stop</b><span><Pause/></span></button>:hasTracks?<button type="button" className="add-beat-dock next-review" aria-label="Export track and review" title="Export track and review" onClick={()=>void s.previewMix()} disabled={s.previewBusy}><span><ArrowRight/></span></button>:<button type="button" className="add-beat-dock" onClick={s.pickBeat}><b>Add Beat</b><span><Plus/></span></button>}
   </footer>
 
   {settingsOpen&&<Sheet title="Studio Settings" eyebrow="Session & audio" subtitle="Preferences are saved on this device and restored next time." onClose={()=>setSettingsOpen(false)}>
