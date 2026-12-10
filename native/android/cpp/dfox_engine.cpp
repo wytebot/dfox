@@ -22,7 +22,7 @@ struct Clip { std::vector<float> data; int channels = 1; int rate = 48000; int64
 // fadeFromFrame: -1 = no fade, -2 = start a short fade-in at the first rendered block (a clip that joins a mix that is already playing).
 struct Item { int id = 0; std::shared_ptr<Clip> clip; double startFrame = 0; float gl = 1, gr = 1; mutable int64_t fadeFromFrame = -1; };
 constexpr int64_t kJoinFade = 256;
-struct Mix { std::vector<Item> items; float master = .82f; int64_t endFrame = INT64_MAX; };
+struct Mix { std::vector<Item> items; float master = 1.4f; int64_t endFrame = INT64_MAX; };
 
 class Engine : public oboe::AudioStreamDataCallback, public oboe::AudioStreamErrorCallback {
  public:
@@ -41,6 +41,7 @@ class Engine : public oboe::AudioStreamDataCallback, public oboe::AudioStreamErr
   std::thread drainThread; std::atomic<bool> drainRun{false};
   std::mutex takeMu; std::vector<float> take, peaks;
   std::atomic<float> inPeak{0}, outPeak{0};
+  float limGain = 1.f;   // render-thread only: smooth gain reduction so loud mixes get quieter instead of crackling
   std::vector<float> inTmp = std::vector<float>(16384);
   int64_t idleFrames = 0;
   // adaptive output buffer: grows one burst at a time after an underrun and is remembered across stream restarts
@@ -121,6 +122,18 @@ class Engine : public oboe::AudioStreamDataCallback, public oboe::AudioStreamErr
         if (ch == 1) { float s = d[k] + (d[k2] - d[k]) * f; o[2 * i] += s * gL; o[2 * i + 1] += s * gR; }
         else { float a = d[k * 2] + (d[k2 * 2] - d[k * 2]) * f, b = d[k * 2 + 1] + (d[k2 * 2 + 1] - d[k * 2 + 1]) * f; o[2 * i] += a * gL; o[2 * i + 1] += b * gR; }
       }
+    }
+    {
+      // Gain-riding limiter ahead of the soft ceiling: when the summed mix would overdrive it, pull the whole mix down
+      // quickly and let it back up slowly. The tanh stage below then only catches the tiny remainder (no crackle).
+      float peakIn = 0;
+      for (int i = 0; i < n * 2; i++) { const float a = std::fabs(o[i] * m.master); if (a > peakIn) peakIn = a; }
+      const float want = peakIn > 0.80f ? 0.80f / peakIn : 1.f;
+      const float g0 = limGain;
+      const float g1 = want < g0 ? want : std::min(want, g0 + (float)n / (float)(rate * 0.25));
+      const float inv = 1.f / (float)std::max(1, n);
+      for (int i = 0; i < n; i++) { const float g = g0 + (g1 - g0) * ((float)i * inv); o[2 * i] *= g; o[2 * i + 1] *= g; }
+      limGain = g1;
     }
     float pk = 0;
     for (int i = 0; i < n * 2; i++) {
