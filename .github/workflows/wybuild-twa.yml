@@ -1,4 +1,5 @@
-# wybuild-twa-workflow-version: 52
+# wybuild-twa-workflow-version: 53
+# v53: Committed android/ projects with native NDK/CMake code (DFox Oboe engine): merge capacitor.config.ts, install NDK/CMake, verify the .so is in the APK.
 # v51: prefer Vercel Production config, then matching GitHub repository secrets, then repository variables and project fallbacks.
 # v50: Pull production client/API configuration from Vercel when credentials are configured; set Vite + Next aliases; fix runtime-config root path; correct analyzer scan and standalone WyBuild auth warning.
 # v49: auto-wire layer - selected native features take effect through standard web APIs (share, downloads, notifications, vibrate, online status, deep links, swipe-back) even when the site has no WyBuildNative code.
@@ -462,7 +463,34 @@ jobs:
           let entryHtml = fs.readFileSync(entryPath, 'utf8');
           if (!entryHtml.includes('wybuild-runtime-config.js')) entryHtml = entryHtml.replace(/<head([^>]*)>/i, '<head$1><script src="/wybuild-runtime-config.js"></script>');
           fs.writeFileSync(entryPath, entryHtml);
-          fs.writeFileSync('capacitor.config.json', JSON.stringify({ appId, appName: String(cfg.name || cfg.launcherName || new URL(cfg.webUrl).hostname).slice(0,50), webDir, backgroundColor: cfg.backgroundColor || '#ffffff', server: { androidScheme: 'https' }, android: { allowMixedContent: false, captureInput: true, webContentsDebuggingEnabled: String(process.env.WYBUILD_WEBVIEW_DEBUG || '').toLowerCase() === 'true' }, plugins: { FirebaseAuthentication: { providers: ['google.com'] }, SplashScreen: { launchShowDuration: 500, backgroundColor: cfg.backgroundColor || '#ffffff', showSpinner: false }, StatusBar: { backgroundColor: cfg.themeColor || '#0f172a' } } }, null, 2));
+          const generatedCapConfig = { appId, appName: String(cfg.name || cfg.launcherName || new URL(cfg.webUrl).hostname).slice(0,50), webDir, backgroundColor: cfg.backgroundColor || '#ffffff', server: { androidScheme: 'https' }, android: { allowMixedContent: false, captureInput: true, webContentsDebuggingEnabled: String(process.env.WYBUILD_WEBVIEW_DEBUG || '').toLowerCase() === 'true' }, plugins: { FirebaseAuthentication: { providers: ['google.com'] }, SplashScreen: { launchShowDuration: 500, backgroundColor: cfg.backgroundColor || '#ffffff', showSpinner: false }, StatusBar: { backgroundColor: cfg.themeColor || '#0f172a' } } };
+          // Capacitor's CLI prefers capacitor.config.ts/js over capacitor.config.json, so a committed TS config would silently replace
+          // this verified config (wrong webDir/appId, no bridge checks). Merge the project's plugin settings (for example DFox's
+          // FirebaseAuthentication skipNativeAuth/authDomain), then move the original out of the way.
+          const projectCapConfigs = ['capacitor.config.ts', 'capacitor.config.js', 'capacitor.config.mjs', 'capacitor.config.cjs'].filter((f) => fs.existsSync(f));
+          const isPlainObject = (v) => v && typeof v === 'object' && !Array.isArray(v);
+          const deepMerge = (a, b) => { const out = { ...a }; for (const [k, v] of Object.entries(b || {})) out[k] = isPlainObject(v) && isPlainObject(a[k]) ? deepMerge(a[k], v) : v; return out; };
+          for (const f of projectCapConfigs) {
+            let own;
+            try {
+              const esbuild = require('esbuild');
+              const code = esbuild.transformSync(fs.readFileSync(f, 'utf8'), { loader: f.endsWith('.ts') ? 'ts' : 'js', format: 'cjs' }).code;
+              const mod = { exports: {} };
+              new Function('module', 'exports', 'require', code)(mod, mod.exports, require);
+              own = (mod.exports && mod.exports.default) || mod.exports || {};
+            } catch (e) {
+              throw new Error('Could not read the project ' + f + ' (' + e.message + '). WyBuild will not ignore it silently: make it a plain exported object or remove it so the generated config is used.');
+            }
+            if (own.appId && own.appId !== appId) console.log('::warning::' + f + ' declares appId ' + own.appId + ' but WyBuild builds ' + appId + '. The WyBuild package ID is used.');
+            generatedCapConfig.plugins = deepMerge(generatedCapConfig.plugins, own.plugins);
+            // Never let a project file loosen WebView security, enable debugging in a release or redirect the Android directory.
+            if (isPlainObject(own.android)) { const { allowMixedContent, webContentsDebuggingEnabled, path: androidPath, ...safeAndroid } = own.android; generatedCapConfig.android = deepMerge(generatedCapConfig.android, safeAndroid); }
+            const asideDir = path.join(process.env.WB_OUT || '.wybuild-out', 'original-capacitor-config');
+            fs.mkdirSync(asideDir, { recursive: true });
+            fs.renameSync(f, path.join(asideDir, f));
+            console.log('Merged plugin settings from ' + f + ' into the generated capacitor.config.json (original kept in build output).');
+          }
+          fs.writeFileSync('capacitor.config.json', JSON.stringify(generatedCapConfig, null, 2));
           if (String(process.env.WYBUILD_NATIVE_SMOKE_TEST || '').toLowerCase() === 'true') {
             console.log('Running optional HTTPS/Chromium native smoke test.');
             execFileSync('npm', ['install', '--no-save', 'playwright'], { stdio: 'inherit' });
@@ -782,6 +810,48 @@ jobs:
           NODEICON
           fi
 
+      - name: Prepare Android NDK and CMake (projects that ship native code)
+        if: ${{ env.WYBUILD_ENGINE == 'capacitor' }}
+        run: |
+          set -euo pipefail
+          # Projects can commit their own native code inside android/ (for example DFox's Oboe audio engine in
+          # app/src/main/cpp). Detect it, make sure the NDK + CMake exist, and tell the finalizer which NDK to pin.
+          HAS_NATIVE=false
+          if grep -qs 'externalNativeBuild' android/app/build.gradle; then HAS_NATIVE=true; fi
+          if [ -d android/app/src/main ] && [ -n "$(find android/app/src/main -name CMakeLists.txt -print -quit 2>/dev/null)" ]; then HAS_NATIVE=true; fi
+          echo "WYBUILD_NATIVE_CODE=$HAS_NATIVE" >> "$GITHUB_ENV"
+          if [ "$HAS_NATIVE" != true ]; then echo "No native NDK/CMake code in the Android project; skipping NDK setup."; exit 0; fi
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          SDKM="$SDK/cmdline-tools/latest/bin/sdkmanager"
+          [ -x "$SDKM" ] || SDKM="$(command -v sdkmanager || true)"
+          [ -n "$SDKM" ] || { echo "::error::sdkmanager was not found, so the NDK/CMake required by this project's native code cannot be installed."; exit 1; }
+          yes | "$SDKM" --licenses --sdk_root="$SDK" >/dev/null 2>&1 || true
+          # NDK: keep a version the project pins. Otherwise prefer NDK 28+, whose libraries are 16 KB page aligned (a Google Play
+          # requirement for apps with native code that target Android 15+); fall back to the newest NDK the runner already has.
+          NDK_PIN="$(grep -ohE "ndkVersion[ =]+['\"][0-9.]+['\"]" android/app/build.gradle android/build.gradle 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)?' | head -1 || true)"
+          if [ -n "$NDK_PIN" ]; then
+            NDK="$NDK_PIN"
+          else
+            NDK="$(ls "$SDK/ndk" 2>/dev/null | sort -V | tail -1 || true)"
+            if [ -z "$NDK" ] || [ "${NDK%%.*}" -lt 28 ]; then
+              yes | "$SDKM" --sdk_root="$SDK" "ndk;28.2.13676358" > "$RUNNER_TEMP/sdkmanager-ndk.log" 2>&1 || true
+              if [ -d "$SDK/ndk/28.2.13676358" ]; then NDK="28.2.13676358"; else echo "::warning::Could not install NDK 28 (native libraries may not be 16 KB aligned); using ${NDK:-27.0.12077973}."; tail -3 "$RUNNER_TEMP/sdkmanager-ndk.log" || true; fi
+            fi
+            [ -n "$NDK" ] || NDK="27.0.12077973"
+          fi
+          if [ ! -d "$SDK/ndk/$NDK" ]; then
+            yes | "$SDKM" --sdk_root="$SDK" "ndk;$NDK" > "$RUNNER_TEMP/sdkmanager-ndk.log" 2>&1 || true
+            [ -d "$SDK/ndk/$NDK" ] || { tail -5 "$RUNNER_TEMP/sdkmanager-ndk.log"; echo "::error::Could not install Android NDK $NDK, which this project's native code needs."; exit 1; }
+          fi
+          CMAKE_V="$(grep -ohE "version[ =]+['\"]3\.[0-9]+\.[0-9]+['\"]" android/app/build.gradle 2>/dev/null | grep -oE '3\.[0-9]+\.[0-9]+' | head -1 || true)"
+          CMAKE_V="${CMAKE_V:-3.22.1}"
+          if [ ! -d "$SDK/cmake/$CMAKE_V" ]; then
+            yes | "$SDKM" --sdk_root="$SDK" "cmake;$CMAKE_V" > "$RUNNER_TEMP/sdkmanager-cmake.log" 2>&1 || true
+            [ -d "$SDK/cmake/$CMAKE_V" ] || { tail -5 "$RUNNER_TEMP/sdkmanager-cmake.log"; echo "::error::Could not install CMake $CMAKE_V, which this project's native code needs."; exit 1; }
+          fi
+          echo "WB_NDK_VERSION=$NDK" >> "$GITHUB_ENV"
+          echo "Native code project: NDK $NDK, CMake $CMAKE_V ready."
+
       - name: Finalize Capacitor native permissions and release signing
         if: ${{ env.WYBUILD_ENGINE == 'capacitor' }}
         env:
@@ -845,6 +915,26 @@ jobs:
                   sys.exit('::error::Packaged asset ' + ref + ' is an HTML page, not a script or stylesheet.')
           if not any(r.endswith(('.js', '.mjs')) for r in refs):
               sys.exit('::error::Packaged index.html loads no JavaScript; the app UI would never render.')
+          # Projects with their own native code (DFox's Oboe engine) must really ship it. Without the library the app
+          # still runs, but silently on browser audio, which is where the stutter comes from.
+          native_list = os.path.join(os.environ.get('GITHUB_WORKSPACE', '.'), '.wybuild-out', 'native-libs.txt')
+          if os.path.isfile(native_list):
+              import struct
+              wanted = [l.strip() for l in open(native_list, encoding='utf-8') if l.strip()]
+              for lib in wanted:
+                  found = [a for a in ('arm64-v8a', 'armeabi-v7a', 'x86_64', 'x86') if 'lib/%s/lib%s.so' % (a, lib) in names]
+                  if 'arm64-v8a' not in found:
+                      sys.exit('::error::APK does not contain lib/arm64-v8a/lib%s.so. The native audio engine was not built or packaged, so the app would silently fall back to browser audio.' % lib)
+                  print('Native library lib%s.so packaged for: %s' % (lib, ', '.join(found)))
+                  # Google Play requires 16 KB page alignment for native code on Android 15+ targets.
+                  data = z.read('lib/arm64-v8a/lib%s.so' % lib)
+                  if data[:4] == b'\x7fELF' and data[4] == 2:
+                      phoff, = struct.unpack_from('<Q', data, 0x20); phentsize, phnum = struct.unpack_from('<HH', data, 0x36)
+                      aligns = [struct.unpack_from('<Q', data, phoff + i * phentsize + 48)[0] for i in range(phnum) if struct.unpack_from('<I', data, phoff + i * phentsize)[0] == 1]
+                      if aligns and min(aligns) < 16384:
+                          print('::warning::lib%s.so (arm64-v8a) is only %d-byte aligned. It installs and runs, but Google Play will reject it for Android 15+ unless built with NDK 28+ or -Wl,-z,max-page-size=16384.' % (lib, min(aligns)))
+                      else:
+                          print('lib%s.so is 16 KB page aligned.' % lib)
           print('APK verified: bundled UI, early Android startup diagnostics, native bridge present, and no server.url.')
           PYAPK
           fi
