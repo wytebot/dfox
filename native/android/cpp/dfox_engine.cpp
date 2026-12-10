@@ -27,7 +27,7 @@ struct Mix { std::vector<Item> items; float master = 1.4f; int64_t endFrame = IN
 class Engine : public oboe::AudioStreamDataCallback, public oboe::AudioStreamErrorCallback {
  public:
   std::shared_ptr<oboe::AudioStream> out, in;
-  int rate = 48000;
+  int rate = 44100;
   std::mutex ctl;
   std::unordered_map<int, std::shared_ptr<Clip>> clips;
   std::atomic<Mix*> active{nullptr};
@@ -45,7 +45,7 @@ class Engine : public oboe::AudioStreamDataCallback, public oboe::AudioStreamErr
   std::vector<float> inTmp = std::vector<float>(16384);
   int64_t idleFrames = 0;
   // adaptive output buffer: grows one burst at a time after an underrun and is remembered across stream restarts
-  int32_t outBufferFrames = 0, lastXRun = 0; std::chrono::steady_clock::time_point lastBump{};
+  int32_t outBufferFrames = 2048, lastXRun = 0;   // 2048-frame output buffer (~46 ms at 44.1 kHz): steadier on slow phones; still grows one burst after an underrun std::chrono::steady_clock::time_point lastBump{};
   std::atomic<int32_t> xrunsPub{0}, bufferPub{0};   // read lock-free by nPoll
 
   // ---------- streams ----------
