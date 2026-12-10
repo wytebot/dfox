@@ -206,7 +206,7 @@ class DfoxAudioPlugin : Plugin() {
             val o = items.getJSONObject(i)
             ids[i] = o.getInt("id"); starts[i] = o.getDouble("startSec"); gains[i] = o.getDouble("gain").toFloat(); pans[i] = o.getDouble("pan").toFloat()
         }
-        n.nSetMix(ids, starts, gains, pans, (call.getFloat("master") ?: 0.82f), call.getDouble("endSec") ?: 0.0)
+        n.nSetMix(ids, starts, gains, pans, (call.getFloat("master") ?: 1.4f), call.getDouble("endSec") ?: 0.0)
         call.resolve()
     }
 
