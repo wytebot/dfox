@@ -561,7 +561,7 @@ export class AudioStudio{
  constructor(){
   // Balanced buffering favors stable playback on slower phones over the smallest possible latency.
   // Browsers may ignore the hint; Android native Oboe independently grows its output buffer after underruns.
-  this.ctx=new AudioContext({latencyHint:'balanced'});
+  this.ctx=new AudioContext({latencyHint:2048/44100,sampleRate:44100});   // 2048-frame buffer at 44.1 kHz: steadier on slow phones (the browser may round to what the device supports)
   try{(window as Window&{__dfoxAudioLatency?:number}).__dfoxAudioLatency=this.ctx.baseLatency||0}catch{}
   if(nativeSupported())this.native=new NativeMixer({clipsOf:trackClips,rateOf:(t,c)=>trackRate({...t,pitchSemitones:c.pitchSemitones??t.pitchSemitones,effects:c.effects||t.effects}),renderStem:(c,t)=>this.renderClipStem(c,t),sampleRate:this.ctx.sampleRate});
   if(this.native)this.native.onStatus=n=>this.onNativeStatus?.(n);
@@ -1099,7 +1099,7 @@ export class AudioStudio{
    await onStem(t,rendered,i);
   }
  }
- async renderMix(tracks:Track[],sampleRate:44100|48000=48000,mastering?:{targetLufs?:number;truePeakCeilingDbTP?:number},opts?:RenderOptions){
+ async renderMix(tracks:Track[],sampleRate:44100|48000=44100,mastering?:{targetLufs?:number;truePeakCeilingDbTP?:number},opts?:RenderOptions){
   const rate=sampleRate;
   const frameCount=this.sessionFrames(tracks,rate);
   const off=new OfflineAudioContext(2,frameCount,rate);
