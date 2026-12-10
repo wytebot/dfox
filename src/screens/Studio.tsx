@@ -2,7 +2,7 @@ import {Fragment,useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react'
 import {cardChange,cardRemove,type FxCard} from '../fxCards';
 import type {CSSProperties,ReactNode,PointerEvent as ReactPointerEvent} from 'react';
 import {perfTier,setAudioSafeMode,isAudioSafeMode} from '../perf';
-import {SkipBack,ArrowLeft,ArrowRight,LoaderCircle,AudioLines,Download,Headphones,Layers,Menu,Mic2,MoreHorizontal,Music2,Pause,Play,Plus,RotateCcw,Save,Search,SlidersHorizontal,Sparkles,Volume2,VolumeX,Package,Copy,Move,Settings2,Clock3,Settings,AudioWaveform,Activity,ChevronDown,ArrowLeftRight,TrendingUp,Wand2,Trash2,Send,X,SlidersVertical} from 'lucide-react';
+import {SkipBack,ArrowLeft,ArrowRight,LoaderCircle,AudioLines,Download,Headphones,Layers,Menu,Mic2,MoreHorizontal,Music2,Pause,Play,Plus,RotateCcw,Save,Search,SlidersHorizontal,Sparkles,Volume2,VolumeX,Package,Copy,Move,Settings2,Clock3,Settings,AudioWaveform,Activity,ChevronDown,ArrowLeftRight,TrendingUp,Wand2,Trash2,Send,X,SlidersVertical,Scissors} from 'lucide-react';
 import type {Studio as StudioState} from '../useStudio';
 import {haptic} from '../haptics';
 import {IconButton,Sheet,Control,Toggle,Waveform,Picker} from '../components/ui';
@@ -538,6 +538,8 @@ function ClipMenu({s,menu,onClose,onTool,onRemoved,onMergePick}:{s:StudioState;m
   {label:'Snap to start',icon:<ArrowLeftRight size={16}/>,hide:(trackClips(t).find(x=>x.id===menu.clipId)?.offsetMs??0)<10,run:()=>{const cl=trackClips(t).find(x=>x.id===menu.clipId);if(cl)s.shiftClip(t.id,menu.clipId,-cl.offsetMs);onClose()}},
   {label:'Time Shift',icon:<ArrowLeftRight size={16}/>,run:()=>onTool('shift')},
   {label:'Fade',icon:<TrendingUp size={16}/>,run:()=>onTool('fade')},
+  // Cuts exactly where the white playhead line is drawn (engine.cursor() is the same value the line uses).
+  {label:'Split at playhead',icon:<Scissors size={16}/>,run:()=>{s.splitTrack(t,s.engine.cursor(),menu.clipId);onClose()}},
   {label:'Merge with other clips',icon:<Layers size={16}/>,hide:trackClips(t).length<2,run:()=>onMergePick()},
   {label:'Copy',icon:<Copy size={16}/>,run:()=>{s.copyClip(t.id,menu.clipId);onClose()}},
   {label:'Paste at playhead',icon:<Layers size={16}/>,run:()=>{s.pasteClip(t.id);onClose()}},
