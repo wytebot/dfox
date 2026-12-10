@@ -42,15 +42,19 @@ class Engine : public oboe::AudioStreamDataCallback, public oboe::AudioStreamErr
   std::vector<float> inTmp = std::vector<float>(16384);
   int64_t idleFrames = 0;
   // adaptive output buffer: grows one burst at a time after an underrun and is remembered across stream restarts
-  int32_t outBufferFrames = 2048, lastXRun = 0;   // 2048-frame output buffer (~46 ms at 44.1 kHz): steadier on slow phones; still grows one burst after an underrun
+  int32_t outBufferFrames = 4096, lastXRun = 0;   // 4096-frame playback buffer (~85 ms at 48 kHz): steadier on slow phones; still grows one burst after an underrun
   std::chrono::steady_clock::time_point lastBump{};
   std::atomic<int32_t> xrunsPub{0}, bufferPub{0};   // read lock-free by nPoll
 
   // ---------- streams ----------
   bool openOutput() {
+    // Playback uses the shared, power-friendly profile with a larger buffer. Low latency + exclusive is kept only while
+    // the mic input is open (live monitoring or recording), where the round trip matters.
+    const bool monitoring = in != nullptr;
     oboe::AudioStreamBuilder b;
-    b.setDirection(oboe::Direction::Output)->setPerformanceMode(oboe::PerformanceMode::LowLatency)
-     ->setSharingMode(oboe::SharingMode::Exclusive)->setFormat(oboe::AudioFormat::Float)
+    b.setDirection(oboe::Direction::Output)
+     ->setPerformanceMode(monitoring ? oboe::PerformanceMode::LowLatency : oboe::PerformanceMode::None)
+     ->setSharingMode(monitoring ? oboe::SharingMode::Exclusive : oboe::SharingMode::Shared)->setFormat(oboe::AudioFormat::Float)
      ->setChannelCount(oboe::ChannelCount::Stereo)->setSampleRate(rate)
      ->setSampleRateConversionQuality(oboe::SampleRateConversionQuality::Medium)
      ->setUsage(oboe::Usage::Media)->setContentType(oboe::ContentType::Music)
