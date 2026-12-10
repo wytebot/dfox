@@ -93,6 +93,7 @@ export default function Studio({s}:{s:StudioState}){
  useEffect(()=>{try{localStorage.setItem('dfox.vocal-presets',JSON.stringify(savedVocalPresets))}catch{s.notify('Could not save custom vocal presets on this device')}},[savedVocalPresets]);
  const [vocalPanelExpanded,setVocalPanelExpanded]=useState(false);
  const [proTweaksOpen,setProTweaksOpen]=useState(false);
+ const [addOpen,setAddOpen]=useState(false);
  const [vocalNodeTab,setVocalNodeTab]=useState<'fx'|'compressor'|'eq'|'echo'|'reverb'>('fx');
  const vocalTuneTimer=useRef<number|undefined>(undefined);
  useEffect(()=>{setFxCard(null);setFxSel([])},[s.currentTrack?.id]);
@@ -301,6 +302,7 @@ export default function Studio({s}:{s:StudioState}){
    <button type="button" className={`record-btn ${s.recording?'recording':''}`} aria-label={s.recording?'Stop recording':'Start recording'} onClick={()=>{if(s.recording)void s.toggleRecord();else s.run('record',()=>{void s.toggleRecord()})}}><span/></button>
    {s.recording?<button type="button" className="add-beat-dock next-review" onClick={()=>void s.toggleRecord()}><b>Stop</b><span><Pause/></span></button>:hasTracks?<button type="button" className="add-beat-dock next-review" aria-label="Export track and review" title="Export track and review" onClick={()=>void s.previewMix()} disabled={s.previewBusy}><span><ArrowRight/></span></button>:<button type="button" className="add-beat-dock" onClick={s.pickBeat}><b>Add Beat</b><span><Plus/></span></button>}
   </footer>
+  {addOpen&&s.currentTrack&&<AddEffectSheet s={s} track={s.currentTrack} onClose={()=>setAddOpen(false)}/>}
 
   {settingsOpen&&<Sheet title="Studio Settings" eyebrow="Session & audio" subtitle="Preferences are saved on this device and restored next time." onClose={()=>setSettingsOpen(false)}>
    <div className="studio-settings-group"><b>Project settings</b><label className="setting-row"><span>Tempo <small>Tap tempo or enter BPM</small></span><input aria-label="Tempo BPM" type="number" min="40" max="240" value={bpm} onChange={e=>{const v=Math.max(40,Math.min(240,Number(e.target.value)||120));setBpm(v);persist('dfox.bpm',String(v))}}/></label><button className="btn subtle full" type="button" onClick={tapTempo}>Tap tempo · {tapTimes.length} taps</button><p className="hint">Quarter-note metronome and tempo-synced grid. Tap at least twice.</p></div>
