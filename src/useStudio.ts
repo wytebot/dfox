@@ -540,11 +540,11 @@ export function useStudio(){
  };
 
  // ---------- mixer card (Live + per-layer levels) ----------
- const setLiveDb=(db:number)=>{const v=Math.max(-24,Math.min(9,db));setLiveDbState(v);engine.setMonitorDb(v)};
+ const setLiveDb=(db:number)=>{const v=Math.max(-24,Math.min(18,db));setLiveDbState(v);engine.setMonitorDb(v)};
  /** Call once when a fader drag starts so the whole drag is a single Undo step. */
  const beginMixGesture=()=>{if(!project)return;undoStack.current=trimHistory([...undoStack.current,project],project);redoStack.current=[]};
  /** Fader moves are live edits: no Undo entry per tick (see beginMixGesture). */
- const setTrackVolume=(id:string,volume:number)=>setProject(p=>p?{...p,updated:Date.now(),tracks:p.tracks.map(t=>t.id===id?{...t,volume:Math.max(0,Math.min(4,volume))}:t)}:p);
+ const setTrackVolume=(id:string,volume:number)=>setProject(p=>p?{...p,updated:Date.now(),tracks:p.tracks.map(t=>t.id===id?{...t,volume:Math.max(0,Math.min(16,volume))}:t)}:p);
  /** Level-matches every layer: vocals to a common loudness, choirs a little under, beats under the vocals. */
  const autoMixLevels=()=>{
   if(!project)return;
@@ -765,12 +765,14 @@ export function useStudio(){
  const denoiseClip=async(trackId:string,clipId:string,strength=.65)=>{const c=findClip(trackId,clipId);if(!c)return;notify('Reducing background noise…');try{const b=await denoiseBuffer(engine.ctx,c.buffer,Math.max(.05,Math.min(1,strength)));patchClip(trackId,clipId,x=>x.buffer===c.buffer?{...x,buffer:b}:x);notify('Noise reduced on this clip')}catch{notify('Could not denoise this clip on this device')}};
  const autoCleanClip=async(trackId:string,clipId:string)=>{const c=findClip(trackId,clipId);if(!c)return;notify('Auto Clean is repairing and smoothing this clip…');try{let b=repairVoiceBuffer(engine.ctx,c.buffer).buffer;b=await denoiseBuffer(engine.ctx,b,.38);b=cleanVoiceBuffer(engine.ctx,b);b=limitBuffer(engine.ctx,b,.94);patchClip(trackId,clipId,x=>x.buffer===c.buffer?{...x,buffer:b,dry:x.dry??c.buffer}:x);notify('Auto Clean applied · distortion reduced, noise softened, notes smoothed')}catch{notify('Auto Clean could not process this clip on this device')}};
  /** Snaps every off-key note in the clip to the project key and scale. The original is kept (dry) for Undo and re-processing. */
- const autoKeyClip=async(trackId:string,clipId:string,strength=80)=>{
+ const autoKeyClip=async(trackId:string,clipId:string,strength=100)=>{
   const c=findClip(trackId,clipId);if(!c)return;
   const pct=Math.max(10,Math.min(100,strength));
   notify(`Correcting off-key notes to ${musicalKey} ${musicalScale}…`);
   try{
-   const b=limitBuffer(engine.ctx,await autoTuneBuffer(engine.ctx,c.buffer,musicalKey.replace('♯','#'),musicalScale,pct,retuneForStrength(pct)),.94);
+   // Stronger than the track Tune card: full correction at 100%, fastest retune, then a click-free edge fade and a soft peak limiter.
+   const tuned=await autoTuneBuffer(engine.ctx,c.buffer,musicalKey.replace('♯','#'),musicalScale,pct,Math.max(4,retuneForStrength(pct)-8));
+   const b=limitBuffer(engine.ctx,fadeBuffer(engine.ctx,tuned,.004,.012),.9);
    patchClip(trackId,clipId,x=>x.buffer===c.buffer?{...x,buffer:b,dry:x.dry??c.buffer}:x);
    notify(`Off-key notes corrected to ${musicalKey} ${musicalScale} · ${pct}%`);
   }catch{notify('Auto Key Correct could not process this clip on this device')}

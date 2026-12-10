@@ -319,9 +319,9 @@ export default function Studio({s}:{s:StudioState}){
 
 const dbOf=(v:number)=>v<=.001?-Infinity:20*Math.log10(v);
 const fmtDb=(db:number)=>db===-Infinity?'-∞ dB':`${db>0?'+':''}${db.toFixed(1)} dB`;
-/** Fader law: slider 0..100 maps to -∞ … +12 dB (0 dB at 78). Track volume 1 = 0 dB. */
-const volToPos=(v:number)=>{const db=dbOf(v);return db===-Infinity?0:Math.max(0,Math.min(100,78+db*(db<0?2.2:1.83)))};
-const posToVol=(pos:number)=>{if(pos<=0)return 0;const db=pos<78?(pos-78)/2.2:(pos-78)/1.83;return Math.pow(10,db/20)};
+/** Fader law: slider 0..100 maps to -∞ … +24 dB (0 dB at 60). Track volume 1 = 0 dB. A small push past unity is a big lift. */
+const volToPos=(v:number)=>{const db=dbOf(v);return db===-Infinity?0:Math.max(0,Math.min(100,60+db*(db<0?1.2:1.67)))};
+const posToVol=(pos:number)=>{if(pos<=0)return 0;const db=pos<60?(pos-60)/1.2:(pos-60)/1.67;return Math.pow(10,db/20)};
 
 /** Popup mixer: a Live (input monitor) fader plus one fader per recorded layer. New layers appear here automatically. */
 function MixerCard({s,onClose}:{s:StudioState;onClose:()=>void}){
@@ -334,13 +334,13 @@ function MixerCard({s,onClose}:{s:StudioState;onClose:()=>void}){
  },[onClose]);
  const layers=(s.project?.tracks||[]).filter(t=>!isEmptyTrack(t));
  const ordered=[...layers.filter(t=>t.kind!=='beat'),...layers.filter(t=>t.kind==='beat')];
- const liveFill=((s.liveDb+24)/33)*100,livePos=liveFill;
+ const liveFill=((s.liveDb+24)/42)*100,livePos=liveFill;
  return <div className="mixer-card" ref={ref} role="dialog" aria-label="Mixer">
   <div className="mixer-auto"><Wand2 size={20}/><div><b>Auto Mix</b><small>Balance levels across all tracks</small></div><button type="button" className="btn" disabled={layers.length<1} onClick={s.autoMixLevels}>Apply</button></div>
   <div className="mixer-rows">
    <div className={`mixer-row ${s.recording||s.monitorOn?'':'idle'}`}><span className="mixer-ico"><Mic2 size={20}/></span>
     <div className="mixer-body"><div className="mixer-head"><span>Live</span><output>{fmtDb(s.liveDb)}</output></div>
-     <input type="range" aria-label="Live volume" min={-24} max={9} step={.5} value={s.liveDb} style={{'--lo':'0%','--hi':`${livePos}%`} as CSSProperties} onChange={e=>s.setLiveDb(Number(e.target.value))} onDoubleClick={()=>s.setLiveDb(0)}/>
+     <input type="range" aria-label="Live volume" min={-24} max={18} step={.5} value={s.liveDb} style={{'--lo':'0%','--hi':`${livePos}%`} as CSSProperties} onChange={e=>s.setLiveDb(Number(e.target.value))} onDoubleClick={()=>s.setLiveDb(0)}/>
      {!s.monitorOn&&!s.recording&&<small className="mixer-note">Turn on Monitor (headphones) to hear Live</small>}</div></div>
    {ordered.map(t=>{
     const auto=!!laneOf(t,'volume'),pos=volToPos(t.volume);
@@ -556,7 +556,7 @@ function ClipToolSheet({s,tool,onClose}:{s:StudioState;tool:{kind:'shift'|'fade'
  const [fin,setFin]=useState(.3);
  const [fout,setFout]=useState(.5);
  const [den,setDen]=useState(65);
- const [keyAmt,setKeyAmt]=useState(80);
+ const [keyAmt,setKeyAmt]=useState(100);
  if(!t||!clip)return null;
  const dur=clip.buffer.duration;
  if(tool.kind==='shift')return <Sheet title="Time Shift" eyebrow={t.name} subtitle="Move this clip earlier or later without changing its audio." onClose={onClose}>
@@ -569,8 +569,8 @@ function ClipToolSheet({s,tool,onClose}:{s:StudioState;tool:{kind:'shift'|'fade'
  </Sheet>;
  if(tool.kind==='autokey')return <Sheet title="Auto Key Correct" eyebrow={t.name} subtitle={`Fix off-key notes anywhere in this clip so they sit in ${s.musicalKey} ${s.musicalScale}. The original clip is kept for Undo.`} onClose={onClose}>
   <div className="card">
-   <Control label="Correction" value={keyAmt} min={10} max={100} step={5} format={v=>`${v}% · ${v<50?'Gentle':v<85?'Natural':'Hard tune'}`} onChange={setKeyAmt}/>
-   <p className="hint">Gentle keeps small wobbles and expression. Natural fixes clearly wrong notes. Hard tune locks every note to the key. Change the project key first if the song is in a different key.</p>
+   <Control label="Correction" value={keyAmt} min={10} max={100} step={5} format={v=>`${v}% · ${v<50?'Gentle':v<85?'Strong':'Hard lock'}`} onChange={setKeyAmt}/>
+   <p className="hint">Gentle keeps small wobbles and expression. Strong fixes clearly wrong notes. Hard lock (100%) pulls every note onto the key and is the default. Change the project key first if the song is in a different key.</p>
   </div>
   <button type="button" className="btn primary lg full" onClick={()=>{void s.autoKeyClip(t.id,clip.id,keyAmt);onClose()}}><Music2 size={17}/> Correct this clip</button>
  </Sheet>;

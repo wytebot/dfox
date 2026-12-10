@@ -1008,3 +1008,11 @@ input[type=range]:focus-visible::-webkit-slider-thumb{box-shadow:var(--ring)}
 .review-icon:disabled{opacity:.4}
 .review-options{margin:0 16px 18px}.review-options>summary{cursor:pointer;color:#929baa;font-size:13px;padding:8px 0}
 .review-options .mastering-card,.review-options .premium-usage{margin-left:0;margin-right:0}
+
+/* Effects page: large Voloco-style pill buttons */
+.fx-page{padding-bottom:32px}
+.fx-page .vocal-pack-category{gap:12px;margin:14px 0 20px}
+.fx-page .vocal-pack-category>b{font-size:13px;padding:0 16px}
+.fx-page .vocal-pack-category>div{gap:12px;padding:0 16px}
+.fx-page .vocal-chip{min-height:58px;padding:0 26px;border:2px solid #f2f4f8;border-radius:999px;background:#0b0c10;color:#fff;font-size:18px;font-weight:700;letter-spacing:.01em;display:inline-flex;align-items:center;justify-content:center;white-space:nowrap}
+.fx-page .vocal-chip:active{background:#3b82e0;border-color:#3b82e0;color:#fff}
