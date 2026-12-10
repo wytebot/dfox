@@ -84,7 +84,7 @@ function psolaTune(channels:Float32Array[],sr:number,sourceF0:number[],targetF0:
  if(marks.length<3)return channels.map(c=>new Float32Array(c));
  const out=channels.map(()=>new Float32Array(n)),weights=new Float32Array(n);let t=marks[0],markIndex=0,guard=0,wasUnvoiced=true;
  while(t<n&&guard++<n){const fi=Math.min(sourceF0.length-1,Math.max(0,Math.floor(t/hop))),srcHz=sourceF0[fi],dstHz=targetF0[fi],conf=confidence[fi];
-  if(!srcHz||!dstHz||conf<.42){wasUnvoiced=true;t+=Math.max(1,Math.floor(sr*.006));continue}
+  if(!srcHz||!dstHz||conf<VOICED_CONF){wasUnvoiced=true;t+=Math.max(1,Math.floor(sr*.006));continue}
   while(markIndex+1<marks.length&&Math.abs(marks[markIndex+1]-t)<=Math.abs(marks[markIndex]-t))markIndex++;
   // Unvoiced -> voiced: start the first grain exactly on a pitch mark so the onset is not placed at an arbitrary phase.
   if(wasUnvoiced){while(markIndex>0&&Math.abs(marks[markIndex-1]-t)<Math.abs(marks[markIndex]-t))markIndex--;t=marks[markIndex];wasUnvoiced=false}
@@ -95,6 +95,8 @@ function psolaTune(channels:Float32Array[],sr:number,sourceF0:number[],targetF0:
  }
  return channels.map((src,ch)=>{const dst=out[ch];for(let i=0;i<n;i++){if(weights[i]>.0001){const processed=dst[i]/weights[i];const wet=Math.min(1,weights[i])*.98;dst[i]=src[i]*(1-wet)+processed*wet}else dst[i]=src[i]}return dst});
 }
+/** One voiced/unvoiced gate for analysis AND resynthesis. Using two different values made corrected and raw audio switch on and off, which stuttered. */
+const VOICED_CONF=.30;
 /** Share of the note error that is corrected. Heavy by design: 85% strength already snaps almost every note to the key. */
 function correctionAmount(strength:number){return 1-Math.pow(1-Math.max(0,Math.min(100,strength))/100,1.2)}
 function autoTune(channels:Float32Array[],sr:number,key:string,scale:string,strength:number,retuneSpeedMs=55){
@@ -104,8 +106,8 @@ function autoTune(channels:Float32Array[],sr:number,key:string,scale:string,stre
  const f0:number[]=[],confidence:number[]=[];
  for(let start=0;start<mono.length;start+=hop){const center=Math.max(0,Math.min(mono.length-windowSize,start-Math.floor((windowSize-hop)/2)));const result=estimatePitch(mono,sr,center,Math.min(windowSize,mono.length-center));f0.push(result.hz);confidence.push(result.confidence)}
  // Reject octave jumps and isolated pitch spikes using a local median.
- const stable=f0.map((f,i)=>{if(!f||confidence[i]<.30)return 0;const local=f0.slice(Math.max(0,i-2),Math.min(f0.length,i+3)).filter(Boolean);if(local.length<2)return f;const med=median(local);return Math.abs(12*Math.log2(f/med))>5?med:f});
- const target:number[]=stable.map((f,i)=>{if(!f||confidence[i]<.30)return 0;const midi=69+12*Math.log2(f/440),note=nearestScaleNote(midi,tonic,steps),delta=(note-midi)*correctionAmount(strength);return f*Math.pow(2,delta/12)});
+ const stable=f0.map((f,i)=>{if(!f||confidence[i]<VOICED_CONF)return 0;const local=f0.slice(Math.max(0,i-2),Math.min(f0.length,i+3)).filter(Boolean);if(local.length<2)return f;const med=median(local);return Math.abs(12*Math.log2(f/med))>5?med:f});
+ const target:number[]=stable.map((f,i)=>{if(!f||confidence[i]<VOICED_CONF)return 0;const midi=69+12*Math.log2(f/440),note=nearestScaleNote(midi,tonic,steps),delta=(note-midi)*correctionAmount(strength);return f*Math.pow(2,delta/12)});
  const maxCorrection=target.reduce((max,f,i)=>f&&stable[i]?Math.max(max,Math.abs(12*Math.log2(f/stable[i]))):max,0);
  if(maxCorrection<.025)return channels.map(c=>new Float32Array(c));
  // Retune speed is a smoothing time constant: fast settings follow note changes,
