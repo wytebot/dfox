@@ -43,7 +43,7 @@ export function nativeEngineStatus(m?:NativeMixer):EngineStatus{
 const toBase64=(buf:ArrayBuffer)=>new Promise<string>((res,rej)=>{const r=new FileReader();r.onload=()=>res(String(r.result).split(',')[1]||'');r.onerror=()=>rej(r.error);r.readAsDataURL(new Blob([buf]))});
 const mixTrim=(n:number)=>1/Math.sqrt(Math.max(1,(n+1)/2));
 /** Bump whenever the offline renderer (effects, plugins, edge fades) changes: old on-disk stems then stop matching. */
-const STEM_VERSION='1';
+const STEM_VERSION='1';   // unchanged: beat-pocket stems get their own key via stemSalt, so existing disk caches stay valid
 const hex8=(n:number)=>(n>>>0).toString(16).padStart(8,'0');
 /** Synchronous 128-bit FNV-1a style hash (four lanes, distinct bases and primes) -> 32 hex chars. */
 function fnv128(str:string){
@@ -84,7 +84,7 @@ function fingerprint(buf:AudioBuffer){
 const CALM_WINDOW_MS=1500,CALM_MAX_MS=3000;
 const isAbort=(e:unknown)=>e instanceof DOMException&&e.name==='AbortError';
 type Stem={id:number;key:string};
-type Opts={clipsOf:(t:Track)=>AudioClip[];rateOf:(t:Track,c:AudioClip)=>number;renderStem:(c:AudioClip,t:Track)=>Promise<AudioBuffer>;sampleRate:number};
+type Opts={clipsOf:(t:Track)=>AudioClip[];rateOf:(t:Track,c:AudioClip)=>number;renderStem:(c:AudioClip,t:Track)=>Promise<AudioBuffer>;sampleRate:number;/** Extra key text for stems whose render depends on session state (e.g. beat pocket). */stemSalt?:(t:Track)=>string};
 
 export class NativeMixer{
  private gen=0;   // bumped by every prepare(); a superseded render stops before its next clip
@@ -112,9 +112,10 @@ export class NativeMixer{
   // Only enabled effects matter, in a stable order. 'pitch' is skipped: it only changes playback rate, which rateOf already captures.
   const en=Object.keys(fx).filter(k=>k!=='pitch'&&fx[k]?.enabled).sort().map(k=>[k,fx[k]]);
   const pl=Object.entries(t.plugins||{}).filter(([,v])=>(v??0)>0).sort(([x],[y])=>x<y?-1:x>y?1:0);   // Mud cut / Presence / Air change the rendered stem too
-  const trim=t.trimDb||0,raw=Math.abs(rate-1)<1e-6&&Math.abs(trim)<1e-6&&!en.length&&!pl.length;
+  const salt=this.o.stemSalt?.(t)||'';
+  const trim=t.trimDb||0,raw=!salt&&Math.abs(rate-1)<1e-6&&Math.abs(trim)<1e-6&&!en.length&&!pl.length;
   const canon=(_k:string,v:unknown)=>v&&typeof v==='object'&&!Array.isArray(v)?Object.fromEntries(Object.entries(v as Record<string,unknown>).sort(([x],[y])=>x<y?-1:x>y?1:0)):v;
-  return{key:raw?`${id}|raw`:`${id}|${rate.toFixed(5)}|${trim.toFixed(2)}|${JSON.stringify(en,canon)}|${JSON.stringify(pl)}`,raw};
+  return{key:raw?`${id}|raw`:`${id}|${rate.toFixed(5)}|${trim.toFixed(2)}|${JSON.stringify(en,canon)}|${JSON.stringify(pl)}|${salt}`,raw};
  }
  /** 1-sample placeholder clips carry no audio and never get a native stem. */
  private liveClips(t:Track){return this.o.clipsOf(t).filter(c=>c.buffer.length>1)}
