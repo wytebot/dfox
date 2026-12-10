@@ -1,0 +1,6 @@
+cmake_minimum_required(VERSION 3.18)
+project(dfoxaudio)
+set(CMAKE_CXX_STANDARD 17)
+find_package(oboe REQUIRED CONFIG)
+add_library(dfoxaudio SHARED dfox_engine.cpp)
+target_link_libraries(dfoxaudio oboe::oboe log android)
