@@ -690,6 +690,8 @@ export class AudioStudio{
  private monitorWatch?:{timer:ReturnType<typeof setInterval>;nodes:AudioNode[]};
  private monitorStops:AudioScheduledSourceNode[]=[];
  private monitorLimiter?:AudioNode;
+ /** Fixed pads around the live effect chain: monitorIn -> chain -> monitorChainOut -> monitorOut. */
+ private monitorIn?:GainNode;private monitorOut?:GainNode;private monitorChainOut?:AudioNode;private monitorWet=false;private monitorTunerOn=false;private monitorSwapPending=false;
  /** Called when the live monitor detected silence from its effect chain and fell back to a dry voice. */
  onMonitorFallback?:(message:string)=>void;
  /** Disconnects the whole monitor graph and STOPS every oscillator / noise bed it started. Before this, effect edits left
@@ -699,7 +701,9 @@ export class AudioStudio{
   for(const s of this.monitorStops){try{s.stop()}catch{}}
   this.monitorStops=[];
   this.monitorNode?.disconnect();this.monitorGain?.disconnect();this.monitorTuner?.disconnect();this.monitorLimiter?.disconnect();
+  this.monitorIn?.disconnect();this.monitorOut?.disconnect();
   this.monitorNode=undefined;this.monitorGain=undefined;this.monitorLimiter=undefined;
+  this.monitorIn=undefined;this.monitorOut=undefined;this.monitorChainOut=undefined;this.monitorWet=false;this.monitorTunerOn=false;
  }
  async setMonitor(enabled:boolean,fx:Record<EffectKey,EffectState>=defaultEffects(),tune?:LiveTune){
   if(!enabled){
@@ -708,7 +712,14 @@ export class AudioStudio{
    return;
   }
   this.monitorRequest={fx,tune};
-  await this.buildMonitor(false);
+  if(this.canSwapMonitor()){this.scheduleMonitorSwap();return}
+  await this.runMonitorBuild(false);
+ }
+ /** Counts full builds in flight, so an in-place effect swap never races a build still waiting on the mic or worklet. */
+ private monitorBusy=0;
+ private async runMonitorBuild(raw:boolean){
+  this.monitorBusy++;
+  try{await this.buildMonitor(raw)}finally{this.monitorBusy--}
  }
  /** Builds the live monitor from the latest request. `raw` = dry mic straight to the output (the safety fallback). */
  private async buildMonitor(raw:boolean){
@@ -730,7 +741,12 @@ export class AudioStudio{
   else{
    let head:AudioNode=mc.out;const tuner=this.tunerFor(fx.pitch,req.tune,tunerOk);if(tuner){head.connect(tuner);head=tuner}
    const stops:AudioScheduledSourceNode[]=[];
-   effected=connectTrackEffects(this.ctx,head,fx,0,stops);this.monitorStops=stops;
+   // Fixed in/out pads around the effect chain: later effect edits swap only the chain between them (see swapMonitorFx).
+   const pin=this.ctx.createGain();head.connect(pin);
+   const chainOut=connectTrackEffects(this.ctx,pin,fx,0,stops);this.monitorStops=stops;
+   const pout=this.ctx.createGain();chainOut.connect(pout);
+   this.monitorIn=pin;this.monitorOut=pout;this.monitorChainOut=chainOut;this.monitorTunerOn=!!tuner;this.monitorWet=true;
+   effected=pout;
   }
   effected.connect(gain);gain.connect(limiter.input);limiter.output.connect(this.master);
   if(this.ctx.state!=='running')void this.ctx.resume().catch(()=>{});
@@ -755,6 +771,38 @@ export class AudioStudio{
    }
   },250);
   this.monitorWatch={timer,nodes:[inTap,outTap,mute]};
+ }
+ /** True when only the effect chain changed: the mic, tuner wiring, limiter and safety watcher can stay as they are. */
+ private canSwapMonitor(){
+  const req=this.monitorRequest;
+  if(!req||!this.monitorIn||!this.monitorOut||!this.monitorWet||this.monitorBusy>0)return false;
+  const fx=this.monitorFx(req.fx);
+  const wantTuner=!!req.tune&&((!!fx.pitch?.enabled&&(fx.pitch.strength??0)>0)||!!req.tune.shift);
+  return wantTuner===this.monitorTunerOn;
+ }
+ /** Fades the live output down for about 20 ms, swaps the effect chain, and fades back up, so an edit is not heard as a gap. Rapid edits collapse into one swap, which reads the latest request. */
+ private scheduleMonitorSwap(){
+  if(this.monitorSwapPending||!this.monitorOut)return;
+  this.monitorSwapPending=true;
+  const g=this.monitorOut.gain,t=this.ctx.currentTime;
+  g.cancelScheduledValues(t);g.setValueAtTime(g.value,t);g.linearRampToValueAtTime(0,t+.02);
+  setTimeout(()=>this.applyMonitorSwap(),25);
+ }
+ private applyMonitorSwap(){
+  this.monitorSwapPending=false;
+  if(!this.monitorIn||!this.monitorOut)return;      // monitoring was switched off meanwhile
+  if(!this.canSwapMonitor()){if(this.monitorBusy===0&&this.monitorRequest)void this.runMonitorBuild(false);return}
+  const req=this.monitorRequest!,fx=this.monitorFx(req.fx);
+  for(const st of this.monitorStops){try{st.stop()}catch{}}
+  this.monitorStops=[];
+  this.monitorIn.disconnect();                      // pad -> old chain
+  try{this.monitorChainOut?.disconnect(this.monitorOut)}catch{}   // old chain -> out pad
+  if(this.monitorTunerOn)this.tunerFor(fx.pitch,req.tune,true);   // refresh tuner settings only
+  const stops:AudioScheduledSourceNode[]=[];
+  const chainOut=connectTrackEffects(this.ctx,this.monitorIn,fx,0,stops);
+  this.monitorStops=stops;this.monitorChainOut=chainOut;chainOut.connect(this.monitorOut);
+  const g=this.monitorOut.gain,t=this.ctx.currentTime;
+  g.cancelScheduledValues(t);g.setValueAtTime(0,t);g.linearRampToValueAtTime(1,t+.02);
  }
  async record(onStop:(buffer:AudioBuffer)=>void|Promise<void>,onError?:(e:unknown)=>void){
   this.lastCaptureStartCtx=undefined;this.nativeTakeStart=undefined;
