@@ -147,7 +147,7 @@ function noiseBed(ctx:BaseAudioContext,kind:'hiss'|'crackle'){
  }
  cache.set(kind,b);return b;
 }
-const impulseCache=new WeakMap<BaseAudioContext,Map<string,AudioBuffer>>();
+const sharedImpulses=new Map<string,AudioBuffer>();   // survives between renders; capped so it cannot grow without limit
 /** Studio-style reverb tail: pre-delay, discrete early reflections, dense decorrelated late field,
  *  frequency-dependent decay (highs die faster, like real rooms/plates) and a gentle fade-in so it never smears the consonants. */
 const REVERB_SPEC:Record<string,{t:number;pre:number;damp:number;early:number;dens:number}>={
@@ -190,7 +190,7 @@ export function springImpulse(ctx:BaseAudioContext,amount:number,preset:string):
 }
 function impulse(ctx:BaseAudioContext,amount:number,preset:string,over:{decayS?:number;preDelayMs?:number;damping?:number}={}){
  amount=Math.round(Math.max(0,Math.min(100,amount))/10)*10; // steps of 10: a slider drag reuses cached impulses instead of generating a new one per step
- const cache=impulseCache.get(ctx)||new Map<string,AudioBuffer>();if(!impulseCache.has(ctx))impulseCache.set(ctx,cache);
+ const cache=sharedImpulses;if(cache.size>24)cache.delete(cache.keys().next().value as string);
  const live=typeof OfflineAudioContext==='undefined'||!(ctx instanceof OfflineAudioContext);
  const decayO=over.decayS==null?undefined:Math.round(clamp(over.decayS,.2,8)*10)/10,preO=over.preDelayMs==null?undefined:Math.round(clamp(over.preDelayMs,0,120)),dampO=over.damping==null?undefined:Math.round(clamp(over.damping,0,100)/5)*5;
  const cacheKey=`${ctx.sampleRate}:${amount}:${preset}:${decayO??''}:${preO??''}:${dampO??''}:${live?'live'+perfTier():'full'}`;const cached=cache.get(cacheKey);if(cached)return cached;
@@ -529,7 +529,7 @@ async function renderInChunks(off:OfflineAudioContext,opts?:RenderOptions,from=0
  const check=()=>{if(opts?.signal?.aborted)throw new RenderCancelled()};
  check();
  const quantum=128,total=off.length,rate=off.sampleRate;
- const step=Math.max(quantum,Math.ceil(rate/quantum)*quantum),maxSlices=240;
+ const step=Math.max(quantum,Math.ceil(rate*4/quantum)*quantum),maxSlices=24;   // ~4 s of audio per slice: few pauses, still smooth progress and a quick Cancel
  const slice=Math.max(step,Math.ceil(total/maxSlices/quantum)*quantum);
  const marks:number[]=[];for(let f=slice;f<total-quantum;f+=slice)marks.push(f);
  // Suspends are registered before rendering starts so every boundary is guaranteed to be hit.
@@ -577,7 +577,7 @@ export class AudioStudio{
   // Metering taps the post-limiter output; it is only wired in while the meter panel is open.
   this.meter=new MeterTap(this.ctx,this.masterBus.output,{nativeLevel:()=>this.nativeActive||this.nativeRec?this.nLevel:undefined,limiterGrDb:()=>this.masterBus.grDb});
   // Opening the microphone can suspend/interrupt output on Android WebView and iOS; keep the beat running.
-  this.ctx.onstatechange=()=>{if((this.playing||this.recording)&&this.ctx.state!=='running')void this.ctx.resume().catch(()=>{})};
+  this.ctx.onstatechange=()=>{if((this.playing||this.recording||this.monitorRequest)&&this.ctx.state!=='running')void this.ctx.resume().catch(()=>{})};
  }
  /** Called after the engine stopped because the app went to the background, so the UI can sync its transport state and flush saves. */
  onBackground?:()=>void;
@@ -585,6 +585,7 @@ export class AudioStudio{
   if(active){
    if(this.ctx.state!=='running')void this.ctx.resume().catch(()=>{});
    if(this.playing||this.recording)void this.holdAwake();
+   if(this.monitorRequest&&!this.recording){this.stream?.getTracks().forEach(t=>t.stop());this.stream=undefined;void this.buildMonitor(false).catch(()=>{})}
    return;
   }
   // Android may suspend a WebView during calls, app switching or screen lock. Finalize an in-flight take before the
@@ -713,6 +714,7 @@ export class AudioStudio{
   const gen=++this.monitorGen;
   const fx=this.monitorFx(req.fx);
   const stream=await this.requestMic();
+  if(this.ctx.state!=='running')await this.ctx.resume().catch(()=>{});
   const tunerOk=!raw&&!!req.tune&&(!!(fx.pitch?.enabled&&(fx.pitch.strength??0)>0)||!!req.tune.shift)?await this.prepareTuner():false;
   if(gen!==this.monitorGen||!this.monitorRequest)return;   // superseded by a newer edit, or monitoring was switched off
   this.releaseMonitorGraph();
@@ -729,6 +731,7 @@ export class AudioStudio{
    effected=connectTrackEffects(this.ctx,head,fx,0,stops);this.monitorStops=stops;
   }
   effected.connect(gain);gain.connect(limiter.input);limiter.output.connect(this.master);
+  if(this.ctx.state!=='running')void this.ctx.resume().catch(()=>{});
   // Safety net: the monitor must never stay silent while the mic is loud. The gate is a deliberate downward expander,
   // so it is excluded from the check.
   if(!raw&&!fx.gate?.enabled)this.watchMonitor(gen,mc.out,gain);
@@ -742,6 +745,7 @@ export class AudioStudio{
   let silentMs=0;
   const timer=setInterval(()=>{
    if(gen!==this.monitorGen)return;
+   if(this.ctx.state!=='running'){void this.ctx.resume().catch(()=>{});return}
    if(peak(inTap)>.02&&peak(outTap)<1e-4)silentMs+=250;else silentMs=0;
    if(silentMs>=1500){
     this.onMonitorFallback?.('Live effects went silent, so your voice is monitoring dry. Change an effect to try them again.');
