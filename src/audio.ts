@@ -126,7 +126,9 @@ function effectMix(ctx:BaseAudioContext,last:AudioNode,node:AudioNode,state:Effe
 }
 const dbToGain=(db:number)=>Math.pow(10,db/20);
 /** Punch (transient shaper) depth multiplier: a small Punch amount already hits hard. */
-const PUNCH_BOOST=1.9;
+const PUNCH_BOOST=1.0;
+/** Control curve for the transient gain: keeps the gain at or above 0.15 (the control adds to a base of 1), so it can never invert polarity. */
+const transientFloorCurve=():Float32Array<ArrayBuffer>=>{const c=new Float32Array(1024);for(let i=0;i<c.length;i++){const x=i*2/(c.length-1)-1;c[i]=Math.max(-.85,x)}return c};
 /** Monitor amplifier: base 0.6 plus a fixed +6 dB boost, then the slider's dB offset. */
 const MONITOR_BASE=.6,MONITOR_BOOST_DB=6;
 const monitorGainFor=(db:number)=>MONITOR_BASE*dbToGain(MONITOR_BOOST_DB+db);
@@ -258,7 +260,7 @@ function gateCurve(thr:number,power:number){const n=65537,c=new Float32Array(n);
 let liveLite=false,reverbLeft=99;
 const FX_WEIGHT:Record<string,number>={reverb:5,echo:2,chorus:2,flanger:2,phaser:3,stereo:2,tremolo:1,saturation:1,bitcrusher:1,autopan:2,ringRobot:1,ringBell:1,ringTremor:1,lofitape:3,vinyl:2,sweepLow:2,sweepBand:2,sweepTide:2,voiceHigh:2,voiceBaby:2,voiceBehind:2,exciter:2,transient:2,autowah:2,spring:5,parallel:2,vocalDepth:3};
 /** Oversampling for a waveshaper: 4x for export and high-tier live playback, 2x on weaker devices (about half the shaper CPU). */
-const shaperOversample=(ctx:BaseAudioContext):OverSampleType=>(typeof OfflineAudioContext!=='undefined'&&ctx instanceof OfflineAudioContext)||perfTier()==='high'?'4x':'2x';
+const shaperOversample=(ctx:BaseAudioContext):OverSampleType=>(typeof OfflineAudioContext!=='undefined'&&ctx instanceof OfflineAudioContext)||perfTier()==='high'?'4x':'none';
 function effectLoad(fx:Record<string,EffectState>){let w=1;for(const k in fx)if(fx[k]?.enabled)w+=FX_WEIGHT[k]??.6;return w}
 /** Input trim (dB) as a gain node, placed before the effects chain. */
 const trimNode=(ctx:BaseAudioContext,t:Pick<Track,'trimDb'>)=>{const g=ctx.createGain();g.gain.value=dbToGain(clamp(t.trimDb||0,-24,12));return g};
@@ -284,7 +286,7 @@ function tapSends(ctx:BaseAudioContext,from:AudioNode,t:Pick<Track,'sendReverb'|
  from.connect(sr);sr.connect(sends.rev);from.connect(se);se.connect(sends.echo);return{sr,se};
 }
 /** Master fader before the master bus; shared by the live graph and renderMix so they stay level-matched. */
-const MASTER_FADER=1.5;   // +3.5 dB overall; the master bus limiter keeps peaks under the ceiling
+const MASTER_FADER=1.0;   // unity: summed layers keep headroom into the master limiter
 const mixTrim=(n:number)=>1/Math.sqrt(Math.max(1,(n+1)/2));
 export function connectTrackEffects(ctx:BaseAudioContext,source:AudioNode,fxIn:Record<EffectKey,EffectState>,when=0,stoppables:AudioScheduledSourceNode[]=[],plugins?:PluginSettings,onLiveReverb?:(tap:GainNode,rv:EffectState)=>void){
  // Heavy effects are switched off here, so live monitor, playback, previews and export all sound the same.
@@ -297,12 +299,13 @@ export function connectTrackEffects(ctx:BaseAudioContext,source:AudioNode,fxIn:R
  // Keep core vocal tone (tune/EQ/dynamics) while bypassing expensive decorative DSP.
  // Spring is convolution-based and costly on constrained phones.
  const lite=(k:string)=>liveCtx&&(tier==='low'||liveLite)&&(
-  // Keep pitch correction, EQ, compression, de-essing and gate intact. These are
+  // Keep pitch correction, EQ, compression and the gate intact. Bass, transient and de-esser are bypassed live on low tiers. These are
   // the high-cost, non-essential colour/modulation effects to bypass in live mode.
   k==='chorus'||k==='flanger'||k==='phaser'||k==='tremolo'||k==='stereo'||
   k==='lofitape'||k==='vinyl'||k==='autopan'||k==='filtersweep'||k==='spring'||
   k==='ringRobot'||k==='ringBell'||k==='ringTremor'||k==='sweepLow'||
-  k==='sweepBand'||k==='sweepTide'||k==='autowah'||k==='vocalDepth'
+  k==='sweepBand'||k==='sweepTide'||k==='autowah'||k==='vocalDepth'||
+  k==='bass'||k==='transient'||k==='deesser'
  );
  const add=(key:EffectKey,node:AudioNode,out?:AudioNode,latencySec=0)=>{if(fx[key]?.enabled)last=effectMix(ctx,last,node,fx[key],out,latencySec)};
  // ---- High-pass: two cascaded 12 dB stages = 24 dB/oct, a proper studio low-cut ----
@@ -368,9 +371,9 @@ export function connectTrackEffects(ctx:BaseAudioContext,source:AudioNode,fxIn:R
   const dry=ctx.createGain(),wet=ctx.createGain(),sum=ctx.createGain();dry.gain.value=1;wet.gain.value=clamp(fx.exciter.mix/100,0,1)*norm/k;
   last.connect(dry);dry.connect(sum);last.connect(hp);hp.connect(sh);sh.connect(wet);wet.connect(sum);last=sum}
  if(fx.transient?.enabled){const p=fx.transient.preset,a=clamp(fx.transient.amount/100,0,1),wA=(p==='Tight decay'?.48:p==='Soft attack'?-.4:.8)*a*PUNCH_BOOST,wS=(p==='Tight decay'?-.16:p==='Soft attack'?.2:0)*a*PUNCH_BOOST;
-  const src=last,rect=ctx.createWaveShaper(),fast=bq(ctx,'lowpass',1000,.707),slow=bq(ctx,'lowpass',20,.707),gA=ctx.createGain(),gB=ctx.createGain(),ctrl=ctx.createGain(),G=ctx.createGain();
+  const src=last,rect=ctx.createWaveShaper(),fast=bq(ctx,'lowpass',180,.707),slow=bq(ctx,'lowpass',20,.707),gA=ctx.createGain(),gB=ctx.createGain(),ctrl=ctx.createGain(),G=ctx.createGain();
   rect.curve=new Float32Array([1,0,1]);rect.oversample='none';gA.gain.value=wA;gB.gain.value=wS-wA;
-  src.connect(rect);rect.connect(fast);rect.connect(slow);fast.connect(gA);slow.connect(gB);gA.connect(ctrl);gB.connect(ctrl);ctrl.connect(G.gain);
+  src.connect(rect);rect.connect(fast);rect.connect(slow);fast.connect(gA);slow.connect(gB);gA.connect(ctrl);gB.connect(ctrl);const floor=ctx.createWaveShaper();floor.curve=transientFloorCurve();floor.oversample='none';ctrl.connect(floor);floor.connect(G.gain);
   add('transient',G)}
  if(fx.autowah?.enabled){const p=fx.autowah.preset,a=clamp(fx.autowah.amount/100,0,1),quack=p==='Quack',swell=p==='Gentle swell',base=quack?500:swell?300:350,range=(quack?1200:swell?900:1800)*a,Q=quack?5:swell?1.4:3;
   const src=last,rect=ctx.createWaveShaper(),env=bq(ctx,'lowpass',quack?40:25,.707),gR=ctx.createGain(),F=bq(ctx,'bandpass',base,Q),M=ctx.createGain();
@@ -477,8 +480,8 @@ export function connectTrackEffects(ctx:BaseAudioContext,source:AudioNode,fxIn:R
  // ---- Voice character: 'Super high' / 'Baby voice' add tone on top of the pitch rise (see voiceSemitones); 'Behind you' is a darker, distant, roomy voice ----
  for(const vk of VOICE_KEYS){const st=fx[vk];if(!st?.enabled)continue;const pr=VARIANT_PRESET[vk],a=st.amount/100;
   if(pr==='Behind you'){
-   const inp=ctx.createGain(),out=ctx.createGain(),pre=ctx.createDelay(.1),dir=series(ctx,[bq(ctx,'lowpass',clamp(6200-a*3400,2400,6200),.6),bq(ctx,'peaking',2800,.8,-2-a*4),bq(ctx,'highshelf',5000,.7,-3-a*5)]),dg=ctx.createGain(),room=ctx.createConvolver(),rg=ctx.createGain();
-   room.buffer=impulse(ctx,40+a*40,'Medium room');pre.delayTime.value=.012+a*.02;dg.gain.value=.8-a*.25;rg.gain.value=.5+a*.7;
+   const inp=ctx.createGain(),out=ctx.createGain(),pre=ctx.createDelay(.1),dir=series(ctx,[bq(ctx,'lowpass',clamp(6200-a*3400,2400,6200),.6),bq(ctx,'peaking',2800,.8,-2-a*4),bq(ctx,'highshelf',5000,.7,-3-a*5)]),dg=ctx.createGain(),room:AudioNode=liveCtx?bq(ctx,'lowpass',2400,.7):ctx.createConvolver(),rg=ctx.createGain();
+   if(!liveCtx)(room as ConvolverNode).buffer=impulse(ctx,40+a*40,'Medium room');pre.delayTime.value=.012+a*.02;dg.gain.value=.8-a*.25;rg.gain.value=.5+a*.7;
    inp.connect(pre);pre.connect(dir.input);dir.output.connect(dg);dg.connect(out);dir.output.connect(room);room.connect(rg);rg.connect(out);add(vk,inp,out)}
   else{const ch=pr==='Baby voice'?series(ctx,[bq(ctx,'highpass',220,.7),bq(ctx,'peaking',3400,.9,3+a*3),bq(ctx,'highshelf',8000,.7,2)]):series(ctx,[bq(ctx,'highpass',180,.7),bq(ctx,'highshelf',6000,.7,1+a*3)]);add(vk,ch.input,ch.output)}}
  // ---- Limiter: drive into a fast ceiling, level-trimmed so the output sits just under full scale ----
@@ -558,14 +561,14 @@ export class AudioStudio{
  chunks:Blob[]=[];recording=false;recordStart=0;lastCaptureStartCtx?:number;roundTripOverride?:number;playing=false;startAt=0;duration=0;
  private workletLoad?:Promise<void>;
  private workletCapture?:{source:MediaStreamAudioSourceNode;node:AudioWorkletNode;silent:GainNode;chunks:Float32Array[];onStop:(buffer:AudioBuffer)=>void|Promise<void>;onError?:(e:unknown)=>void};
- private sends?:SendBuses;private liveRevBuses=new Map<string,GainNode>();private beatPocketEnabled=false;private sources:AudioBufferSourceNode[]=[];private extras:AudioScheduledSourceNode[]=[];private live=new Map<string,Live>();
+ private sends?:SendBuses;private liveRevBuses=new Map<string,GainNode>();/** Rendered playback: one offline-mixed buffer plays instead of a live effect graph. */renderedPlayback=true;private renderCache?:{key:string;buffer:AudioBuffer};private renderTicket=0;private renderFade?:GainNode;private bufIds=new WeakMap<object,number>();private bufSeq=0;private beatPocketEnabled=false;private sources:AudioBufferSourceNode[]=[];private extras:AudioScheduledSourceNode[]=[];private live=new Map<string,Live>();
  private endTimer?:number;private liveRevTail=false;private meterBuf:Float32Array<ArrayBuffer>;
  constructor(){
   // Balanced buffering favors stable playback on slower phones over the smallest possible latency.
   // Browsers may ignore the hint; Android native Oboe independently grows its output buffer after underruns.
-  this.ctx=new AudioContext({latencyHint:2048/44100,sampleRate:44100});   // 2048-frame buffer at 44.1 kHz: steadier on slow phones (the browser may round to what the device supports)
+  this.ctx=new AudioContext({latencyHint:'playback'});   // device's native rate (no forced resampling) and large playback buffers: fewer dropouts on slow phones
   try{(window as Window&{__dfoxAudioLatency?:number}).__dfoxAudioLatency=this.ctx.baseLatency||0}catch{}
-  if(nativeSupported())this.native=new NativeMixer({clipsOf:trackClips,rateOf:(t,c)=>trackRate({...t,pitchSemitones:c.pitchSemitones??t.pitchSemitones,effects:c.effects||t.effects}),renderStem:(c,t)=>this.renderClipStem(c,t),sampleRate:this.ctx.sampleRate});
+  if(nativeSupported())this.native=new NativeMixer({clipsOf:trackClips,rateOf:(t,c)=>trackRate({...t,pitchSemitones:c.pitchSemitones??t.pitchSemitones,effects:c.effects||t.effects}),renderStem:(c,t)=>this.renderClipStem(c,t),sampleRate:this.ctx.sampleRate,stemSalt:(t)=>t.kind==='beat'&&this.beatPocketEnabled?'pocket':''});
   if(this.native)this.native.onStatus=n=>this.onNativeStatus?.(n);
   // Android can suspend audio when the app is backgrounded/foregrounded or the screen dims: recover instead of going silent.
   watchAppState(active=>this.handleAppState(active));
@@ -676,7 +679,7 @@ export class AudioStudio{
   * (the gate is left out so soft singing is never chopped). Effects the track already uses keep the track's own settings. Set false for a raw monitor. */
  monitorPunchy=true;
  private monitorFx(fx:Record<EffectKey,EffectState>):Record<EffectKey,EffectState>{
-  if(!this.monitorPunchy)return fx;
+  if(!this.monitorPunchy||perfTier()!=='high')return fx;   // slow phones: the monitor plays only the track's own chain
   const own=(Object.keys(fx) as EffectKey[]).filter(k=>fx[k]?.enabled);
   // Once the user has added any effect, the monitor plays exactly what they added: no EQ, de-esser or compressor appears by itself.
   if(own.length)return fx;
@@ -893,7 +896,7 @@ export class AudioStudio{
   const sr=clip.buffer.sampleRate||this.ctx.sampleRate,frames=Math.ceil((clip.buffer.duration/rate+Math.max(2.5,reverbTail([{...track,buffer:clip.buffer,clips:[clip]}])))*sr);
   if(!Number.isSafeInteger(frames)||frames>sr*8*60+sr*12)throw new Error('Layer too long to prepare');
   const off=new OfflineAudioContext(2,frames,sr),src=off.createBufferSource();src.buffer=clip.buffer;src.playbackRate.value=rate;
-  const trim=trimNode(off,track);src.connect(trim);connectTrackEffects(off,trim,clip.effects||track.effects,0,[],track.plugins).connect(off.destination);src.start(0);
+  const trim=trimNode(off,track);src.connect(trim);const fxOut=connectTrackEffects(off,trim,clip.effects||track.effects,0,[],track.plugins);const shaped=track.kind==='beat'&&this.beatPocketEnabled?applyBeatPocket(off,fxOut):fxOut;shaped.connect(off.destination);src.start(0);
   return off.startRendering();
  }
  private async startNative(tracks:Track[],onEnded:(()=>void)|undefined,from:number){
@@ -1007,7 +1010,7 @@ export class AudioStudio{
   // Sends live in the Web Audio graph only (the native mixer plays pre-rendered per-layer stems), so a session that uses them plays through Web Audio.
   const sendsUsed=tracks.some(hasSend)||tracks.some(hasAutomation);   // automation, like sends, plays through Web Audio
   if(this.nativeActive&&sendsUsed){from=this.position();seamless=false;this.stop()}
-  if(nm&&!nm.failed&&!sendsUsed&&!this.forceWeb&&!this.beatPocketEnabled){
+  if(nm&&!nm.failed&&!sendsUsed&&!this.forceWeb){
    // Each stem that finishes rendering is folded into the running mix, so native playback never waits for the slowest layer.
    const join=()=>{if(this.nativeActive)void nm.applyMix(this.nativeTracks,this.duration+reverbTail(this.nativeTracks)).catch(()=>{})};
    if(this.nativeActive&&seamless){
@@ -1032,7 +1035,20 @@ export class AudioStudio{
   const old=swap?{sources:this.sources,extras:this.extras,bus:this.bus,timer:this.endTimer}:undefined;
   const soloing=tracks.some(t=>t.solo),audibleOf=(t:Track)=>!t.muted&&(!soloing||t.solo);
   if(!tracks.some(audibleOf)){if(old){this.retire(old,this.ctx.currentTime);this.sources=[];this.extras=[];this.live.clear();this.playing=false}else this.stop();return false}
-  const tier=perfTier(),lead=tier==='low'?.22:tier==='mid'?.1:.06,when=this.ctx.currentTime+lead;
+  // Rendered playback (browser path): the session is mixed once by the offline renderer and played as one buffer.
+  // Nothing runs in a live graph, so layers, sends and automation cannot stutter. Edits re-mix in the background and cross-fade in.
+  if(this.renderedPlayback&&!this.recording){
+   const ticket=++this.renderTicket;
+   try{
+    const buffer=await this.renderedBuffer(tracks);
+    if(ticket!==this.renderTicket)return false;   // stopped or superseded while mixing
+    return this.startRendered(buffer,onEnded,from,seamless);
+   }catch(e){
+    if(e instanceof RenderCancelled)return false;
+    console.warn('Rendered playback unavailable, using the live graph',e);
+   }
+  }
+  const tier=perfTier(),lead=tier==='low'?.25:tier==='mid'?.14:.08,when=this.ctx.currentTime+lead;
   const startFrom=swap?this.position()+lead:from;
   if(swap){this.sources=[];this.extras=[];this.live=new Map();this.endTimer=undefined}else this.stop();
   void this.holdAwake();
@@ -1112,7 +1128,42 @@ export class AudioStudio{
   },200);
  }
  private stopJank(){if(this.jankTimer)clearInterval(this.jankTimer);this.jankTimer=undefined}
+  /** Identifies a session's mix: a change to tracks, layers, effects, sends, automation or master settings gives a new key. */
+  private renderKey(tracks:Track[]):string{
+   const ids=(_k:string,v:unknown)=>{if(v instanceof AudioBuffer){let n=this.bufIds.get(v);if(n===undefined){n=++this.bufSeq;this.bufIds.set(v,n)}return `buf#${n}`}return v};
+   return JSON.stringify(tracks,ids)+'|'+JSON.stringify([this.masterBus.eq,this.masterBus.limiter])+'|'+this.ctx.sampleRate;
+  }
+  /** The session mixed once, offline and mastered. Returns the cached buffer when nothing changed (seeks and replays are instant). */
+  private async renderedBuffer(tracks:Track[]):Promise<AudioBuffer>{
+   const key=this.renderKey(tracks);
+   if(this.renderCache?.key===key)return this.renderCache.buffer;
+   const buffer=await this.renderMix(tracks,this.ctx.sampleRate===48000?48000:44100);
+   this.renderCache={key,buffer};
+   return buffer;
+  }
+  /** Plays a rendered mix as one source. On an edit (`seamless`) the new mix starts at the current position and the old one fades out at the same moment. */
+  private startRendered(buf:AudioBuffer,onEnded?:()=>void,from=0,seamless=false):boolean{
+   const ctx=this.ctx,tier=perfTier(),lead=tier==='low'?.25:tier==='mid'?.14:.08;
+   const swap=seamless&&this.playing&&!this.recording;
+   if(!swap)this.stop();
+   const startFrom=swap?Math.min(buf.duration,this.position()+lead):Math.min(buf.duration,from);
+   const when=ctx.currentTime+lead;
+   const src=ctx.createBufferSource();src.buffer=buf;
+   const fade=ctx.createGain();fade.gain.setValueAtTime(0,when);fade.gain.linearRampToValueAtTime(1,when+.02);
+   src.connect(fade);fade.connect(this.analyser);
+   if(swap){
+    if(this.renderFade){const g=this.renderFade.gain;g.cancelScheduledValues(ctx.currentTime);g.setValueAtTime(g.value,ctx.currentTime);g.linearRampToValueAtTime(0,when+.02)}
+    for(const o of this.sources){try{o.stop(when+.03)}catch{}}
+   }
+   this.sources=[src];this.extras=[];this.live=new Map();this.renderFade=fade;
+   src.onended=()=>{if(this.sources[0]===src){this.playing=false;this.sources=[];this.renderFade=undefined;onEnded?.()}};
+   src.start(when,startFrom);
+   this.playing=true;this.startAt=when-startFrom;this.duration=buf.duration;
+   void this.holdAwake();
+   return true;
+  }
  stop(){
+  this.renderTicket++;   // cancels a rendered start still in progress
   this.stopJank();
   if(this.nativeActive||(this.nativeIdleClock&&!this.nativeRec)){this.nativeTracks=[];this.nativeActive=false;this.nativeIdleClock=false;this.playing=false;void this.native?.halt()}
   if(this.endTimer)clearTimeout(this.endTimer);this.endTimer=undefined;
