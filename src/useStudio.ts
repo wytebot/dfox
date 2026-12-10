@@ -89,7 +89,7 @@ export function useStudio(){
  const [previewBlob,setPreviewBlob]=useState<Blob|null>(null);
  const [previewBuffer,setPreviewBuffer]=useState<AudioBuffer|null>(null);
  const [exportBitDepth,setExportBitDepth]=useState<16|24|32>(24);
- const [exportSampleRate,setExportSampleRate]=useState<44100|48000>(48000);
+ const [exportSampleRate,setExportSampleRate]=useState<44100|48000>(44100);
  const [exportFormat,setExportFormat]=useState<'wav'|CompressedFormat>('wav');
  const [exportKbps,setExportKbps]=useState<CompressedKbps>(256);
  const [exportBusy,setExportBusy]=useState(false);
