@@ -30,14 +30,9 @@ function makeTrack(name:string,kind:Track['kind'],buffer:AudioBuffer,color:strin
  const effects=kind==='beat'?beatEffects():defaultEffects();
  let plugins:Track['plugins'];
  if(kind==='vocal'){
-  plugins={mudCut:.65,presence:.60,air:.55};
   effects.pitch={...effects.pitch,enabled:true,strength:85,retuneSpeedMs:18,mix:100};
-  effects.compressor={...effects.compressor,enabled:true,amount:50,preset:'Moderate'};
-  effects.eq={...effects.eq,enabled:true,amount:52,preset:'Vocal clarity'};
-  effects.reverb={...effects.reverb,enabled:true,amount:26,mix:16,preset:'Small club'};
-  effects.echo={...effects.echo,enabled:false};
-  effects.deesser={...effects.deesser,enabled:true,amount:35,preset:'Soft S control'};
-  effects.limiter={...effects.limiter,enabled:true,amount:35,preset:'Transparent peak'};
+  // Light by default: Auto Tune and a gentle compressor only. EQ, reverb, de-esser and limiter stay off until chosen, so a new take runs a small graph.
+  effects.compressor={...effects.compressor,enabled:true,amount:30,preset:'Moderate'};
  }
  return{id,name,kind,buffer,color,volume:kind==='vocal'?RECORDING_DEFAULTS.volume:1,pan:0,muted:false,solo:false,pitchSemitones:0,offsetMs:0,effects,plugins,createdAt:Date.now()};
 }
@@ -65,18 +60,15 @@ export const LEGAL:Record<string,{title:string;body:string}>={
  'Licenses & Copyright':{title:'Licenses & Copyright',body:'Review dependency and bundled audio/image licences before commercial distribution and keep the required notices.'},
 };
 
-/** Default voice chain for a new take: Auto Tune at 60%, bass and punch, large hall reverb, a higher level. Shown as dock icons, adjustable there. */
+/** Default voice chain for a new take: Auto Tune at 60% and large hall reverb at unity level. Bass and punch are optional extras. Shown as dock icons, adjustable there. */
 const voiceDefaults=(t:Track):Partial<Track>=>({
- volume:1.2,
+ volume:1.0,
  effects:{...t.effects,
   pitch:{...t.effects.pitch,enabled:true,strength:60,retuneSpeedMs:retuneForStrength(60)},
-  bass:{...t.effects.bass,enabled:true,preset:'Massive deep',amount:70,mix:100},
-  transient:{...t.effects.transient,enabled:true,preset:'Punchy attack',amount:65,mix:100},
   reverb:{...t.effects.reverb,enabled:true,preset:'Large hall',amount:65,mix:30}},
- manualFx:['pitch','bass','transient','reverb'],
+ manualFx:['pitch','reverb'],
  fxCards:[
    {id:'tune',name:'Auto Tune',desc:'Tune to the key at 60% strength',kind:'tune',strength:60},
-   {id:'bass-punch',name:'Bass & Punch',desc:'Heavy low end and tight attack',kind:'effect',strength:100,levels:{bass:70,transient:65},presets:{bass:'Massive deep',transient:'Punchy attack'}},
    {id:'reverb',name:'Large hall',desc:'Big hall, smooth and wide',kind:'effect',strength:100,mix:30,levels:{reverb:65},presets:{reverb:'Large hall'}},
  ]});
 
@@ -251,7 +243,7 @@ export function useStudio(){
   if(!engine.playing||engine.recording)return;
   const id=window.setTimeout(()=>{
    if(engine.playing&&!engine.recording){const active=previewTrackId?tracksRef.current.filter(t=>t.id===previewTrackId):tracksRef.current;engine.play(active,()=>{setPlaying(false);setPreviewTrackId(null)},engine.position(),true).then(ok=>{if(!ok){setPlaying(false);setPreviewTrackId(null)}})}
-  },structural?220:900);
+  },structural?220:1500);
   return()=>clearTimeout(id);
  },[engine,fxSig,structSig,previewTrackId]);
  useEffect(()=>{
