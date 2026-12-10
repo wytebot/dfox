@@ -282,7 +282,7 @@ function tapSends(ctx:BaseAudioContext,from:AudioNode,t:Pick<Track,'sendReverb'|
  from.connect(sr);sr.connect(sends.rev);from.connect(se);se.connect(sends.echo);return{sr,se};
 }
 /** Master fader before the master bus; shared by the live graph and renderMix so they stay level-matched. */
-const MASTER_FADER=1;
+const MASTER_FADER=1.5;   // +3.5 dB overall; the master bus limiter keeps peaks under the ceiling
 const mixTrim=(n:number)=>1/Math.sqrt(Math.max(1,(n+1)/2));
 export function connectTrackEffects(ctx:BaseAudioContext,source:AudioNode,fxIn:Record<EffectKey,EffectState>,when=0,stoppables:AudioScheduledSourceNode[]=[],plugins?:PluginSettings,onLiveReverb?:(tap:GainNode,rv:EffectState)=>void){
  // Heavy effects are switched off here, so live monitor, playback, previews and export all sound the same.

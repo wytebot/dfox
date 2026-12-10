@@ -83,7 +83,7 @@ function psolaTune(channels:Float32Array[],sr:number,sourceF0:number[],targetF0:
  }
  if(marks.length<3)return channels.map(c=>new Float32Array(c));
  const out=channels.map(()=>new Float32Array(n)),weights=new Float32Array(n);let t=marks[0],markIndex=0,guard=0,wasUnvoiced=true;
- while(t<n&&guard++<n){const fi=Math.min(sourceF0.length-1,Math.max(0,Math.floor(t/hop))),srcHz=sourceF0[fi],dstHz=targetF0[fi],conf=confidence[fi];
+ while(t<n&&guard++<n){const pos=Math.max(0,t/hop),fi=Math.min(sourceF0.length-1,Math.floor(pos)),fj=Math.min(sourceF0.length-1,fi+1),fr=pos-fi,lerpF=(a:number[])=>a[fi]&&a[fj]?a[fi]+(a[fj]-a[fi])*fr:a[fi],srcHz=lerpF(sourceF0),dstHz=lerpF(targetF0),conf=confidence[fi];
   if(!srcHz||!dstHz||conf<VOICED_CONF){wasUnvoiced=true;t+=Math.max(1,Math.floor(sr*.006));continue}
   while(markIndex+1<marks.length&&Math.abs(marks[markIndex+1]-t)<=Math.abs(marks[markIndex]-t))markIndex++;
   // Unvoiced -> voiced: start the first grain exactly on a pitch mark so the onset is not placed at an arbitrary phase.
@@ -96,7 +96,7 @@ function psolaTune(channels:Float32Array[],sr:number,sourceF0:number[],targetF0:
  return channels.map((src,ch)=>{const dst=out[ch];for(let i=0;i<n;i++){if(weights[i]>.0001){const processed=dst[i]/weights[i];const wet=Math.min(1,weights[i])*.98;dst[i]=src[i]*(1-wet)+processed*wet}else dst[i]=src[i]}return dst});
 }
 /** One voiced/unvoiced gate for analysis AND resynthesis. Using two different values made corrected and raw audio switch on and off, which stuttered. */
-const VOICED_CONF=.30;
+const VOICED_CONF=.26;
 /** Share of the note error that is corrected. Heavy by design: 85% strength already snaps almost every note to the key. */
 function correctionAmount(strength:number){return 1-Math.pow(1-Math.max(0,Math.min(100,strength))/100,4)}
 function autoTune(channels:Float32Array[],sr:number,key:string,scale:string,strength:number,retuneSpeedMs=55){
