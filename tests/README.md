@@ -29,9 +29,3 @@ These are synthetic checks. They do not replace listening tests on real vocal re
 
 ## Live Auto Tune (AudioWorklet)
     npm run test:livetune        # public/dfox-tuner.worklet.js core + parity with the offline worker
-
-## Native flow (Android engine)
-    g++ -std=c++17 -O2 -I native/android/cpp tests/test-native-mix.cpp -o /tmp/test-native-mix && /tmp/test-native-mix
-                                         # realtime mixer vs the old algorithm, fader ramps, speed
-    node tests/test-native-flow.cjs      # stem upload, hash-key stability, setMix coalescing, take download, back-off (needs src/nativeAudio.ts
-                                         # compiled into /tmp/t, or set DFOX_T; stubs @capacitor/core itself)

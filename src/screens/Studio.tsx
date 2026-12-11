@@ -1,13 +1,13 @@
 import {Fragment,useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react';
 import {cardChange,cardRemove,type FxCard} from '../fxCards';
 import type {CSSProperties,ReactNode,PointerEvent as ReactPointerEvent} from 'react';
-import {perfTier,setAudioSafeMode,isAudioSafeMode} from '../perf';
-import {SkipBack,ArrowLeft,ArrowRight,LoaderCircle,AudioLines,Download,Headphones,Layers,Menu,Mic2,MoreHorizontal,Music2,Pause,Play,Plus,RotateCcw,Save,Search,SlidersHorizontal,Sparkles,Volume2,VolumeX,Package,Copy,Move,Settings2,Clock3,Settings,AudioWaveform,Activity,ChevronDown,ArrowLeftRight,TrendingUp,Wand2,Trash2,Send,X,SlidersVertical,Scissors} from 'lucide-react';
+import {perfTier,setAudioSafeMode,isAudioSafeMode,schedulerLookahead,maxDpr,uiStride,uiStress,reportFrame,resetFrameClock} from '../perf';
+import {PanPopup} from '../components/PanCard';
+import {SkipBack,ArrowLeft,ArrowRight,LoaderCircle,AudioLines,Download,Headphones,Layers,Menu,Mic2,MoreHorizontal,Music2,Pause,Play,Plus,RotateCcw,Save,Search,SlidersHorizontal,Sparkles,Volume2,VolumeX,Package,Copy,Move,Settings2,Clock3,Settings,AudioWaveform,Activity,ChevronDown,ArrowLeftRight,TrendingUp,Wand2,Trash2,Send,X,SlidersVertical} from 'lucide-react';
 import type {Studio as StudioState} from '../useStudio';
 import {haptic} from '../haptics';
 import {IconButton,Sheet,Control,Toggle,Waveform,Picker} from '../components/ui';
 import MeterPanel from '../components/Meters';
-import EngineStatus from '../components/EngineStatus';
 import AutomationEditor from '../components/Automation';
 import {EffectKey,EffectState,Track,presets,pitchSemitones,defaultEffects,retuneForStrength,trackSpan,trackClips,trackRate,isEmptyTrack,NUDGE_MIN,NUDGE_MAX,type EqBand} from '../audio';
 import {VOCAL_PLUGINS} from '../plugins';
@@ -57,9 +57,9 @@ function applyQuickVocalPack(s:StudioState,track:Track,name:string){
   case 'Classic Synth':pitch=100;retune=3;character='ringBell';characterAmount=52;exciter=55;comp='Blasted';compAmount=78;break;
   case 'Fat Saw':pitch=98;retune=2;character='ringRobot';characterAmount=42;exciter=78;sat=38;break;
   case 'Future Bot':pitch=100;retune=2;character='ringRobot';characterAmount=92;comp='Blasted';compAmount=88;break;
-  case 'High Pitch':pitch=100;retune=2;transpose=12;eq='Brightness';break;
-  case 'Baby Voice':pitch=94;retune=5;transpose=5;eq='Brightness';chorus=18;break;
-  case 'Behind You':pitch=72;character='autopan';characterAmount=68;stereo=58;rev='Large hall';revAmount=48;break;
+  case 'High Pitch':pitch=100;retune=2;transpose=15;eq='Brightness';break;
+  case 'Baby Voice':pitch=94;retune=5;transpose=9;eq='Brightness';chorus=18;break;
+  case 'Behind You':pitch=72;eq='Behind you';character='autopan';characterAmount=68;stereo=58;rev='Large hall';revAmount=66;revMix=44;break;
   case 'Vinyl Tape':pitch=60;character='lofitape';characterAmount=55;put('vinyl',{amount:38,mix:32,preset:'Dusty record'});sat=32;break;
   case 'Telephone':pitch=0;eq='Telephone';comp='Pop';compAmount=55;revAmount=0;break;
   case 'Space Echo':pitch=75;echo='Ping-pong';echoAmount=72;echoMix=34;rev='Large hall';revAmount=46;stereo=70;break;
@@ -70,7 +70,7 @@ function applyQuickVocalPack(s:StudioState,track:Track,name:string){
  }
  if(pitch>0)put('pitch',{strength:pitch,retuneSpeedMs:retune,mix:100,preset:pitch>=90?'Hard Tune':'Natural'});
  if(comp)put('compressor',{preset:comp,amount:compAmount});
- if(eq)put('eq',{preset:eq,amount:56});
+ if(eq)put('eq',{preset:eq,amount:eq==='Telephone'||eq==='Behind you'?85:56});
  if(bass>0)put('bass',{preset:bassPreset,amount:bass,mix:100});
  if(chorus>0)put('chorus',{preset:'Wide chorus',amount:chorus,mix:Math.min(60,chorus*.55)});
  if(sat>0)put('saturation',{preset:'Warm tape',amount:sat,mix:26});
@@ -93,7 +93,6 @@ export default function Studio({s}:{s:StudioState}){
  useEffect(()=>{try{localStorage.setItem('dfox.vocal-presets',JSON.stringify(savedVocalPresets))}catch{s.notify('Could not save custom vocal presets on this device')}},[savedVocalPresets]);
  const [vocalPanelExpanded,setVocalPanelExpanded]=useState(false);
  const [proTweaksOpen,setProTweaksOpen]=useState(false);
- const [addOpen,setAddOpen]=useState(false);
  const [vocalNodeTab,setVocalNodeTab]=useState<'fx'|'compressor'|'eq'|'echo'|'reverb'>('fx');
  const vocalTuneTimer=useRef<number|undefined>(undefined);
  useEffect(()=>{setFxCard(null);setFxSel([])},[s.currentTrack?.id]);
@@ -106,7 +105,7 @@ export default function Studio({s}:{s:StudioState}){
  const displayTracks=[...tracks.filter(t=>t.kind!=='beat'),...tracks.filter(t=>t.kind==='beat')];
  const len=useMemo(()=>{const m=Math.max(0,...tracks.map(t=>trackSpan(t).end));return Math.max(10,Math.ceil(m/5)*5)},[tracks]);
  const [pxPerSecond,setPxPerSecond]=useState(52);
- const lead=0,lowTier=perfTier()==='low';
+ const lead=0;
  const centerPx=useRef(0),anchorX=useRef(0),dragHead=useRef(false);
  const [meterOpen,setMeterOpen]=useState(()=>{try{return localStorage.getItem('dfox.meters')==='1'}catch{return false}});
  const toggleMeters=()=>setMeterOpen(v=>{const n=!v;try{localStorage.setItem('dfox.meters',n?'1':'0')}catch{/* storage unavailable */}return n});
@@ -124,7 +123,7 @@ export default function Studio({s}:{s:StudioState}){
  const persist=(key:string,value:string)=>{try{localStorage.setItem(key,value)}catch{s.notify('Could not persist this setting on this device')}};
  const snapTime=(sec:number)=>snapOn?Math.max(0,Math.round(sec*bpm/60*4)/(bpm/60*4)):Math.max(0,sec);
  const tapTempo=()=>{const now=performance.now(),recent=[...tapTimes.filter(t=>now-t<4000),now];setTapTimes(recent);if(recent.length>=2){const gaps=recent.slice(1).map((t,i)=>t-recent[i]).filter(x=>x>250&&x<2000);if(gaps.length){const next=Math.round(Math.max(40,Math.min(240,60000/(gaps.reduce((a,b)=>a+b,0)/gaps.length))));setBpm(next);persist('dfox.bpm',String(next))}}};
- useEffect(()=>{if(!(s.recording||s.playing)||metroVolume<=0){if(metroRef.current.timer)window.clearInterval(metroRef.current.timer);metroRef.current.timer=0;return}const ctx=s.engine.ctx;if(!ctx)return;let next=ctx.currentTime+.04;const interval=60/bpm;const tick=()=>{const now=ctx.currentTime;while(next<now+.12){const osc=ctx.createOscillator(),gain=ctx.createGain();osc.frequency.value=metroRef.current.beat%4===0?1200:850;gain.gain.setValueAtTime(Math.max(.0001,metroVolume/100*.12),next);gain.gain.exponentialRampToValueAtTime(.0001,next+.035);osc.connect(gain);gain.connect(ctx.destination);osc.start(next);osc.stop(next+.04);metroRef.current.beat++;next+=interval}};metroRef.current.timer=window.setInterval(tick,25);return()=>{if(metroRef.current.timer)window.clearInterval(metroRef.current.timer);metroRef.current.timer=0}},[s.recording,s.playing,metroVolume,bpm,s.engine]);
+ useEffect(()=>{if(!(s.recording||s.playing)||metroVolume<=0){if(metroRef.current.timer)window.clearInterval(metroRef.current.timer);metroRef.current.timer=0;return}const ctx=s.engine.ctx;if(!ctx)return;let next=ctx.currentTime+.04;const interval=60/bpm,look=schedulerLookahead();const tick=()=>{const now=ctx.currentTime;while(next<now+look){const osc=ctx.createOscillator(),gain=ctx.createGain();osc.frequency.value=metroRef.current.beat%4===0?1200:850;gain.gain.setValueAtTime(Math.max(.0001,metroVolume/100*.12),next);gain.gain.exponentialRampToValueAtTime(.0001,next+.035);osc.connect(gain);gain.connect(ctx.destination);osc.start(next);osc.stop(next+.04);metroRef.current.beat++;next+=interval}};metroRef.current.timer=window.setInterval(tick,look>.2?50:25);return()=>{if(metroRef.current.timer)window.clearInterval(metroRef.current.timer);metroRef.current.timer=0}},[s.recording,s.playing,metroVolume,bpm,s.engine]);
  useEffect(()=>()=>{if(metroRef.current.timer)window.clearInterval(metroRef.current.timer)},[]);
  const [lyrics,setLyrics]=useState('');
  const [selectedLyricsSheetId,setSelectedLyricsSheetId]=useState('');
@@ -132,14 +131,14 @@ export default function Studio({s}:{s:StudioState}){
  const [selectedClipIds,setSelectedClipIds]=useState<string[]>([]);
  const [clipMergeTrackId,setClipMergeTrackId]=useState<string|undefined>(undefined);
  const [clipMenu,setClipMenu]=useState<{trackId:string;clipId:string;rect:{left:number;top:number;width:number;height:number}}|null>(null);
- const [clipTool,setClipTool]=useState<{kind:'shift'|'fade'|'denoise'|'autoclean'|'autokey';trackId:string;clipId:string}|null>(null);
+ const [clipTool,setClipTool]=useState<{kind:'shift'|'fade'|'denoise'|'autoclean';trackId:string;clipId:string}|null>(null);
  const pinch=useRef<number|null>(null);
  const timelineWidth=Math.max(560,(len+20)*pxPerSecond);
  const tick=len<=40?5:len<=120?15:30;
  const ticks=useMemo(()=>{const a:number[]=[];for(let t=0;t<=len;t+=tick)a.push(t);return a},[len,tick]);
 
  const timeRef=useRef<HTMLSpanElement>(null),headRef=useRef<HTMLDivElement>(null),meterRef=useRef<HTMLDivElement>(null),timelineScrollRef=useRef<HTMLDivElement>(null);
- const userScrollAt=useRef(0);
+ const userScrollAt=useRef(0),vwCache=useRef(0);
  const holdTimer=useRef<number|undefined>(undefined),longPressed=useRef(false);
  const clipGesture=useRef<{id:string;clipId?:string;mode:'move'|'left'|'right';startX:number;offset:number;duration:number;moved:boolean;lifted?:boolean;t0:number;sx:number;sy:number;lastX?:number;dx?:number}|null>(null);
  const rowDown=useRef({x:0,y:0}),edgeRaf=useRef(0),liveRef=useRef<HTMLCanvasElement>(null);
@@ -173,16 +172,21 @@ export default function Studio({s}:{s:StudioState}){
  };
  useEffect(()=>{
   const el=timelineScrollRef.current;if(!el)return;
-  const f=()=>{centerPx.current=0};f();
+  const f=()=>{centerPx.current=0;vwCache.current=Math.max(60,el.clientWidth-104)};f();
   const ro=new ResizeObserver(f);ro.observe(el);return()=>ro.disconnect();
  },[p?.id,lyricsMode]);
  useEffect(()=>{
-  const e=s.engine;let raf=0,frameNo=0;
-  const frame=()=>{
-   frameNo++;const live=e.recording||e.playing,sc=timelineScrollRef.current;
+  const e=s.engine;let raf=0,frameNo=0,lastHeadX=NaN,lastTxt='',lastMeter=-1,lastPeaks=-1,lastScroll=-1,lastW=0;
+  const dprCap=maxDpr();
+  resetFrameClock();
+  // The playhead moves with a GPU transform (no layout per frame); `left` is pinned to 0 and the transform carries the offset.
+  if(headRef.current)headRef.current.style.left='0px';
+  const frame=(now:number)=>{
+   frameNo++;reportFrame(now);const live=e.recording||e.playing,sc=timelineScrollRef.current;
    // The white line can sit anywhere: drag it, or tap the ruler / an empty lane spot. While playing or recording the tracks scroll
    // under it so it stays where you put it; while stopped it simply marks the position and scrolls with the tracks.
-   const vw=sc?Math.max(60,sc.clientWidth-104):300;let t:number,xh:number;
+   // The viewport width comes from a ResizeObserver cache, so this loop never forces a layout just to read clientWidth.
+   const vw=sc?(vwCache.current||Math.max(60,sc.clientWidth-104)):300;let t:number,xh:number;
    if(e.playing)t=e.position();
    else if(e.recording)t=e.recordFrom+(performance.now()-e.recordStart)/1000;
    else t=e.headSec;
@@ -190,33 +194,39 @@ export default function Studio({s}:{s:StudioState}){
    if(live&&sc){const A=Math.min(Math.max(anchorX.current,Math.min(vw*.35,140)),vw*.6),target=Math.max(0,t*pxPerSecond-A);if(Math.abs(sc.scrollLeft-target)>.5)sc.scrollLeft=target;xh=t*pxPerSecond-target}
    else{xh=t*pxPerSecond-(sc?sc.scrollLeft:0);anchorX.current=Math.max(0,Math.min(vw,xh))}
    xh=Math.max(0,Math.min(vw,xh));
-   if(headRef.current)headRef.current.style.left=`${104+xh}px`;
-   if(lowTier&&frameNo%3!==0){raf=requestAnimationFrame(frame);return}
-   if(timeRef.current){const txt=fmtTime(t);if(timeRef.current.textContent!==txt)timeRef.current.textContent=txt}
-   if(meterRef.current)meterRef.current.style.transform=`scaleX(${live||s.monitorOn?e.level():0})`;
+   // Only touch the DOM when something moved: an idle studio costs almost nothing per frame.
+   if(headRef.current&&xh!==lastHeadX){lastHeadX=xh;headRef.current.style.transform=`translate3d(${104+xh}px,0,0)`}
+   if(frameNo%uiStride()!==0){raf=requestAnimationFrame(frame);return}
+   if(timeRef.current){const txt=fmtTime(t);if(txt!==lastTxt){lastTxt=txt;timeRef.current.textContent=txt}}
+   if(meterRef.current){const lv=live||s.monitorOn?Math.round(e.level()*100)/100:0;if(lv!==lastMeter){lastMeter=lv;meterRef.current.style.transform=`scaleX(${lv})`}}
    const cv=liveRef.current;
    if(cv&&sc&&(e.recording||e.savingTake)){
-    const dpr=Math.min(2,window.devicePixelRatio||1),w=Math.max(1,Math.round(vw)),h=Math.max(1,cv.parentElement?.clientHeight||60);
-    if(cv.width!==Math.round(w*dpr)||cv.height!==Math.round(h*dpr)){cv.width=Math.round(w*dpr);cv.height=Math.round(h*dpr);cv.style.width=`${w}px`;cv.style.height=`${h}px`}
-    cv.style.left=`${sc.scrollLeft}px`;
-    const g=cv.getContext('2d');
-    if(g){
-     g.setTransform(dpr,0,0,dpr,0,0);g.clearRect(0,0,w,h);
-     const start=e.liveStartSec??e.recordFrom,pps=e.ctx.sampleRate/e.livePeakStep,peaks=e.livePeaks,x0=Math.max(0,start*pxPerSecond-sc.scrollLeft),x1=Math.min(w,t*pxPerSecond-sc.scrollLeft);
-     if(x1>x0){g.fillStyle='rgba(255,59,48,.16)';g.fillRect(x0,0,x1-x0,h)}
-     g.fillStyle='#ff3b30';const mid=h/2;
-     for(let x=0;x<w;x+=2){
-      const ts=(sc.scrollLeft+x)/pxPerSecond-start,te=(sc.scrollLeft+x+2)/pxPerSecond-start;
-      if(te<0||ts>t-start)continue;
-      const i0=Math.max(0,Math.floor(ts*pps)),i1=Math.min(peaks.length-1,Math.max(i0,Math.floor(te*pps)));
-      let m=0;for(let i=i0;i<=i1;i++)if(peaks[i]>m)m=peaks[i];
-      const bh=Math.max(1.5,Math.min(1,m*3)*(h-16));g.fillRect(x,mid-bh/2,1.5,bh);
+    const dpr=Math.min(dprCap,window.devicePixelRatio||1),w=Math.max(1,Math.round(vw)),h=Math.max(1,cv.parentElement?.clientHeight||60);
+    if(cv.width!==Math.round(w*dpr)||cv.height!==Math.round(h*dpr)){cv.width=Math.round(w*dpr);cv.height=Math.round(h*dpr);cv.style.width=`${w}px`;cv.style.height=`${h}px`;lastPeaks=-1}
+    const peaks=e.livePeaks;
+    // Redraw only when new audio peaks arrived or the view scrolled.
+    if(peaks.length!==lastPeaks||sc.scrollLeft!==lastScroll||w!==lastW||e.savingTake){
+     lastPeaks=peaks.length;lastScroll=sc.scrollLeft;lastW=w;
+     cv.style.left=`${sc.scrollLeft}px`;
+     const g=cv.getContext('2d');
+     if(g){
+      g.setTransform(dpr,0,0,dpr,0,0);g.clearRect(0,0,w,h);
+      const start=e.liveStartSec??e.recordFrom,pps=e.ctx.sampleRate/e.livePeakStep,x0=Math.max(0,start*pxPerSecond-sc.scrollLeft),x1=Math.min(w,t*pxPerSecond-sc.scrollLeft);
+      if(x1>x0){g.fillStyle='rgba(255,59,48,.16)';g.fillRect(x0,0,x1-x0,h)}
+      g.fillStyle='#ff3b30';const mid=h/2,step=perfTier()==='low'||uiStress()>0?4:2;
+      for(let x=0;x<w;x+=step){
+       const ts=(sc.scrollLeft+x)/pxPerSecond-start,te=(sc.scrollLeft+x+step)/pxPerSecond-start;
+       if(te<0||ts>t-start)continue;
+       const i0=Math.max(0,Math.floor(ts*pps)),i1=Math.min(peaks.length-1,Math.max(i0,Math.floor(te*pps)));
+       let m=0;for(let i=i0;i<=i1;i++)if(peaks[i]>m)m=peaks[i];
+       const bh=Math.max(1.5,Math.min(1,m*3)*(h-16));g.fillRect(x,mid-bh/2,step-.5,bh);
+      }
      }
     }
    }
    raf=requestAnimationFrame(frame);
   };
-  frame();return()=>cancelAnimationFrame(raf);
+  frame(performance.now());return()=>cancelAnimationFrame(raf);
  },[s.engine,len,s.monitorOn,pxPerSecond]);
 
  useEffect(()=>{
@@ -232,7 +242,7 @@ export default function Studio({s}:{s:StudioState}){
   <header className="topbar studio-top reference-top">
    <IconButton label="Back to projects" onClick={s.goLibrary}><ArrowLeft/></IconButton>
    <div className="studio-mode-switch"><button type="button" className={lyricsMode?'mode-active':''} aria-label="Lyrics Studio" aria-pressed={lyricsMode} onClick={()=>setLyricsMode(true)}><Mic2 size={15}/><span>Lyrics</span></button><button type="button" className={!lyricsMode?'mode-active':''} aria-label="Main Timeline Studio" aria-pressed={!lyricsMode} onClick={()=>setLyricsMode(false)}><AudioWaveform size={15}/><span>Studio</span></button></div>
-   <div className="top-actions"><IconButton label="Save project" onClick={s.saveCurrentProject}><Save/></IconButton><IconButton label="Level meters and key" pressed={meterOpen} onClick={toggleMeters}><Activity/></IconButton><IconButton label="Studio settings" onClick={()=>setSettingsOpen(true)}><Settings/></IconButton></div>
+   <div className="top-actions"><IconButton label="Save project" onClick={()=>{void s.saveFromStudio()}}><Save/></IconButton><IconButton label="Level meters and key" pressed={meterOpen} onClick={toggleMeters}><Activity/></IconButton><IconButton label="Studio settings" onClick={()=>setSettingsOpen(true)}><Settings/></IconButton></div>
   </header>
 
 
@@ -302,15 +312,15 @@ export default function Studio({s}:{s:StudioState}){
    <button type="button" className={`record-btn ${s.recording?'recording':''}`} aria-label={s.recording?'Stop recording':'Start recording'} onClick={()=>{if(s.recording)void s.toggleRecord();else s.run('record',()=>{void s.toggleRecord()})}}><span/></button>
    {s.recording?<button type="button" className="add-beat-dock next-review" onClick={()=>void s.toggleRecord()}><b>Stop</b><span><Pause/></span></button>:hasTracks?<button type="button" className="add-beat-dock next-review" aria-label="Export track and review" title="Export track and review" onClick={()=>void s.previewMix()} disabled={s.previewBusy}><span><ArrowRight/></span></button>:<button type="button" className="add-beat-dock" onClick={s.pickBeat}><b>Add Beat</b><span><Plus/></span></button>}
   </footer>
-  {addOpen&&s.currentTrack&&<AddEffectSheet s={s} track={s.currentTrack} onClose={()=>setAddOpen(false)}/>}
 
   {settingsOpen&&<Sheet title="Studio Settings" eyebrow="Session & audio" subtitle="Preferences are saved on this device and restored next time." onClose={()=>setSettingsOpen(false)}>
    <div className="studio-settings-group"><b>Project settings</b><label className="setting-row"><span>Tempo <small>Tap tempo or enter BPM</small></span><input aria-label="Tempo BPM" type="number" min="40" max="240" value={bpm} onChange={e=>{const v=Math.max(40,Math.min(240,Number(e.target.value)||120));setBpm(v);persist('dfox.bpm',String(v))}}/></label><button className="btn subtle full" type="button" onClick={tapTempo}>Tap tempo · {tapTimes.length} taps</button><p className="hint">Quarter-note metronome and tempo-synced grid. Tap at least twice.</p></div>
    <div className="studio-settings-group"><b>Timeline</b><Toggle on={gridOn} label="Display Grid" onChange={v=>{setGridOn(v);persist('dfox.grid',v?'1':'0')}}/><Toggle on={snapOn} label="Snap to Grid" onChange={v=>{setSnapOn(v);persist('dfox.snap',v?'1':'0')}}/></div>
-   <div className="studio-settings-group"><b>Audio</b><EngineStatus engine={s.engine}/><Control label="Metronome volume" value={metroVolume} min={0} max={100} onChange={v=>{setMetroVolume(v);persist('dfox.metro-volume',String(v))}}/><p className="hint">Click plays during recording and playback. Set to 0 to mute.</p><Toggle on={wavDefault} label="Default export: WAV" onChange={v=>{setWavDefault(v);persist('dfox.wav-default',v?'1':'0');if(v)s.setExportFormat('wav')}}/><Toggle on={safeMode} label="Audio Safe Mode · larger buffers" onChange={v=>{setSafeMode(v);setAudioSafeMode(v);s.notify(v?'Audio Safe Mode enabled. Restart audio to apply.':'Audio Safe Mode disabled.')}}/><p className="hint">Turn on if audio glitches or distorts. It prioritizes stability and increases latency.</p><label className="setting-row"><span>Default time shift <small>Manual input latency correction (ms)</small></span><input type="number" min="-300" max="300" value={latencyMs} onChange={e=>{const v=Math.max(-300,Math.min(300,Number(e.target.value)||0));setLatencyMs(v);s.engine.roundTripOverride=v/1000;persist('dfox.latency-ms',String(v))}}/></label><button className="btn subtle full" type="button" onClick={()=>{s.engine.roundTripOverride=latencyMs/1000;void s.calibrateTiming()}}>Run audio loopback calibration</button></div>
+   <div className="studio-settings-group"><b>Audio</b><Control label="Metronome volume" value={metroVolume} min={0} max={100} onChange={v=>{setMetroVolume(v);persist('dfox.metro-volume',String(v))}}/><p className="hint">Click plays during recording and playback. Set to 0 to mute.</p><Toggle on={wavDefault} label="Default export: WAV" onChange={v=>{setWavDefault(v);persist('dfox.wav-default',v?'1':'0');if(v)s.setExportFormat('wav')}}/><Toggle on={safeMode} label="Audio Safe Mode · larger buffers" onChange={v=>{setSafeMode(v);setAudioSafeMode(v);s.notify(v?'Audio Safe Mode enabled. Restart audio to apply.':'Audio Safe Mode disabled.')}}/><p className="hint">Turn on if audio glitches or distorts. It prioritizes stability and increases latency.</p><label className="setting-row"><span>Default time shift <small>Manual input latency correction (ms)</small></span><input type="number" min="-300" max="300" value={latencyMs} onChange={e=>{const v=Math.max(-300,Math.min(300,Number(e.target.value)||0));setLatencyMs(v);s.engine.roundTripOverride=v/1000;persist('dfox.latency-ms',String(v))}}/></label><button className="btn subtle full" type="button" onClick={()=>{s.engine.roundTripOverride=latencyMs/1000;void s.calibrateTiming()}}>Run audio loopback calibration</button></div>
   </Sheet>}
   {clipMenu&&<ClipMenu s={s} menu={clipMenu} onClose={()=>setClipMenu(null)} onTool={kind=>{setClipTool({kind,trackId:clipMenu.trackId,clipId:clipMenu.clipId});setClipMenu(null)}} onRemoved={()=>{setSelectedClipId(undefined);setSelectedClipIds([])}} onMergePick={()=>{setSelectedClipId(clipMenu.clipId);setSelectedClipIds([clipMenu.clipId]);setClipMergeTrackId(clipMenu.trackId);setClipMenu(null);s.notify('Tap other clips on this track, then Merge')}}/>}
-  {fxCard&&s.currentTrack&&(s.currentTrack.fxCards||[]).some(c=>c.id===fxCard)&&<CardPopup s={s} track={s.currentTrack} card={(s.currentTrack.fxCards||[]).find(c=>c.id===fxCard)!} onClose={()=>setFxCard(null)}/>}
+  {(()=>{const t=s.currentTrack,c=t?.fxCards?.find(x=>x.id===fxCard);if(!t||!c)return null;const close=()=>setFxCard(null);
+   return c.kind==='pan'?<PanPopup s={s} track={t} card={c} onClose={close}/>:<CardPopup s={s} track={t} card={c} onClose={close}/>})()}
   {clipTool&&<ClipToolSheet s={s} tool={clipTool} onClose={()=>setClipTool(null)}/>}
   {s.showChoir&&<Sheet title="Choir Studio" eyebrow="Harmony generator" subtitle="Create one aligned composite harmony clip from one vocal take." onClose={()=>s.setShowChoir(false)}>
    <div className="choir-grid">{CHOIR_SPEC.map(([n,st],i)=><div key={n}><span style={{background:TRACK_COLORS[(i+1)%TRACK_COLORS.length]}}/><b>{n}</b><small>{st>0?'+':''}{st} st</small></div>)}</div>
@@ -322,9 +332,11 @@ export default function Studio({s}:{s:StudioState}){
 
 const dbOf=(v:number)=>v<=.001?-Infinity:20*Math.log10(v);
 const fmtDb=(db:number)=>db===-Infinity?'-∞ dB':`${db>0?'+':''}${db.toFixed(1)} dB`;
-/** Fader law: slider 0..100 maps to -∞ … +24 dB (0 dB at 60). Track volume 1 = 0 dB. A small push past unity is a big lift. */
-const volToPos=(v:number)=>{const db=dbOf(v);return db===-Infinity?0:Math.max(0,Math.min(100,60+db*(db<0?1.2:1.67)))};
-const posToVol=(pos:number)=>{if(pos<=0)return 0;const db=pos<60?(pos-60)/1.2:(pos-60)/1.67;return Math.pow(10,db/20)};
+/** Fader law: 0 dB (track volume 1) sits at 78. Above it a voice climbs steeply to +30 dB so a quiet take can be made very loud
+ *  in a few steps (the master limiter stops the mix clipping); a beat stops at +12 dB. */
+const boostDb=(kind:Track['kind'])=>kind==='beat'?12:30;
+const volToPos=(v:number,top:number)=>{const db=dbOf(v);return db===-Infinity?0:Math.max(0,Math.min(100,78+db*(db<0?2.2:22/top)))};
+const posToVol=(pos:number,top:number)=>{if(pos<=0)return 0;const db=pos<78?(pos-78)/2.2:(pos-78)*top/22;return Math.pow(10,db/20)};
 
 /** Popup mixer: a Live (input monitor) fader plus one fader per recorded layer. New layers appear here automatically. */
 function MixerCard({s,onClose}:{s:StudioState;onClose:()=>void}){
@@ -337,20 +349,20 @@ function MixerCard({s,onClose}:{s:StudioState;onClose:()=>void}){
  },[onClose]);
  const layers=(s.project?.tracks||[]).filter(t=>!isEmptyTrack(t));
  const ordered=[...layers.filter(t=>t.kind!=='beat'),...layers.filter(t=>t.kind==='beat')];
- const liveFill=((s.liveDb+24)/42)*100,livePos=liveFill;
+ const liveFill=((s.liveDb+24)/33)*100,livePos=liveFill;
  return <div className="mixer-card" ref={ref} role="dialog" aria-label="Mixer">
   <div className="mixer-auto"><Wand2 size={20}/><div><b>Auto Mix</b><small>Balance levels across all tracks</small></div><button type="button" className="btn" disabled={layers.length<1} onClick={s.autoMixLevels}>Apply</button></div>
   <div className="mixer-rows">
    <div className={`mixer-row ${s.recording||s.monitorOn?'':'idle'}`}><span className="mixer-ico"><Mic2 size={20}/></span>
     <div className="mixer-body"><div className="mixer-head"><span>Live</span><output>{fmtDb(s.liveDb)}</output></div>
-     <input type="range" aria-label="Live volume" min={-24} max={18} step={.5} value={s.liveDb} style={{'--lo':'0%','--hi':`${livePos}%`} as CSSProperties} onChange={e=>s.setLiveDb(Number(e.target.value))} onDoubleClick={()=>s.setLiveDb(0)}/>
+     <input type="range" aria-label="Live volume" min={-24} max={9} step={.5} value={s.liveDb} style={{'--lo':'0%','--hi':`${livePos}%`} as CSSProperties} onChange={e=>s.setLiveDb(Number(e.target.value))} onDoubleClick={()=>s.setLiveDb(0)}/>
      {!s.monitorOn&&!s.recording&&<small className="mixer-note">Turn on Monitor (headphones) to hear Live</small>}</div></div>
    {ordered.map(t=>{
-    const auto=!!laneOf(t,'volume'),pos=volToPos(t.volume);
+    const auto=!!laneOf(t,'volume'),pos=volToPos(t.volume,boostDb(t.kind));
     return <div key={t.id} className={`mixer-row ${s.currentTrack?.id===t.id?'sel':''} ${t.muted?'idle':''}`} onClick={()=>s.setSelected(t.id)}><span className="mixer-ico" style={{color:t.color}}>{t.kind==='beat'?<Music2 size={20}/>:t.kind==='choir'?<Layers size={20}/>:<Mic2 size={20}/>}</span>
      <div className="mixer-body"><div className="mixer-head"><span style={{color:s.currentTrack?.id===t.id?'var(--accent)':undefined}}>{t.name}</span><output>{auto?'Automated':fmtDb(dbOf(t.volume))}</output></div>
       <input type="range" aria-label={`${t.name} volume`} min={0} max={100} step={.5} disabled={auto} value={pos} style={{'--lo':'0%','--hi':`${pos}%`} as CSSProperties}
-       onPointerDown={s.beginMixGesture} onKeyDown={e=>{if(e.key.startsWith('Arrow'))s.beginMixGesture()}} onChange={e=>s.setTrackVolume(t.id,posToVol(Number(e.target.value)))} onDoubleClick={()=>{s.beginMixGesture();s.setTrackVolume(t.id,1)}}/></div></div>;
+       onPointerDown={s.beginMixGesture} onKeyDown={e=>{if(e.key.startsWith('Arrow'))s.beginMixGesture()}} onChange={e=>s.setTrackVolume(t.id,posToVol(Number(e.target.value),boostDb(t.kind)))} onDoubleClick={()=>{s.beginMixGesture();s.setTrackVolume(t.id,1)}}/></div></div>;
    })}
    {!ordered.length&&<p className="mixer-empty">Record a vocal and it gets its own fader here.</p>}
   </div>
@@ -384,7 +396,7 @@ function CardPopup({s,track,card,onClose}:{s:StudioState;track:Track;card:FxCard
  const timer=useRef<number|undefined>(undefined);
  const latest=useRef<Track>(track);
  latest.current=track;
- const label=card.kind==='tune'?'Tune strength':card.kind==='shift'?'Voice strength':card.kind==='denoise'?'Denoise amount':card.kind==='volume'?'Volume boost':'Strength';
+ const label=card.kind==='tune'?'Tune strength':card.kind==='shift'?'Voice strength':'Strength';
  const change=(v:number)=>{
   const r=cardChange(latest.current,{...card,strength:v});
   latest.current={...latest.current,...r.over};
@@ -517,7 +529,7 @@ function EffectPanel({effect,state,onChange,onPreview,previewing=false,onTune}:{
  </article>;
 }
 
-function ClipMenu({s,menu,onClose,onTool,onRemoved,onMergePick}:{s:StudioState;menu:{trackId:string;clipId:string;rect:{left:number;top:number;width:number;height:number}};onClose:()=>void;onTool:(k:'shift'|'fade'|'denoise'|'autoclean'|'autokey')=>void;onRemoved:()=>void;onMergePick:()=>void}){
+function ClipMenu({s,menu,onClose,onTool,onRemoved,onMergePick}:{s:StudioState;menu:{trackId:string;clipId:string;rect:{left:number;top:number;width:number;height:number}};onClose:()=>void;onTool:(k:'shift'|'fade'|'denoise'|'autoclean')=>void;onRemoved:()=>void;onMergePick:()=>void}){
  const t=s.project?.tracks.find(x=>x.id===menu.trackId);
  const ref=useRef<HTMLDivElement>(null);
  // The menu opens on the tap's pointer-up, and the browser's click for that same tap lands on whatever sits under the finger.
@@ -534,34 +546,31 @@ function ClipMenu({s,menu,onClose,onTool,onRemoved,onMergePick}:{s:StudioState;m
  },[menu]);
  if(!t)return null;
  const isBeat=t.kind==='beat';
- const items:{label:string;icon:ReactNode;run:()=>void;danger?:boolean;hide?:boolean}[]=[
+ const items:{label:string;icon:ReactNode;run:()=>void;danger?:boolean;hide?:boolean;pro?:boolean}[]=[
   {label:'Snap to start',icon:<ArrowLeftRight size={16}/>,hide:(trackClips(t).find(x=>x.id===menu.clipId)?.offsetMs??0)<10,run:()=>{const cl=trackClips(t).find(x=>x.id===menu.clipId);if(cl)s.shiftClip(t.id,menu.clipId,-cl.offsetMs);onClose()}},
   {label:'Time Shift',icon:<ArrowLeftRight size={16}/>,run:()=>onTool('shift')},
   {label:'Fade',icon:<TrendingUp size={16}/>,run:()=>onTool('fade')},
-  // Cuts exactly where the white playhead line is drawn (engine.cursor() is the same value the line uses).
-  {label:'Split at playhead',icon:<Scissors size={16}/>,run:()=>{s.splitTrack(t,s.engine.cursor(),menu.clipId);onClose()}},
   {label:'Merge with other clips',icon:<Layers size={16}/>,hide:trackClips(t).length<2,run:()=>onMergePick()},
   {label:'Copy',icon:<Copy size={16}/>,run:()=>{s.copyClip(t.id,menu.clipId);onClose()}},
   {label:'Paste at playhead',icon:<Layers size={16}/>,run:()=>{s.pasteClip(t.id);onClose()}},
   {label:'Paste after this clip',icon:<Layers size={16}/>,hide:!s.clipClipboard,run:()=>{const cl=trackClips(t).find(x=>x.id===menu.clipId);s.pasteClip(t.id,cl?cl.offsetMs/1000+cl.buffer.duration:undefined,'after this clip');onClose()}},
-  {label:'Denoise Voice',icon:<Wand2 size={16}/>,hide:isBeat,run:()=>onTool('denoise')},
-  {label:'Auto Key Correct',icon:<Music2 size={16}/>,hide:isBeat,run:()=>onTool('autokey')},
-  {label:'Auto Clean',icon:<Sparkles size={16}/>,hide:isBeat,run:()=>onTool('autoclean')},
+  {label:'Denoise Voice',icon:<Wand2 size={16}/>,hide:isBeat,pro:true,run:()=>onTool('denoise')},
+  {label:'Auto Clean',icon:<Sparkles size={16}/>,hide:isBeat,pro:true,run:()=>onTool('autoclean')},
+  {label:'Auto Key Corrector',icon:<Wand2 size={16}/>,hide:isBeat,pro:true,run:()=>{void s.autoKeyClip(t.id,menu.clipId);onClose()}},
   {label:'Remove',icon:<Trash2 size={15}/>,danger:true,run:()=>{s.deleteClip(t.id,menu.clipId);onRemoved();onClose()}},
  ];
  return <div ref={ref} className="clip-menu" role="menu" aria-label="Clip actions" style={{left:pos.left,top:pos.top}}>
-  {items.filter(i=>!i.hide).map(i=><button type="button" role="menuitem" key={i.label} className={i.danger?'danger':''} onClick={()=>{if(performance.now()-armedAt.current<500)return;i.run()}}><span>{i.label}</span>{i.icon}</button>)}
+  {items.filter(i=>!i.hide).map(i=><button type="button" role="menuitem" key={i.label} className={i.danger?'danger':''} onClick={()=>{if(performance.now()-armedAt.current<500)return;i.run()}}><span>{i.label}{i.pro&&!s.isPro&&<em className="clip-pro">PRO</em>}</span>{i.icon}</button>)}
  </div>;
 }
 
-function ClipToolSheet({s,tool,onClose}:{s:StudioState;tool:{kind:'shift'|'fade'|'denoise'|'autoclean'|'autokey';trackId:string;clipId:string};onClose:()=>void}){
+function ClipToolSheet({s,tool,onClose}:{s:StudioState;tool:{kind:'shift'|'fade'|'denoise'|'autoclean';trackId:string;clipId:string};onClose:()=>void}){
  const t=s.project?.tracks.find(x=>x.id===tool.trackId);
  const clip=t?trackClips(t).find(c=>c.id===tool.clipId):undefined;
  const [delta,setDelta]=useState(0);
  const [fin,setFin]=useState(.3);
  const [fout,setFout]=useState(.5);
  const [den,setDen]=useState(65);
- const [keyAmt,setKeyAmt]=useState(100);
  if(!t||!clip)return null;
  const dur=clip.buffer.duration;
  if(tool.kind==='shift')return <Sheet title="Time Shift" eyebrow={t.name} subtitle="Move this clip earlier or later without changing its audio." onClose={onClose}>
@@ -572,15 +581,8 @@ function ClipToolSheet({s,tool,onClose}:{s:StudioState;tool:{kind:'shift'|'fade'
   </div>
   <button type="button" className="btn primary lg full" onClick={()=>{s.shiftClip(t.id,clip.id,delta);onClose()}}>Apply shift</button>
  </Sheet>;
- if(tool.kind==='autokey')return <Sheet title="Auto Key Correct" eyebrow={t.name} subtitle={`Fix off-key notes anywhere in this clip so they sit in ${s.musicalKey} ${s.musicalScale}. The original clip is kept for Undo.`} onClose={onClose}>
-  <div className="card">
-   <Control label="Correction" value={keyAmt} min={10} max={100} step={5} format={v=>`${v}% · ${v<50?'Gentle':v<85?'Strong':'Hard lock'}`} onChange={setKeyAmt}/>
-   <p className="hint">Gentle keeps small wobbles and expression. Strong fixes clearly wrong notes. Hard lock (100%) pulls every note onto the key and is the default. Change the project key first if the song is in a different key.</p>
-  </div>
-  <button type="button" className="btn primary lg full" onClick={()=>{void s.autoKeyClip(t.id,clip.id,keyAmt);onClose()}}><Music2 size={17}/> Correct this clip</button>
- </Sheet>;
- if(tool.kind==='autoclean')return <Sheet title="Auto Clean" eyebrow={t.name} subtitle="Repair clipping, soften background noise and smooth harsh or shaky note edges. The original clip is kept for Undo." onClose={onClose}>
-  <div className="card"><p className="hint">Auto Clean uses gentle peak repair, noise reduction and voice cleanup. It does not force pitch correction, so your notes and expression stay natural. Severe clipped distortion may only be reduced, not fully recovered.</p></div>
+ if(tool.kind==='autoclean')return <Sheet title="Auto Clean" eyebrow={t.name} subtitle="Repair clipping, soften background noise and steady a shaky voice. The original clip is kept for Undo." onClose={onClose}>
+  <div className="card"><p className="hint">Auto Clean uses gentle peak repair, noise reduction and voice cleanup, then steadies wobbly pitch and uneven loudness inside each note. It never snaps notes to a key, so your melody and expression stay natural. Severe clipped distortion may only be reduced, not fully recovered.</p></div>
   <button type="button" className="btn primary lg full" onClick={()=>{void s.autoCleanClip(t.id,clip.id);onClose()}}><Sparkles size={17}/> Clean this clip</button>
  </Sheet>;
  if(tool.kind==='denoise')return <Sheet title="Denoise Voice" eyebrow={t.name} subtitle="Choose how much background noise to remove, then apply." onClose={onClose}>

@@ -73,10 +73,10 @@ const A_MINOR = { key: 'C', scale: 'Major', strength: 100, retuneSpeedMs: 5 };
   ok('262 Hz (sharp) -> C4 261.63 Hz', Math.abs(cents(mean(dn), 261.63)) < 10, `${mean(dn).toFixed(2)} Hz`);
   ok('207 Hz (flat of A) -> A3 220 Hz', Math.abs(cents(mean(up), 220)) < 12, `${mean(up).toFixed(2)} Hz`);
 }
-// 3. Strength scales the correction (same curve as the worker): 50% of 71 cents with the 6th-power curve (1 - (1 - s)^6).
+// 3. Strength scales the correction (same curve as the worker): 50% of 71 cents with the 2.2 exponent.
 {
   const half = freqTrack(runTuner(tone(230, 2), { ...A_MINOR, strength: 50 }).out, SR, 2 * SR - 100);
-  const expected = 71 * (1 - Math.pow(0.5, 6));
+  const expected = 71 * (1 - Math.pow(0.5, 2.2));
   const got = cents(230, mean(half));
   ok('50% strength follows the worker strength curve', Math.abs(got - expected) < 12, `moved ${got.toFixed(1)} c, expected ${expected.toFixed(1)} c`);
 }

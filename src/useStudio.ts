@@ -1,7 +1,8 @@
 import {useCallback,useEffect,useMemo,useRef,useState} from 'react';
-import {watchUser,googleSignIn,googleSignOut,completeRedirectSignIn,isSignInCancelled,type DfoxUser} from './firebase';
+import {deleteAccount,watchUser,googleSignIn,googleSignOut,completeRedirectSignIn,isSignInCancelled,type DfoxUser} from './authLazy';
 import {useBilling} from './billing';
-import JSZip from 'jszip';
+// JSZip (~100 KB) is only needed for stem/project archives, so it loads on first use instead of at startup.
+const loadZip=async()=>(await import('jszip')).default;
 import {describeTake} from './voiceFeatures';
 import {applyChain,chainFor,DEFAULT_CHAIN_ID} from './autoChain';
 // Effects the user has changed by hand. Auto Balance never overwrites these.
@@ -11,16 +12,16 @@ const changedFx=(a:Record<EffectKey,EffectState>,b:Record<EffectKey,EffectState>
 import {normalizeAutomation,hasAutomation} from './automation';
 import {encodeCompressed,m4aAvailable,CompressedFormat,CompressedKbps} from './compressedExport';
 import type {FxCard} from './fxCards';
-import {RenderCancelled,analyseVoiceBuffer,autoDenoiseBuffer,matchedMicBuffer,RECORDING_DEFAULTS,blendBuffers,migrateEffects,AudioStudio,Track,AudioClip,defaultEffects,beatEffects,pitchShiftBuffer,retuneForStrength,isEmptyTrack,presets,audioBufferToWavAsync,EffectKey,EffectState,renderHarmonyStackAsync,autoTuneBuffer,limitBuffer,voiceOnsetSeconds,sliceFrom,trackSpan,fadeBuffer,denoiseBuffer,cleanVoiceBuffer,trackRate,trackClips,repairVoiceBuffer,activeLevel,spectralBrightness,detectKey,proPolishBuffer} from './audio';
-import {saveProjectLocal,loadProjectsLocal,deleteProjectLocal,openStoredProject,saveSessionLocal,loadSessionLocal,clearSessionLocal,unloadedProject,type SessionRow} from './storage';
-import {watchAppState} from './lifecycle';
+import {steadyVoiceBuffer,RenderCancelled,analyseVoiceBuffer,autoDenoiseBuffer,matchedMicBuffer,RECORDING_DEFAULTS,blendBuffers,migrateEffects,AudioStudio,Track,AudioClip,defaultEffects,beatEffects,pitchShiftBuffer,retuneForStrength,isEmptyTrack,presets,audioBufferToWavAsync,EffectKey,EffectState,renderHarmonyStackAsync,autoTuneBuffer,limitBuffer,voiceOnsetSeconds,sliceFrom,trackSpan,fadeBuffer,denoiseBuffer,cleanVoiceBuffer,trackRate,trackClips,repairVoiceBuffer,activeLevel,spectralBrightness,detectKey,proPolishBuffer} from './audio';
+import {saveProjectLocal,loadProjectsLocal,deleteProjectLocal,openStoredProject,clearAllLocalData} from './storage';
 import {trimHistory} from './history';
 import {MASTERING_PROFILES,type MasteringProfileId} from './masterBus';
+import {LEGAL_INDEX,resolveLegal} from './legal/legalIndex';
 import {haptic,setHapticsEnabled,hapticsEnabled} from './haptics';
 import {asScale,errorMessage,errorName,finiteNumber,Project,Screen,TrackSettings,TRACK_COLORS,tips,uid,safeName,downloadBlob,EFFECT_NAMES,CHOIR_SPEC,GENRE_EQ,GENRE_REVERB,GENRE_ECHO,GENRE_COMP,GENRE_SAT,GENRE_LIMIT,withSubFx,subFxDef,type SubFxKey} from './lib';
 
 export type ModalState={
- kind:'info'|'tip'|'confirm'|'prompt'|'actions';title:string;body?:string;confirmLabel?:string;cancelLabel?:string;onCancel?:()=>void;persistent?:boolean;danger?:boolean;
+ kind:'info'|'tip'|'confirm'|'prompt'|'actions';title:string;body?:string;confirmLabel?:string;danger?:boolean;
  value?:string;placeholder?:string;onConfirm?:(value:string)=>void;items?:{label:string;danger?:boolean;disabled?:boolean;run:()=>void}[];
 };
 export type SearchItem={type:'Preset'|'Effect'|'Page';name:string;detail:string;run:()=>void};
@@ -30,9 +31,14 @@ function makeTrack(name:string,kind:Track['kind'],buffer:AudioBuffer,color:strin
  const effects=kind==='beat'?beatEffects():defaultEffects();
  let plugins:Track['plugins'];
  if(kind==='vocal'){
+  plugins={mudCut:.65,presence:.60,air:.55};
   effects.pitch={...effects.pitch,enabled:true,strength:85,retuneSpeedMs:18,mix:100};
-  // Light by default: Auto Tune and a gentle compressor only. EQ, reverb, de-esser and limiter stay off until chosen, so a new take runs a small graph.
-  effects.compressor={...effects.compressor,enabled:true,amount:30,preset:'Moderate'};
+  effects.compressor={...effects.compressor,enabled:true,amount:50,preset:'Moderate'};
+  effects.eq={...effects.eq,enabled:true,amount:52,preset:'Vocal clarity'};
+  effects.reverb={...effects.reverb,enabled:true,amount:26,mix:16,preset:'Small club'};
+  effects.echo={...effects.echo,enabled:false};
+  effects.deesser={...effects.deesser,enabled:true,amount:35,preset:'Soft S control'};
+  effects.limiter={...effects.limiter,enabled:true,amount:35,preset:'Transparent peak'};
  }
  return{id,name,kind,buffer,color,volume:kind==='vocal'?RECORDING_DEFAULTS.volume:1,pan:0,muted:false,solo:false,pitchSemitones:0,offsetMs:0,effects,plugins,createdAt:Date.now()};
 }
@@ -40,7 +46,7 @@ const clone=<T,>(x:T):T=>JSON.parse(JSON.stringify(x));
 const clampOpt=(v:unknown,lo:number,hi:number)=>{const n=finiteNumber(v);return n===undefined?undefined:Math.max(lo,Math.min(hi,n))};
 /** Shape of project.json inside a .dfox archive (untrusted input: every field is optional and validated where used). */
 type ArchiveClip={id?:string;audio?:string;offsetMs?:number;volume?:number;pan?:number;pitchSemitones?:number;effects?:Partial<Record<EffectKey,EffectState>>};
-type ArchiveTrack={id?:string;name?:string;kind?:string;color?:string;volume?:number;pan?:number;muted?:boolean;solo?:boolean;pitchSemitones?:number;voiceShift?:number;denoise?:number;fxCards?:FxCard[];offsetMs?:number;trimDb?:number;sendReverb?:number;sendEcho?:number;plugins?:unknown;automation?:unknown;audio?:string;clips?:ArchiveClip[];effects?:Partial<Record<EffectKey,EffectState>>};
+type ArchiveTrack={id?:string;name?:string;kind?:string;color?:string;volume?:number;pan?:number;muted?:boolean;solo?:boolean;pitchSemitones?:number;voiceShift?:number;proTools?:string[];fxCards?:FxCard[];offsetMs?:number;trimDb?:number;sendReverb?:number;sendEcho?:number;plugins?:unknown;automation?:unknown;audio?:string;clips?:ArchiveClip[];effects?:Partial<Record<EffectKey,EffectState>>};
 type ArchiveManifest={format?:string;name?:string;musicalKey?:string;musicalScale?:string;savedSettings?:TrackSettings[];lyricsSheets?:{id:string;name:string;content:string}[];selectedLyricsSheetId?:string;coverArt?:string;tracks?:ArchiveTrack[]};
 function readSeenTips():string[]{try{const v=JSON.parse(localStorage.getItem('dfox-tips')||'[]');return Array.isArray(v)?v:[]}catch{return[]}}
 let engineSingleton:AudioStudio|null=null;
@@ -54,24 +60,24 @@ function cleanPlugins(raw:unknown):Track['plugins']{
  return Object.keys(out).length?out:undefined;
 }
 
-export const LEGAL:Record<string,{title:string;body:string}>={
- 'Privacy Policy':{title:'Privacy Policy',body:'DFox processes audio locally in this build. The microphone is used only for recording and monitoring, and no audio is uploaded. Replace this placeholder with your final policy before release.'},
- 'Terms of Service':{title:'Terms of Service',body:'Use only audio you own or are licensed to record, edit and distribute. Beat licensing remains your responsibility. Replace this placeholder with your final terms before release.'},
- 'Licenses & Copyright':{title:'Licenses & Copyright',body:'Review dependency and bundled audio/image licences before commercial distribution and keep the required notices.'},
-};
+export const LEGAL:Record<string,{title:string}>=Object.fromEntries(LEGAL_INDEX.map(d=>[d.title,{title:d.title}]));
 
-/** Default voice chain for a new take: Auto Tune at 60% and large hall reverb at unity level. Bass and punch are optional extras. Shown as dock icons, adjustable there. */
+/** Default voice chain for a new take: Auto Tune at 60%, bass and punch, large hall reverb, a higher level. Shown as dock icons, adjustable there. */
 const voiceDefaults=(t:Track):Partial<Track>=>({
- volume:1.0,
+ volume:1.2,
  effects:{...t.effects,
   pitch:{...t.effects.pitch,enabled:true,strength:60,retuneSpeedMs:retuneForStrength(60)},
+  bass:{...t.effects.bass,enabled:true,preset:'Massive deep',amount:70,mix:100},
+  transient:{...t.effects.transient,enabled:true,preset:'Punchy attack',amount:65,mix:100},
   reverb:{...t.effects.reverb,enabled:true,preset:'Large hall',amount:65,mix:30}},
- manualFx:['pitch','reverb'],
+ manualFx:['pitch','bass','transient','reverb'],
  fxCards:[
    {id:'tune',name:'Auto Tune',desc:'Tune to the key at 60% strength',kind:'tune',strength:60},
+   {id:'bass-punch',name:'Bass & Punch',desc:'Heavy low end and tight attack',kind:'effect',strength:100,levels:{bass:70,transient:65},presets:{bass:'Massive deep',transient:'Punchy attack'}},
    {id:'reverb',name:'Large hall',desc:'Big hall, smooth and wide',kind:'effect',strength:100,mix:30,levels:{reverb:65},presets:{reverb:'Large hall'}},
  ]});
 
+const OPEN_KEY='dfox.open-project';
 export function useStudio(){
  const engine=getEngine();
  const [user,setUser]=useState<DfoxUser|null>(null);
@@ -81,8 +87,8 @@ export function useStudio(){
  const [previewBlob,setPreviewBlob]=useState<Blob|null>(null);
  const [previewBuffer,setPreviewBuffer]=useState<AudioBuffer|null>(null);
  const [exportBitDepth,setExportBitDepth]=useState<16|24|32>(24);
- const [exportSampleRate,setExportSampleRate]=useState<44100|48000>(44100);
- const [exportFormat,setExportFormat]=useState<'wav'|CompressedFormat>('m4a');
+ const [exportSampleRate,setExportSampleRate]=useState<44100|48000>(48000);
+ const [exportFormat,setExportFormat]=useState<'wav'|CompressedFormat>('wav');
  const [exportKbps,setExportKbps]=useState<CompressedKbps>(256);
  const [exportBusy,setExportBusy]=useState(false);
  const [previewBusy,setPreviewBusy]=useState(false);
@@ -91,7 +97,7 @@ export function useStudio(){
  const cancelRender=()=>{renderAbort.current?.abort()};
  const [masteringProfile,setMasteringProfile]=useState<MasteringProfileId>('Studio Master');
  const [m4aOk,setM4aOk]=useState(false);
- useEffect(()=>{let live=true;void m4aAvailable().then(ok=>{if(!live)return;setM4aOk(ok);if(!ok)setExportFormat(f=>f==='m4a'?'mp3':f)});return()=>{live=false}},[]);   // M4A is the default; phones without an AAC encoder fall back to MP3
+ useEffect(()=>{let live=true;void m4aAvailable().then(ok=>{if(live)setM4aOk(ok)});return()=>{live=false}},[]);
  const [stemBusy,setStemBusy]=useState(false);
  const [haptics,setHaptics]=useState(hapticsEnabled());
  const toggleHaptics=()=>{const on=!haptics;setHapticsEnabled(on);setHaptics(on);if(on)haptic.tap();notify(`Haptic feedback ${on?'on':'off'}`)};
@@ -111,10 +117,10 @@ export function useStudio(){
  useEffect(()=>{window.__dfoxBusy=recording||previewBusy||exportBusy;return()=>{window.__dfoxBusy=false}},[recording,previewBusy,exportBusy]);
  const [preparingCount,setPreparingCount]=useState(0);
  const [previewTrackId,setPreviewTrackId]=useState<string|null>(null);
- const [beatBusy,setBeatBusy]=useState(false);
  const [monitorOn,setMonitorOn]=useState(false);
  const [liveDb,setLiveDbState]=useState(0);
  const [modal,setModal]=useState<ModalState|null>(null);
+ const [legalDoc,setLegalDoc]=useState<string|null>(null);
  const [toast,setToast]=useState('');
  const [query,setQuery]=useState('');
  const [effectTab,setEffectTab]=useState<EffectKey>('pitch');
@@ -143,6 +149,9 @@ export function useStudio(){
  const signOutGoogle=async()=>{try{await googleSignOut()}catch{notify('Could not sign out')}};
  const billing=useBilling(user,notify);
  const isPro=billing.isPro;
+/** Pro tools stay open to everyone; the tool used is remembered on the track so the export card can list it. */
+ const markPro=(trackId:string,what:string)=>updateTrack(trackId,t=>({...t,proTools:[...new Set([...(t.proTools||[]),what])]}));
+ const [paywall,setPaywall]=useState(false);
 
  // ---------- persistence ----------
  useEffect(()=>{
@@ -155,18 +164,60 @@ export function useStudio(){
   if(!project)return;
   setProjects(old=>old.some(x=>x.id===project.id)?old.map(x=>x.id===project.id?project:x):[project,...old]);
  },[project]);
+ useEffect(()=>{
+  if(!project||project===justOpened.current)return;   // just decoded from storage: nothing to write
+  // Never encode/write audio while recording or playing: it competes with the audio thread and causes glitches.
+  let id=0;
+  const attempt=()=>{
+   if(engine.recording||engine.playing){id=window.setTimeout(attempt,2500);return}
+   saveProjectLocal(project).catch(()=>notify('Could not save this project on the device'));
+  };
+  id=window.setTimeout(attempt,700);
+  return()=>clearTimeout(id);
+ },[project,notify,engine]);
+
  const undoStack=useRef<Project[]>([]),redoStack=useRef<Project[]>([]);
  const justOpened=useRef<Project|null>(null);
  const projectsRef=useRef<Project[]>([]);projectsRef.current=projects;
- // Switching projects: drop the old undo history (it held that project's audio, and Undo could jump back into it).
+ // Switching projects: drop the old undo history (it held that project's audio, and Undo could jump back into it),
+ // then save the other open projects and let go of their decoded audio.
  useEffect(()=>{
   if(!project)return;
   undoStack.current=[];redoStack.current=[];
+  for(const old of projectsRef.current){
+   // Keep a project loaded while it still holds originals (before tune / polish) that exist only in memory.
+   if(old.id===project.id||old.stored||old.tracks.some(t=>t.clips?.some(c=>c.dry||c.unpolished)))continue;
+   saveProjectLocal(old).then(row=>{if(row)setProjects(l=>l.map(x=>x===old?{...old,tracks:[],stored:row}:x))}).catch(()=>notify('Could not save this project on the device'));
+  }
  },[project?.id]);
  const updateProject=useCallback((fn:(p:Project)=>Project)=>setProject(p=>{if(!p)return p;const next={...fn(p),updated:Date.now()};undoStack.current=trimHistory([...undoStack.current,p],next);redoStack.current=[];return next}),[]);
- const undo=()=>setProject(p=>{const prev=undoStack.current.pop();if(!p||!prev)return p;redoStack.current.push(p);notify('Undo');return prev});
- const redo=()=>setProject(p=>{const next=redoStack.current.pop();if(!p||!next)return p;undoStack.current.push(p);notify('Redo');return next});
+ const undo=()=>setProject(p=>{const prev=undoStack.current.pop();if(!p||!prev)return p;redoStack.current.push(p);notify('Undo');return{...prev,finished:p.finished,mix:p.mix}});   // undo never changes finished / unfinished
+ const redo=()=>setProject(p=>{const next=redoStack.current.pop();if(!p||!next)return p;undoStack.current.push(p);notify('Redo');return{...next,finished:p.finished,mix:p.mix}});
  const updateTrack=useCallback((id:string,fn:(t:Track)=>Track)=>updateProject(p=>({...p,tracks:p.tracks.map(t=>t.id===id?fn(t):t)})),[updateProject]);
+
+ // ---------- auto-saved track settings ----------
+ // Every track's mix + effects are written into the project's saved settings automatically (and persisted by the
+ // project autosave above). They only change when the user changes them: a deliberate slider move, preset, Reset
+ // or Restore. Uses setProject directly so it never pollutes undo/redo or bumps the project's "updated" time.
+ const settingsSig=useMemo(()=>project?JSON.stringify(project.tracks.map(t=>[t.id,t.name,t.volume,t.pan,t.muted,t.solo,t.pitchSemitones,t.offsetMs,t.effects,t.trimDb,t.sendReverb,t.sendEcho,t.automation])):'',[project?.tracks]);
+ useEffect(()=>{
+  if(!project)return;
+  const id=window.setTimeout(()=>{
+   setProject(p=>{
+    if(!p)return p;
+    const saved=p.savedSettings||[];
+    const stale=p.tracks.filter(t=>{
+     const s=saved.find(x=>x.trackId===t.id);
+     return !s||s.trackName!==t.name||s.volume!==t.volume||s.pan!==t.pan||s.muted!==t.muted||s.solo!==t.solo||s.pitchSemitones!==t.pitchSemitones||s.offsetMs!==t.offsetMs||(s.trimDb||0)!==(t.trimDb||0)||(s.sendReverb||0)!==(t.sendReverb||0)||(s.sendEcho||0)!==(t.sendEcho||0)||JSON.stringify(s.plugins||{})!==JSON.stringify(t.plugins||{})||JSON.stringify(s.effects)!==JSON.stringify(t.effects);
+    });
+    if(!stale.length)return p;
+    const ids=new Set(stale.map(t=>t.id));
+    return {...p,savedSettings:[...saved.filter(x=>!ids.has(x.trackId)),...stale.map(t=>snapshotOf(p.id,t))]};
+   });
+  },500);
+  return()=>clearTimeout(id);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+ },[settingsSig,project?.id]);
 
  // ---------- playback sync ----------
  // Native engine: keep effect-rendered stems warm so play/record can start natively the instant it is tapped.
@@ -178,61 +229,16 @@ export function useStudio(){
  useEffect(()=>{engine.updateLive(project?.tracks||[])},[engine,project?.tracks]);
  const monitorTrack=currentTrack&&currentTrack.kind!=='beat'?currentTrack:project?.tracks.find(t=>t.id===armedTrackId&&t.kind!=='beat')||null;
  useEffect(()=>{if(monitorOn&&monitorTrack)void engine.setMonitor(true,monitorTrack.effects,{key:musicalKey.replace('♯','#'),scale:musicalScale,shift:monitorTrack.voiceShift}).catch(()=>{});},[engine,monitorOn,monitorTrack?.id,monitorTrack?.effects,monitorTrack?.voiceShift,musicalKey,musicalScale]);
- // App went to the background (the engine already stopped playback/recording): sync the transport UI.
+ // App went to the background (the engine already stopped playback/recording): sync the transport UI and save right away,
+ // because the autosave timer may never fire once Android freezes the WebView.
  const projectRef=useRef<Project|null>(null);projectRef.current=project;
  useEffect(()=>{engine.onNativeStatus=setPreparingCount;return()=>{engine.onNativeStatus=undefined}},[engine]);
  useEffect(()=>{
-  engine.onBackground=()=>{
-   setPlaying(false);setRecording(false);setPreviewTrackId(null);
-  };
-  return()=>{engine.onBackground=undefined};
+  const save=()=>{const p=projectRef.current;if(p)saveProjectLocal(p).catch(()=>{})};
+  engine.onSave=save;
+  engine.onBackground=()=>{setPlaying(false);setRecording(false);setPreviewTrackId(null);save()};
+  return()=>{engine.onBackground=undefined;engine.onSave=undefined};
  },[engine]);
- useEffect(()=>{engine.onAutoSmooth=()=>notify('This phone is struggling, so Audio Safe Mode is on: fewer live effects while playing. Export keeps everything. You can turn it off in Settings.');return()=>{engine.onAutoSmooth=undefined}},[engine]);
-
- // ---------- unsaved work (there is no autosave) ----------
- // `clean` marks the project version that matches its library copy (null = never saved). Nothing is written while the
- // user works. Only when they leave the app with unsaved changes is one snapshot kept, in a separate slot, and the next
- // time they come back they are asked whether to continue it.
- const clean=useRef<{id:string;updated:number}|null>(null);
- const isDirty=()=>{const p=projectRef.current;return !!p&&p.tracks.length>0&&!(clean.current&&clean.current.id===p.id&&clean.current.updated===p.updated)};
- const continueSession=async(row:SessionRow,stillOpen:boolean)=>{
-  if(stillOpen){void clearSessionLocal().catch(()=>{});return}   // the work never left memory: just carry on
-  try{
-   const base=await openStoredProject(unloadedProject(row),engine.ctx);
-   const lib=projectsRef.current.find(x=>x.id===row.id);
-   clean.current=lib?{id:lib.id,updated:lib.updated}:null;
-   undoStack.current=[];redoStack.current=[];
-   setProject(base);setSelected(base.tracks[0]?.id||null);setScreen('studio');
-   void clearSessionLocal().catch(()=>{});   // only after the audio decoded, so a failed load keeps the snapshot
-  }catch{loadFailed()}
- };
- const discardSession=async(row:{id:string})=>{
-  void clearSessionLocal().catch(()=>{});
-  const live=projectRef.current;
-  if(!live||live.id!==row.id)return;
-  // Still open in memory: roll back to the last saved copy, or drop it if it was never saved.
-  let rows:Project[]=[];try{rows=await loadProjectsLocal()}catch{/* keep going with what is in memory */}
-  const saved=rows.find(x=>x.id===row.id);
-  undoStack.current=[];redoStack.current=[];clean.current=null;
-  setProject(null);setSelected(null);
-  setProjects(old=>saved?old.map(x=>x.id===row.id?saved:x):old.filter(x=>x.id!==row.id));
-  setScreen('library');
- };
- const askContinue=async()=>{
-  let row:SessionRow|null=null;
-  try{row=await loadSessionLocal()}catch{return}
-  if(!row)return;
-  const found=row,live=projectRef.current,stillOpen=!!live&&live.id===found.id&&isDirty();
-  setModal({kind:'confirm',persistent:true,title:'Continue project?',body:`Do you wish to continue “${found.name}”? Choosing No discards the changes you did not save.`,confirmLabel:'Yes',cancelLabel:'No',
-   onConfirm:()=>{void continueSession(found,stillOpen)},onCancel:()=>{void discardSession(found)}});
- };
- useEffect(()=>watchAppState(active=>{
-  if(!active){const p=projectRef.current;if(p&&isDirty())saveSessionLocal(p).catch(()=>{})}
-  else void askContinue();
- // eslint-disable-next-line react-hooks/exhaustive-deps
- }),[]);
- // App was closed with unsaved work: ask once the library has loaded.
- useEffect(()=>{if(loaded)void askContinue()},[loaded]);   // eslint-disable-line react-hooks/exhaustive-deps
  const fxSig=useMemo(()=>project?JSON.stringify(project.tracks.map(t=>[t.id,t.effects,t.pitchSemitones,t.offsetMs,t.trimDb,t.plugins])):'',[project?.tracks]);
  // Structure: which effects are on, pitch and nudge. These restart the graph quickly.
  const structSig=useMemo(()=>project?JSON.stringify(project.tracks.map(t=>[t.id,t.pitchSemitones,t.offsetMs,Object.entries(t.plugins||{}).filter(([,v])=>typeof v==='number'&&v>0).map(([k])=>k),(t.sendReverb||0)>0,(t.sendEcho||0)>0,hasAutomation(t),(['pitch','compressor','eq','echo','reverb','bass','chorus','gate','deesser','saturation','limiter','stereo','highpass','flanger','phaser','tremolo','bitcrusher','autopan','ringRobot','ringBell','ringTremor','lofitape','vinyl','sweepLow','sweepBand','sweepTide','voiceHigh','voiceBaby','voiceBehind','exciter','transient','autowah','spring','parallel'] as EffectKey[]).filter(k=>t.effects[k]?.enabled)])):'',[project?.tracks]);
@@ -243,7 +249,7 @@ export function useStudio(){
   if(!engine.playing||engine.recording)return;
   const id=window.setTimeout(()=>{
    if(engine.playing&&!engine.recording){const active=previewTrackId?tracksRef.current.filter(t=>t.id===previewTrackId):tracksRef.current;engine.play(active,()=>{setPlaying(false);setPreviewTrackId(null)},engine.position(),true).then(ok=>{if(!ok){setPlaying(false);setPreviewTrackId(null)}})}
-  },structural?220:1500);
+  },structural?220:900);
   return()=>clearTimeout(id);
  },[engine,fxSig,structSig,previewTrackId]);
  useEffect(()=>{
@@ -258,13 +264,25 @@ export function useStudio(){
   if(seen.includes(key)||!tips[key]){action();return}
   setModal({kind:'tip',title:'Quick guide',body:tips[key],confirmLabel:'Continue',onConfirm:()=>{try{localStorage.setItem('dfox-tips',JSON.stringify([...seen,key]))}catch{}action()}});
  };
- const showLegal=(name:string)=>{const l=LEGAL[name];if(l)setModal({kind:'info',title:l.title,body:l.body})};
+ const showLegal=(name:string)=>{const id=resolveLegal(name);if(id)setLegalDoc(id)};
+ const closeLegal=()=>setLegalDoc(null);
+ /** Wipes everything DFox stored on this device (projects, recordings, settings, cached Pro status). */
+ const deleteLocalData=()=>setModal({kind:'confirm',title:'Delete all data on this device?',body:'Every project, recording, imported beat, setting and cached Pro status stored by DFox on this device will be erased. This cannot be undone. Export anything you want to keep first.',confirmLabel:'Delete everything',danger:true,onConfirm:()=>{void (async()=>{try{if(engine.recording)engine.stopRecord();if(engine.playing)engine.stop();await clearAllLocalData();notify('All DFox data on this device was deleted');window.setTimeout(()=>window.location.reload(),900)}catch{notify('Could not delete everything. Clear the app data in your device settings.')}})()}});
+ /** Permanent account deletion (Play requires it in-app): server records, the sign-in, then local data. */
+ const deleteAccountAndData=()=>{
+  if(!user){setModal({kind:'info',title:'Sign in first',body:'To delete your DFox account, sign in with Google first (Menu > Sign in with Google). To erase only the data stored on this device, use "Delete data on this device".'});return}
+  setModal({kind:'confirm',title:'Delete your account and data?',body:'This permanently deletes your DFox sign-in and the Pro entitlement linked to it, and erases the data stored on this device. Unused Pro time is not refunded. This cannot be undone.',confirmLabel:'Delete my account',danger:true,onConfirm:()=>{void (async()=>{
+   setAuthBusy(true);
+   try{await deleteAccount();await clearAllLocalData();notify('Your account and data were deleted');window.setTimeout(()=>window.location.reload(),900)}
+   catch(e){notify(errorMessage(e,'Could not delete your account. Please try again, or email support.'))}
+   finally{setAuthBusy(false)}
+  })()}});
+ };
 
  // ---------- projects ----------
  const newProject=()=>{
   const n=projects.reduce((m,p)=>{const r=/^Untitled session (\d+)$/.exec(p.name);return r?Math.max(m,Number(r[1])):m},0)+1;
   const p:Project={id:uid(),name:`Untitled session ${n}`,updated:Date.now(),tracks:[],savedSettings:[],musicalKey:'C',musicalScale:'Major'};
-  clean.current={id:p.id,updated:p.updated};
   setProject(p);setSelected(null);setScreen('studio');
  };
  const openSeq=useRef(0),screenRef=useRef(screen);screenRef.current=screen;
@@ -278,9 +296,25 @@ export function useStudio(){
    if(seq!==openSeq.current||screenRef.current!==from)return;   // another project was tapped, or the user moved on
    justOpened.current=next;setToast('');
   }
-  if(project?.id!==next.id)clean.current={id:next.id,updated:next.updated};
   setProject(next);setSelected(next.tracks[0]?.id||null);setScreen(to);
  };
+ // If Android kills the app while a project is open, offer it again on the next start. Going back to the library clears this.
+ const [interrupted]=useState(()=>{try{return localStorage.getItem(OPEN_KEY)}catch{return null}});
+ const offered=useRef(false),wasScreen=useRef(screen),projectId=project?.id;
+ useEffect(()=>{
+  const left=wasScreen.current!=='library'&&screen==='library';wasScreen.current=screen;
+  try{
+   if(left)localStorage.removeItem(OPEN_KEY);
+   else if(projectId&&(screen==='studio'||screen==='fx'||screen==='project-settings'||screen==='preview'))localStorage.setItem(OPEN_KEY,projectId);
+  }catch{}
+ },[screen,projectId]);
+ useEffect(()=>{
+  if(!loaded||offered.current)return;offered.current=true;
+  const p=projects.find(x=>x.id===interrupted);
+  if(!p||screen!=='library'||project)return;
+  try{localStorage.removeItem(OPEN_KEY)}catch{}
+  setModal({kind:'confirm',title:'Continue your project?',body:`The app closed while “${p.name}” was open.`,confirmLabel:'Continue',onConfirm:()=>{void openProject(p,'studio')}});
+ },[loaded]);
  const goLibrary=()=>{if(engine.recording){engine.stopRecord();setRecording(false)}engine.stop();setPlaying(false);setScreen('library')};
  const patchProject=(id:string,fn:(p:Project)=>Project)=>{
   if(project?.id===id){updateProject(fn);return}
@@ -291,10 +325,15 @@ export function useStudio(){
  const renameProject=(p:Project)=>setModal({kind:'prompt',title:'Rename project',value:p.name,placeholder:'Project name',confirmLabel:'Rename',onConfirm:v=>{const name=v.trim();if(name)patchProject(p.id,x=>({...x,name:name.slice(0,60)}))}});
  const deleteProject=(p:Project)=>setModal({kind:'confirm',title:'Delete project?',body:`“${p.name}” and all of its recordings will be removed from this device. This can’t be undone.`,confirmLabel:'Delete',danger:true,onConfirm:()=>{
   setProjects(old=>old.filter(x=>x.id!==p.id));
-  if(project?.id===p.id){setProject(null);setSelected(null);clean.current=null;void clearSessionLocal().catch(()=>{})}
+  if(project?.id===p.id){setProject(null);setSelected(null)}
   deleteProjectLocal(p.id).then(()=>notify('Project deleted')).catch(()=>notify('Could not delete the project'));
  }});
- const projectActions=(p:Project)=>setModal({kind:'actions',title:p.name,items:[
+ const projectActions=(p:Project)=>setModal({kind:'actions',title:p.name,items:p.finished?[
+  {label:'Download',run:()=>{void downloadMix(p)}},
+  {label:'Rename',run:()=>renameProject(p)},
+  {label:'Reopen in studio',run:()=>{void openProject(p,'studio')}},
+  {label:'Delete',danger:true,run:()=>deleteProject(p)},
+ ]:[
   {label:'Open studio',run:()=>{void openProject(p,'studio')}},
   {label:'Saved settings',run:()=>{void openProject(p)}},
   {label:'Rename',run:()=>renameProject(p)},
@@ -360,27 +399,27 @@ export function useStudio(){
     try{
      // Loudness-first input stage: clean up the noise floor, bring the voice to a strong level, then soft-limit peaks.
      // Device-proofing: rebuild clipped peaks, cut rumble, add bass body and tame harsh mic resonance BEFORE cleanup.
+     let repaired=rawBuffer;
+     try{const r=repairVoiceBuffer(engine.ctx,rawBuffer);repaired=r.buffer;if(r.clipped>.002)notify('Your mic was too hot (clipping) — distortion repaired. Hold it a little farther away for even cleaner takes.')}catch{}
      // Gain-stage a buffer: loudness measured on voiced parts only, brought to a strong level, then look-ahead limited (never clipped).
      const levelAndLimit=(buf:AudioBuffer)=>{
       const out=new AudioBuffer({length:buf.length,numberOfChannels:buf.numberOfChannels,sampleRate:buf.sampleRate});
-      const ref=buf.getChannelData(0),win=Math.max(256,Math.floor(buf.sampleRate*.02));let loud=0,loudN=0,all=0;
-      for(let o=0;o+win<=ref.length;o+=win){let e=0;for(let i=o;i<o+win;i++)e+=ref[i]*ref[i];e/=win;all+=e;if(e>0.00002){loud+=e;loudN++}}
-      const frames=Math.max(1,Math.floor(ref.length/win)),rms=Math.sqrt(loudN?loud/loudN:all/frames);
-      const gain=rms>0?Math.min(8,.2/rms):1;
+      // Up to +32 dB for quiet mics. A take that is next to silent keeps the old +18 dB cap so its hiss is not blown up.
+      const rms=activeLevel(buf),gain=rms>0?Math.min(rms<.004?8:40,.25/rms):1;
       for(let c=0;c<buf.numberOfChannels;c++){const src=buf.getChannelData(c),dst=out.getChannelData(c);for(let i=0;i<src.length;i++)dst[i]=src[i]*gain}
       return limitBuffer(engine.ctx,out,.89);
      };
-     // PHASE 1 (instant): the raw take lands on the timeline straight away; cleanup runs afterwards in PHASE 2.
+     // PHASE 1 (fast): the take lands on the timeline straight away from the repaired, levelled recording.
      // Timeline position from the capture clock: sample 0 of the mic arrived at lastCaptureStartCtx,
      // which is the sound's playback time plus the phone's round-trip delay. Falls back to the playhead if timing is unavailable.
+     const quick=levelAndLimit(repaired);
      const timing=engine.nativeTakeStart!==undefined?engine.nativeTakeStart:engine.lastCaptureStartCtx!==undefined&&playStartCtx!==undefined?engine.lastCaptureStartCtx-engine.roundTripSec()-playStartCtx:recFrom;
-     const preTrim=timing<0&&-timing<rawBuffer.duration-.05?-timing:0;
-     const alignedQ=preTrim>0?sliceFrom(engine.ctx,rawBuffer,preTrim):rawBuffer;
+     const preTrim=timing<0&&-timing<quick.duration-.05?-timing:0;
+     const alignedQ=preTrim>0?sliceFrom(engine.ctx,quick,preTrim):quick;
      const takeStart=Math.max(0,timing);
      // Recording from the playhead keeps that exact position; only a take from the very start is pulled up to the beat (short natural lead-in kept).
      const cutAt=recFrom>0?0:Math.max(0,voiceOnsetSeconds(alignedQ)-.25);
-     const cutS=cutAt>.3?cutAt:0;
-     const safeQ=cutS>0?sliceFrom(engine.ctx,alignedQ,cutS):alignedQ;   // the raw take lands at once; the cleaned version swaps in below
+     const safeQ=cutAt>.3?sliceFrom(engine.ctx,alignedQ,cutAt):alignedQ;
      const target=armedTrackId?tracksRef.current.find(x=>x.id===armedTrackId&&x.kind!=='beat'):undefined;
      const clipId=uid(),offMs=(takeStart+cutAt)*1000;
      let trackId:string;
@@ -402,21 +441,12 @@ export function useStudio(){
      setArmedTrackId(null);
      engine.savingTake=false;setSavingTake(false);
      notify('Voice added · polishing and tuning in the background…');
-     // PHASE 2 (background, in small steps so the screen never freezes): repair + level the take and swap it in, then Auto Tune at 60% on the same key.
+     // PHASE 2: no polish, denoise or mic-match pass. The take gets Auto Tune at 60% on the same key, then swaps in.
      void (async()=>{
-      const pause=()=>new Promise<void>(r=>setTimeout(r,30));
       try{
-       let voiceSrc=rawBuffer;
-       await pause();
-       try{const r=repairVoiceBuffer(engine.ctx,rawBuffer);voiceSrc=r.buffer;if(r.clipped>.002)notify('Your mic was too hot (clipping) — distortion repaired. Hold it a little farther away for even cleaner takes.')}catch{}
-       await pause();
-       const quick=levelAndLimit(voiceSrc);await pause();
-       const cut=preTrim+cutS,finalQ=cut>0?sliceFrom(engine.ctx,quick,cut):quick;
-       updateTrack(trackId,t=>({...t,buffer:t.buffer===safeQ?finalQ:t.buffer,clips:t.clips?.map(c=>c.id===clipId&&c.buffer===safeQ?{...c,buffer:finalQ,dry:finalQ}:c)}));
-       await pause();
-       const voice=analyseVoiceBuffer(voiceSrc);
-       const tuned=limitBuffer(engine.ctx,await autoTuneBuffer(engine.ctx,finalQ,musicalKey.replace('♯','#'),musicalScale,60,RECORDING_DEFAULTS.tuneRetuneMs),.89);
-       updateTrack(trackId,t=>({...t,buffer:t.buffer===finalQ?tuned:t.buffer,clips:t.clips?.map(c=>c.id===clipId&&c.buffer===finalQ?{...c,buffer:tuned,dry:finalQ,unpolished:undefined,polish:undefined}:c)}));
+       const voice=analyseVoiceBuffer(repaired);
+       const tuned=limitBuffer(engine.ctx,await autoTuneBuffer(engine.ctx,safeQ,musicalKey.replace('♯','#'),musicalScale,60,RECORDING_DEFAULTS.tuneRetuneMs),.89);
+       updateTrack(trackId,t=>({...t,buffer:t.buffer===safeQ?tuned:t.buffer,clips:t.clips?.map(c=>c.id===clipId?{...c,buffer:tuned,dry:safeQ,unpolished:undefined,polish:undefined}:c)}));
        notify(`${describeTake(voice)}`);
       }catch{notify('Voice recorded. Auto Tune could not finish, so the clean take was kept.')}
      })();
@@ -520,11 +550,11 @@ export function useStudio(){
     if(auto('pitch'))fx.pitch={...fx.pitch,strength:chain.strength,retuneSpeedMs:chain.retuneMs};
     // The chain fills in every effect the user has not changed by hand. Brightness nudges EQ and de-essing around the chain values.
     const fxFinal=applyChain(fx,chain,manual,{eq:eqAmt-58,deesser:deAmt-45});
-    patches.set(t.id,{buffer:clips[0].buffer,clips,offsetMs:clips[0].offsetMs,fxPresets:undefined,fxBase:undefined,effects:fxFinal,volume:lv>0?Math.max(.6,Math.min(2,TARGET/lv)):t.volume,pan:0,muted:false});
+    patches.set(t.id,{buffer:clips[0].buffer,clips,offsetMs:clips[0].offsetMs,fxPresets:undefined,fxBase:undefined,effects:fxFinal,volume:lv>0?Math.max(.6,Math.min(32,TARGET/lv)):t.volume,pan:0,muted:false});
    }
    for(const [i,t] of choirs.entries()){
     const lc=trackClips(t).reduce((a,c)=>a+activeLevel(c.buffer),0)/Math.max(1,trackClips(t).length);
-    patches.set(t.id,{volume:lc>0?Math.max(.3,Math.min(1.5,TARGET*.5/lc)):t.volume,pan:i%2?.25:-.25});
+    patches.set(t.id,{volume:lc>0?Math.max(.3,Math.min(32,TARGET*.5/lc)):t.volume,pan:i%2?.25:-.25});
    }
    const bs=Math.sqrt(beats.length||1);
    for(const t of beats){const lb=activeLevel(t.buffer);patches.set(t.id,{volume:lb>0?Math.max(.15,Math.min(1.2,TARGET*.56/bs/lb)):t.volume,muted:false})}
@@ -541,18 +571,18 @@ export function useStudio(){
  };
 
  // ---------- mixer card (Live + per-layer levels) ----------
- const setLiveDb=(db:number)=>{const v=Math.max(-24,Math.min(18,db));setLiveDbState(v);engine.setMonitorDb(v)};
+ const setLiveDb=(db:number)=>{const v=Math.max(-24,Math.min(9,db));setLiveDbState(v);engine.setMonitorDb(v)};
  /** Call once when a fader drag starts so the whole drag is a single Undo step. */
  const beginMixGesture=()=>{if(!project)return;undoStack.current=trimHistory([...undoStack.current,project],project);redoStack.current=[]};
  /** Fader moves are live edits: no Undo entry per tick (see beginMixGesture). */
- const setTrackVolume=(id:string,volume:number)=>setProject(p=>p?{...p,updated:Date.now(),tracks:p.tracks.map(t=>t.id===id?{...t,volume:Math.max(0,Math.min(16,volume))}:t)}:p);
+ const setTrackVolume=(id:string,volume:number)=>setProject(p=>p?{...p,updated:Date.now(),tracks:p.tracks.map(t=>t.id===id?{...t,volume:Math.max(0,Math.min(32,volume))}:t)}:p);
  /** Level-matches every layer: vocals to a common loudness, choirs a little under, beats under the vocals. */
  const autoMixLevels=()=>{
   if(!project)return;
-  const rmsOf=(t:Track)=>{let sum=0,n=0;for(const c of trackClips(t)){const d=c.buffer.getChannelData(0),step=Math.max(1,Math.floor(d.length/40000)),g=c.volume??1;for(let i=0;i<d.length;i+=step){sum+=d[i]*d[i]*g*g;n++}}return Math.sqrt(sum/Math.max(1,n))};
+  const rmsOf=(t:Track)=>{let sum=0,n=0;for(const c of trackClips(t)){const l=activeLevel(c.buffer)*(c.volume??1);if(l>0){sum+=l*l;n++}}return Math.sqrt(sum/Math.max(1,n))};
   const T=.18,offset:Record<Track['kind'],number>={vocal:1,choir:.7,beat:.6};
   const patches=new Map<string,number>();
-  for(const t of project.tracks){if(isEmptyTrack(t))continue;const r=rmsOf(t);if(r<1e-4)continue;patches.set(t.id,Math.max(.1,Math.min(3,T*offset[t.kind]/r)))}
+  for(const t of project.tracks){if(isEmptyTrack(t))continue;const r=rmsOf(t);if(r<1e-4)continue;patches.set(t.id,Math.max(.1,Math.min(t.kind==='beat'?3:32,T*offset[t.kind]/r)))}
   if(!patches.size){notify('Record or add a track first');return}
   beginMixGesture();
   setProject(p=>p?{...p,updated:Date.now(),tracks:p.tracks.map(t=>patches.has(t.id)?{...t,volume:patches.get(t.id)!}:t)}:p);
@@ -563,33 +593,25 @@ export function useStudio(){
  const importFile=async(file?:File)=>{
   if(!file)return;
   let target=project;
-  setBeatBusy(true);
   try{
-   await new Promise<void>(r=>setTimeout(r,40));   // let the "Processing beat" popup paint before the heavy work starts
    const buffer=await engine.importAudio(file);
-   await new Promise<void>(r=>setTimeout(r,0));
    const t=makeTrack(file.name.replace(/\.[^.]+$/,'').slice(0,40)||'Beat','beat',buffer,TRACK_COLORS[2]);
-   // The beat lands on the track straight away; key detection (heavy) runs a moment later and locks the project key for Auto Tune.
-   let projectId=target?.id;
+   // Lock the project key to the beat before the artist hits Record, so Auto Tune corrects to the right notes.
+   let det:{key:string;scale:'Major'|'Minor'}|undefined;try{det=detectKey(buffer)}catch{}
    if(!target){
-    const p:Project={id:uid(),name:`Untitled session ${projects.length+1}`,updated:Date.now(),tracks:[t],savedSettings:[],musicalKey:'C',musicalScale:'Major'};
-    projectId=p.id;setProject(p);
-   }else updateProject(p=>({...p,tracks:[...p.tracks,t]}));
-   setSelected(t.id);setScreen('studio');notify('Beat imported · finding its key…');
-   setBeatBusy(false);
-   window.setTimeout(()=>{
-    try{
-     const det=detectKey(buffer);
-     setProject(p=>p&&p.id===projectId&&p.tracks.some(x=>x.id===t.id)?{...p,musicalKey:det.key,musicalScale:asScale(det.scale)}:p);   // not an undo step
-     notify(`Beat imported · key ${det.key} ${det.scale}`);
-    }catch{notify('Beat imported')}
-   },350);
+    const p:Project={id:uid(),name:`Untitled session ${projects.length+1}`,updated:Date.now(),tracks:[t],savedSettings:[],musicalKey:det?.key??'C',musicalScale:det?asScale(det.scale):'Major'};
+    setProject(p);
+   }else updateProject(p=>({...p,tracks:[...p.tracks,t],musicalKey:det?.key??p.musicalKey,musicalScale:det?asScale(det.scale):p.musicalScale}));
+   setSelected(t.id);setScreen('studio');notify(det?`Beat imported · key ${det.key} ${det.scale}`:'Beat imported');
   }catch{notify('This audio file could not be opened. Try WAV, MP3 or M4A.')}
-  finally{setBeatBusy(false)}
  };
  const pickBeat=()=>beatRef.current?.click();
  const PREMIUM_EFFECTS:EffectKey[]=['pitch','chorus','saturation','stereo','limiter'];
- const premiumUsage=project?.tracks.flatMap(t=>PREMIUM_EFFECTS.filter(k=>t.effects[k]?.enabled).map(k=>({track:t.name,effect:k})))||[];
+ const proTracks=project?.tracks.filter(t=>!isEmptyTrack(t))||[],beatCount=proTracks.filter(t=>t.kind==='beat').length,voiceCount=proTracks.filter(t=>t.kind!=='beat').length;
+ const premiumUsage:{track:string;effect:string}[]=[
+  ...(project?.tracks.flatMap(t=>[...PREMIUM_EFFECTS.filter(k=>t.effects[k]?.enabled).map(k=>({track:t.name,effect:EFFECT_NAMES[k]||k})),...(t.fxCards||[]).filter(c=>c.pro).map(c=>({track:t.name,effect:c.name})),...(t.proTools||[]).map(x=>({track:t.name,effect:x}))])||[]),
+  ...(beatCount>1||voiceCount>1?[{track:'Layers',effect:`${beatCount} beat${beatCount===1?'':'s'} + ${voiceCount} voice layer${voiceCount===1?'':'s'} (free: 1 + 1)`}]:[]),
+ ];
  /** Tracks that are audible in the mix (mute/solo respected); previews, WAV and stem exports all use this set. */
  const audibleTracks=()=>{const all=project?.tracks||[],solo=all.some(t=>t.solo);return all.filter(t=>!t.muted&&(!solo||t.solo))};
  const previewMix=async()=>{
@@ -600,9 +622,7 @@ export function useStudio(){
   try{
    engine.setMasterProfile(profile);notify('Rendering and mastering preview…');
    const rendered=await engine.renderMix(active,exportSampleRate,{targetLufs:profile.targetLufs,truePeakCeilingDbTP:profile.ceilingDbTP},startRenderTask());
-   const blob=await audioBufferToWavAsync(rendered,{bitDepth:exportBitDepth});
-   // The player needs a 16-bit WAV: Android's audio element often refuses 24/32-bit files ("can't be played"). The export keeps the chosen depth.
-   const playBlob=exportBitDepth===16?blob:await audioBufferToWavAsync(rendered,{bitDepth:16}),url=URL.createObjectURL(playBlob);
+   const blob=await audioBufferToWavAsync(rendered,{bitDepth:exportBitDepth}),url=URL.createObjectURL(blob);
    setPreviewUrl(old=>{if(old)URL.revokeObjectURL(old);return url});setPreviewBlob(blob);setPreviewBuffer(rendered);setScreen('preview');haptic.success();
    const m=engine.lastMaster;notify(m&&Number.isFinite(m.lufs)?`Review ready · ${m.lufs.toFixed(1)} LUFS, ${m.truePeakDbTP.toFixed(1)} dBTP${m.capped?' (loudness target limited by available headroom)':''}`:'Review is ready');
   }catch(e){if(e instanceof RenderCancelled){notify('Render cancelled')}else{haptic.error();notify('Preview rendering failed. Check available storage and try again.')}}
@@ -616,9 +636,7 @@ export function useStudio(){
   setPreviewBusy(true);
   try{
    const rendered=await engine.renderMix(active,exportSampleRate,{targetLufs:profile.targetLufs,truePeakCeilingDbTP:profile.ceilingDbTP},startRenderTask());
-   const blob=await audioBufferToWavAsync(rendered,{bitDepth:exportBitDepth});
-   // The player needs a 16-bit WAV: Android's audio element often refuses 24/32-bit files ("can't be played"). The export keeps the chosen depth.
-   const playBlob=exportBitDepth===16?blob:await audioBufferToWavAsync(rendered,{bitDepth:16}),url=URL.createObjectURL(playBlob);
+   const blob=await audioBufferToWavAsync(rendered,{bitDepth:exportBitDepth}),url=URL.createObjectURL(blob);
    setPreviewUrl(old=>{if(old)URL.revokeObjectURL(old);return url});setPreviewBlob(blob);setPreviewBuffer(rendered);
    const m=engine.lastMaster;notify(`${id} audition · ${m?.lufs.toFixed(1)??profile.targetLufs} LUFS`);
   }catch(e){notify(e instanceof RenderCancelled?'Render cancelled':'Could not audition this mastering profile')}
@@ -628,7 +646,7 @@ export function useStudio(){
  const canShareFiles=typeof navigator!=='undefined'&&typeof navigator.share==='function';
  const shareMix=async()=>{
   if(!previewBlob){notify('Create a preview before sharing');return}
-  if(premiumUsage.length&&!(await billing.verifyPro())){setScreen('pro');notify('Pro processing is active. Unlock Pro to share this mix.');return}
+  if(premiumUsage.length&&!(await billing.verifyPro())){if(isPro)notify('Pro could not be verified. Reconnect or renew and try again.');else setPaywall(true);return}
   try{
    const file=new File([previewBlob],`${safeName(project?.name||'DFox mix')}.wav`,{type:'audio/wav'});
    if(typeof navigator.canShare==='function'&&!navigator.canShare({files:[file]})){notify('Sharing files is not supported here. Use Save instead.');return}
@@ -637,7 +655,7 @@ export function useStudio(){
  };
  const exportMix=async()=>{
   if(!previewBuffer){notify('Create a preview before saving');return}
-  if(premiumUsage.length&&!(await billing.verifyPro())){setScreen('pro');notify(isPro?'Pro could not be verified. Reconnect or renew and try again.':'Pro processing is active. Unlock Pro to export this mix.');return}
+  if(premiumUsage.length&&!(await billing.verifyPro())){if(isPro)notify('Pro could not be verified. Reconnect or renew and try again.');else setPaywall(true);return}
   if(exportBusy)return;
   if(exportFormat==='m4a'&&!m4aOk){notify('M4A is not supported on this device. Choose MP3 or WAV.');return}
   setExportBusy(true);
@@ -650,12 +668,12 @@ export function useStudio(){
    }
    const base=safeName(project?.name||'DFox mix');
    if(exportFormat==='wav'){
-    const output=await audioBufferToWavAsync(buffer,{bitDepth:exportBitDepth});await downloadBlob(output,`${base}.wav`);haptic.success();notify(`${exportBitDepth}-bit / ${exportSampleRate/1000} kHz WAV saved to your device`);
+    const output=await audioBufferToWavAsync(buffer,{bitDepth:exportBitDepth});await downloadBlob(output,`${base}.wav`);haptic.success();notify(`${exportBitDepth}-bit / ${exportSampleRate/1000} kHz WAV saved to your device`);markFinished(output,'wav');
    }else{
     const label=exportFormat.toUpperCase();let lastPct=-1;
     notify(`Encoding ${label}…`);
     const output=await encodeCompressed(buffer,exportFormat,exportKbps,done=>{const pct=Math.floor(done*10)*10;if(pct!==lastPct&&pct>0&&pct<100){lastPct=pct;notify(`Encoding ${label}… ${pct}%`)}});
-    await downloadBlob(output,`${base}.${exportFormat}`);haptic.success();notify(`${exportKbps} kbps ${label} saved to your device`);
+    await downloadBlob(output,`${base}.${exportFormat}`);haptic.success();notify(`${exportKbps} kbps ${label} saved to your device`);markFinished(output,exportFormat);
    }
   }catch(e){if(e instanceof RenderCancelled){notify('Export cancelled');return}haptic.error();notify(exportFormat==='wav'?'WAV export failed. Try a different bit depth or sample rate.':`${exportFormat.toUpperCase()} export failed. Try a different bitrate, or save as WAV.`)}
   finally{setExportBusy(false)}
@@ -666,10 +684,10 @@ export function useStudio(){
   if(!project?.tracks.length){notify('Nothing to export yet');return}
   const active=audibleTracks();
   if(!active.length){notify('All tracks are muted');return}
-  if(premiumUsage.length&&!(await billing.verifyPro())){setScreen('pro');notify(isPro?'Pro could not be verified. Reconnect or renew and try again.':'Pro processing is active. Unlock Pro to export stems.');return}
+  if(premiumUsage.length&&!(await billing.verifyPro())){if(isPro)notify('Pro could not be verified. Reconnect or renew and try again.');else setPaywall(true);return}
   setStemBusy(true);
   try{
-   const zip=new JSZip(),files:{file:string;track:string;kind:string;bitDepth:number;peakDb:number|null}[]=[],width=String(active.length).length;
+   const JSZip=await loadZip(),zip=new JSZip(),files:{file:string;track:string;kind:string;bitDepth:number;peakDb:number|null}[]=[],width=String(active.length).length;
    await engine.renderStems(active,exportSampleRate,async(t,buffer,i)=>{
     notify(`Rendering stem ${i+1} of ${active.length}…`);
     let peak=0;for(let c=0;c<buffer.numberOfChannels;c++){const d=buffer.getChannelData(c);for(let k=0;k<d.length;k++){const a=Math.abs(d[k]);if(a>peak)peak=a}}
@@ -691,8 +709,8 @@ export function useStudio(){
   if(!p)return;
   if(p.stored){try{p=await openStoredProject(p,engine.ctx)}catch{loadFailed();return}}
   try{
-   const zip=new JSZip();
-   const manifest={format:'DFoxProject',version:2,name:p.name,updated:p.updated,musicalKey:p.musicalKey||'C',musicalScale:p.musicalScale||'Major',savedSettings:p.savedSettings||[],lyricsSheets:p.lyricsSheets||[],selectedLyricsSheetId:p.selectedLyricsSheetId,coverArt:p.coverArt,tracks:p.tracks.map((t,i)=>({id:t.id,name:t.name,kind:t.kind,color:t.color,volume:t.volume,pan:t.pan,muted:t.muted,solo:t.solo,pitchSemitones:t.pitchSemitones,voiceShift:t.voiceShift,denoise:t.denoise,fxCards:t.fxCards,offsetMs:t.offsetMs,trimDb:t.trimDb,sendReverb:t.sendReverb,sendEcho:t.sendEcho,plugins:t.plugins,automation:t.automation,effects:t.effects,clips:trackClips(t).map((c,j)=>({id:c.id,offsetMs:c.offsetMs,volume:c.volume,pan:c.pan,pitchSemitones:c.pitchSemitones,effects:c.effects,audio:`audio/track-${i}-clip-${j}.wav`}))}))};
+   const JSZip=await loadZip(),zip=new JSZip();
+   const manifest={format:'DFoxProject',version:2,name:p.name,updated:p.updated,musicalKey:p.musicalKey||'C',musicalScale:p.musicalScale||'Major',savedSettings:p.savedSettings||[],lyricsSheets:p.lyricsSheets||[],selectedLyricsSheetId:p.selectedLyricsSheetId,coverArt:p.coverArt,tracks:p.tracks.map((t,i)=>({id:t.id,name:t.name,kind:t.kind,color:t.color,volume:t.volume,pan:t.pan,muted:t.muted,solo:t.solo,pitchSemitones:t.pitchSemitones,voiceShift:t.voiceShift,proTools:t.proTools,fxCards:t.fxCards,offsetMs:t.offsetMs,trimDb:t.trimDb,sendReverb:t.sendReverb,sendEcho:t.sendEcho,plugins:t.plugins,automation:t.automation,effects:t.effects,clips:trackClips(t).map((c,j)=>({id:c.id,offsetMs:c.offsetMs,volume:c.volume,pan:c.pan,pitchSemitones:c.pitchSemitones,effects:c.effects,audio:`audio/track-${i}-clip-${j}.wav`}))}))};
    zip.file('project.json',JSON.stringify(manifest,null,2));
    for(const [i,t] of p.tracks.entries())for(const [j,c] of trackClips(t).entries())zip.file(`audio/track-${i}-clip-${j}.wav`,await audioBufferToWavAsync(c.buffer));
    await downloadBlob(await zip.generateAsync({type:'blob'}),`${safeName(p.name)}.dfox`);
@@ -701,7 +719,7 @@ export function useStudio(){
  }
  const importProject=async(file:File)=>{
   try{
-   const zip=await JSZip.loadAsync(file);
+   const zip=await (await loadZip()).loadAsync(file);
    const m:ArchiveManifest=JSON.parse(await zip.file('project.json')!.async('text'));
    if(m.format!=='DFoxProject'||!Array.isArray(m.tracks))throw new Error('Not a DFox archive');
    const tracks:Track[]=[];
@@ -710,10 +728,9 @@ export function useStudio(){
     const clips:AudioClip[]=[];
     for(const c of clipDefs){const f=c.audio?zip.file(c.audio):null;if(!f)continue;const buffer=await engine.importAudio(await f.async('blob'));clips.push({id:c.id||uid(),buffer,offsetMs:Number(c.offsetMs)||0,volume:finiteNumber(c.volume)??1,pan:finiteNumber(c.pan)??0,pitchSemitones:Number(c.pitchSemitones)||0,effects:c.effects?{...defaultEffects(),...migrateEffects(c.effects)}:undefined})}
     if(!clips.length)continue;
-    tracks.push({id:t.id||uid(),name:String(t.name||`Track ${i+1}`),kind:t.kind==='beat'||t.kind==='choir'?t.kind:'vocal',color:t.color||TRACK_COLORS[i%TRACK_COLORS.length],buffer:clips[0].buffer,clips:Array.isArray(t.clips)?clips:undefined,volume:finiteNumber(t.volume)??1,pan:finiteNumber(t.pan)??0,muted:!!t.muted,solo:!!t.solo,pitchSemitones:t.pitchSemitones||0,voiceShift:typeof t.voiceShift==='number'?t.voiceShift:undefined,denoise:clampOpt(t.denoise,0,1),fxCards:Array.isArray(t.fxCards)?t.fxCards:undefined,offsetMs:clips[0].offsetMs,trimDb:clampOpt(t.trimDb,-24,12),sendReverb:clampOpt(t.sendReverb,0,100),sendEcho:clampOpt(t.sendEcho,0,100),plugins:cleanPlugins(t.plugins),automation:normalizeAutomation(t.automation),effects:{...defaultEffects(),...migrateEffects(t.effects)},createdAt:Date.now()});
+    tracks.push({id:t.id||uid(),name:String(t.name||`Track ${i+1}`),kind:t.kind==='beat'||t.kind==='choir'?t.kind:'vocal',color:t.color||TRACK_COLORS[i%TRACK_COLORS.length],buffer:clips[0].buffer,clips:Array.isArray(t.clips)?clips:undefined,volume:finiteNumber(t.volume)??1,pan:finiteNumber(t.pan)??0,muted:!!t.muted,solo:!!t.solo,pitchSemitones:t.pitchSemitones||0,voiceShift:typeof t.voiceShift==='number'?t.voiceShift:undefined,proTools:Array.isArray(t.proTools)?t.proTools.map(String):undefined,fxCards:Array.isArray(t.fxCards)?t.fxCards:undefined,offsetMs:clips[0].offsetMs,trimDb:clampOpt(t.trimDb,-24,12),sendReverb:clampOpt(t.sendReverb,0,100),sendEcho:clampOpt(t.sendEcho,0,100),plugins:cleanPlugins(t.plugins),automation:normalizeAutomation(t.automation),effects:{...defaultEffects(),...migrateEffects(t.effects)},createdAt:Date.now()});
    }
    const p:Project={id:uid(),name:String(m.name||'Imported project'),updated:Date.now(),tracks,savedSettings:Array.isArray(m.savedSettings)?m.savedSettings:[],musicalKey:m.musicalKey||'C',musicalScale:asScale(m.musicalScale),lyricsSheets:Array.isArray(m.lyricsSheets)?m.lyricsSheets:[],selectedLyricsSheetId:m.selectedLyricsSheetId,coverArt:typeof m.coverArt==='string'&&m.coverArt.length<4_200_000?m.coverArt:undefined};
-   clean.current=null;
    setProject(p);setSelected(tracks[0]?.id||null);setScreen('studio');notify('Project restored');
   }catch{notify('That DFox archive could not be restored')}
  };
@@ -779,21 +796,10 @@ export function useStudio(){
  const findClip=(trackId:string,clipId:string)=>{const t=tracksRef.current.find(x=>x.id===trackId);return t?trackClips(t).find(c=>c.id===clipId):undefined};
  const shiftClip=(trackId:string,clipId:string,deltaMs:number)=>{patchClip(trackId,clipId,c=>({...c,offsetMs:Math.max(-1000,Math.min(600000,c.offsetMs+deltaMs))}));notify(deltaMs===0?'Clip timing unchanged':`Clip shifted ${deltaMs>0?'later':'earlier'} by ${Math.abs(Math.round(deltaMs))} ms`)};
  const fadeClip=(trackId:string,clipId:string,fadeIn:number,fadeOut:number)=>{const c=findClip(trackId,clipId);if(!c)return;if(fadeIn<=0&&fadeOut<=0){notify('Set a fade length first');return}try{const b=fadeBuffer(engine.ctx,c.buffer,fadeIn,fadeOut);patchClip(trackId,clipId,x=>({...x,buffer:b}));notify('Fade applied to clip')}catch{notify('Could not apply the fade')}};
- const denoiseClip=async(trackId:string,clipId:string,strength=.65)=>{const c=findClip(trackId,clipId);if(!c)return;notify('Reducing background noise…');try{const b=await denoiseBuffer(engine.ctx,c.buffer,Math.max(.05,Math.min(1,strength)));patchClip(trackId,clipId,x=>x.buffer===c.buffer?{...x,buffer:b}:x);notify('Noise reduced on this clip')}catch{notify('Could not denoise this clip on this device')}};
- const autoCleanClip=async(trackId:string,clipId:string)=>{const c=findClip(trackId,clipId);if(!c)return;notify('Auto Clean is repairing and smoothing this clip…');try{let b=repairVoiceBuffer(engine.ctx,c.buffer).buffer;b=await denoiseBuffer(engine.ctx,b,.38);b=cleanVoiceBuffer(engine.ctx,b);b=limitBuffer(engine.ctx,b,.94);patchClip(trackId,clipId,x=>x.buffer===c.buffer?{...x,buffer:b,dry:x.dry??c.buffer}:x);notify('Auto Clean applied · distortion reduced, noise softened, notes smoothed')}catch{notify('Auto Clean could not process this clip on this device')}};
- /** Snaps every off-key note in the clip to the project key and scale. The original is kept (dry) for Undo and re-processing. */
- const autoKeyClip=async(trackId:string,clipId:string,strength=100)=>{
-  const c=findClip(trackId,clipId);if(!c)return;
-  const pct=Math.max(10,Math.min(100,strength));
-  notify(`Correcting off-key notes to ${musicalKey} ${musicalScale}…`);
-  try{
-   // Stronger than the track Tune card: full correction at 100%, fastest retune, then a click-free edge fade and a soft peak limiter.
-   const tuned=await autoTuneBuffer(engine.ctx,c.buffer,musicalKey.replace('♯','#'),musicalScale,pct,Math.max(4,retuneForStrength(pct)-8));
-   const b=limitBuffer(engine.ctx,fadeBuffer(engine.ctx,tuned,.004,.012),.9);
-   patchClip(trackId,clipId,x=>x.buffer===c.buffer?{...x,buffer:b,dry:x.dry??c.buffer}:x);
-   notify(`Off-key notes corrected to ${musicalKey} ${musicalScale} · ${pct}%`);
-  }catch{notify('Auto Key Correct could not process this clip on this device')}
- };
+ const denoiseClip=async(trackId:string,clipId:string,strength=.65)=>{const c=findClip(trackId,clipId);if(!c)return;notify('Reducing background noise…');try{const b=await denoiseBuffer(engine.ctx,c.buffer,Math.max(.05,Math.min(1,strength)));patchClip(trackId,clipId,x=>x.buffer===c.buffer?{...x,buffer:b}:x);markPro(trackId,'Denoise Voice');notify('Noise reduced on this clip')}catch{notify('Could not denoise this clip on this device')}};
+ const autoCleanClip=async(trackId:string,clipId:string)=>{const c=findClip(trackId,clipId);if(!c)return;notify('Auto Clean is repairing and smoothing this clip…');try{let b=repairVoiceBuffer(engine.ctx,c.buffer).buffer;b=await denoiseBuffer(engine.ctx,b,.38);b=await steadyVoiceBuffer(engine.ctx,b,85);b=cleanVoiceBuffer(engine.ctx,b);b=limitBuffer(engine.ctx,b,.94);patchClip(trackId,clipId,x=>x.buffer===c.buffer?{...x,buffer:b,dry:x.dry??c.buffer}:x);markPro(trackId,'Auto Clean');notify('Auto Clean applied · distortion reduced, noise softened, voice steadied')}catch{notify('Auto Clean could not process this clip on this device')}};
+ /** Pro: pulls every note of this clip to the project key and scale. The original is kept for Undo. */
+ const autoKeyClip=async(trackId:string,clipId:string)=>{const c=findClip(trackId,clipId);if(!c)return;notify(`Correcting this clip to ${musicalKey} ${musicalScale}…`);try{const b=await autoTuneBuffer(engine.ctx,c.buffer,musicalKey.replace('♯','#'),musicalScale,100,18);patchClip(trackId,clipId,x=>x.buffer===c.buffer?{...x,buffer:b,dry:x.dry??c.buffer}:x);markPro(trackId,'Auto Key Corrector');notify(`Clip corrected to ${musicalKey} ${musicalScale}`)}catch{notify('Auto Key Corrector could not process this clip on this device')}};
  // Removes the silence before the first word of a track's first clip and moves that clip to the start of the timeline.
  const bringToBeatStart=(trackId:string)=>{
   const t=tracksRef.current.find(x=>x.id===trackId);if(!t)return;
@@ -972,20 +978,19 @@ export function useStudio(){
  /** Bakes the track's tuning and voice shift into its clips. Takes the track as an argument, so a card can bake the new settings in the same tap. */
  const bakeTrack=async(src:Track,strength:number,retuneMs?:number)=>{
   if(!src||src.kind==='beat'){notify('Select a vocal track first');return}
-  const shift=src.voiceShift||0,den=src.denoise||0,run=++tuneRun.current;
+  const shift=src.voiceShift||0,run=++tuneRun.current;
   try{
    const processed:AudioClip[]=[];
    for(const c of trackClips(src)){
     const original=c.dry||c.unpolished||c.buffer;
     let buffer=original;
-    if(den>0)buffer=await denoiseBuffer(engine.ctx,buffer,Math.max(.05,Math.min(1,den)));
     if(strength>0)buffer=await autoTuneBuffer(engine.ctx,buffer,musicalKey.replace('♯','#'),musicalScale,strength,retuneMs??src.effects.pitch.retuneSpeedMs??55);
     if(shift)buffer=await pitchShiftBuffer(engine.ctx,buffer,shift);
     if(run!==tuneRun.current)return;
     processed.push({...c,buffer:c.polish?proPolishBuffer(engine.ctx,buffer,c.polish):buffer,dry:original,unpolished:c.polish?buffer:undefined});
    }
    updateTrack(src.id,t=>({...t,buffer:processed[0].buffer,clips:processed,offsetMs:processed[0].offsetMs}));
-   notify(strength<=0&&!shift&&!den?'Voice reset to the original':`Voice updated${den>0?` · Denoise ${Math.round(den*100)}%`:''}${strength>0?` · Auto Tune ${strength}%`:''}${shift?` · ${shift>0?'+':''}${Number(shift.toFixed(1))} st`:''}`);
+   notify(strength<=0&&!shift?'Auto Tune off':`Voice updated${strength>0?` · Auto Tune ${strength}%`:''}${shift?` · ${shift>0?'+':''}${shift} st`:''}`);
   }catch(e){if(run===tuneRun.current)notify(errorMessage(e,'Auto Tune could not process this recording'))}
  };
  const autoTune=async(strength=72,retuneMs?:number)=>{
@@ -1007,10 +1012,34 @@ export function useStudio(){
   }catch(e){notify('Harmony generation failed on this device. Try a shorter vocal take.')}
  };
 
-  const saveCurrentProject=async():Promise<boolean>=>{
-  if(!project){notify('Open a project first');return false}
-  try{await saveProjectLocal(project);clean.current={id:project.id,updated:project.updated};void clearSessionLocal().catch(()=>{});notify('Project saved to your library');return true}
-  catch{notify('Could not save this project on the device');return false}
+  // Library tabs: a successful export files the project under Finished, the studio Save button under Unfinished.
+ function markFinished(blob:Blob,ext:string){
+  const id=project?.id;
+  // Take the newest copy: the project may have been edited or closed while the file was encoding.
+  const latest=projectRef.current?.id===id?projectRef.current:projectsRef.current.find(x=>x.id===id);
+  if(!latest)return;
+  const next={...latest,finished:true,mix:{blob,ext},updated:Date.now()};
+  setProject(p=>p?.id===id?next:p);
+  setProjects(l=>l.map(x=>x.id===id?next:x));
+  saveProjectLocal(next).catch(()=>notify('Exported, but the app could not keep a copy for the Finished tab. Check free storage.'));
+ }
+ const downloadMix=async(p:Project)=>{
+  if(!p.mix){notify('No saved audio. Reopen it in the studio and export again.');return}
+  try{await downloadBlob(p.mix.blob,`${safeName(p.name)}.${p.mix.ext}`);notify('Song saved to your device')}
+  catch{notify('Download did not finish')}
+ };
+ const saveFromStudio=async()=>{
+  if(!project)return;
+  const next={...project,finished:false,updated:Date.now()};
+  setProject(next);
+  try{await saveProjectLocal(next);notify('Saved to Unfinished projects')}
+  catch{notify('Could not save this project on the device')}
+ };
+
+ const saveCurrentProject=async()=>{
+  if(!project){notify('Open a project first');return}
+  try{await saveProjectLocal(project);notify('Project saved to your library')}
+  catch{notify('Could not save this project on the device')}
  };
 
 // ---------- search ----------
@@ -1018,12 +1047,12 @@ export function useStudio(){
   ...(Object.keys(EFFECT_NAMES) as EffectKey[]).map(k=>({type:'Effect' as const,name:EFFECT_NAMES[k],detail:'Open effect controls',run:()=>{
    if(!project){notify('Create or open a project first');return}setScreen('fx');setEffectTab(k)}})),
   ...([['Project Library','library'],['Beat Library','beats'],['Settings','settings'],['Help & Tutorials','help']] as [string,Screen][]).map(([n,s])=>({type:'Page' as const,name:n,detail:'Open page',run:()=>setScreen(s)})),
-  ...Object.keys(LEGAL).map(n=>({type:'Page' as const,name:n,detail:'Legal',run:()=>showLegal(n)})),
+  ...Object.keys(LEGAL).map(n=>({type:'Page' as const,name:n,detail:n==='FAQs'?'Help':'Legal',run:()=>showLegal(n)})),
  ];
 
- return{renderProgress,cancelRender,engine,savingTake,user,authReady,authBusy,isPro,billing,signInGoogle,signOutGoogle,previewUrl,previewBlob,previewBuffer,haptics,toggleHaptics,exportBitDepth,setExportBitDepth,exportSampleRate,setExportSampleRate,exportFormat,setExportFormat,exportKbps,setExportKbps,exportBusy,previewBusy,masteringProfile,masteringProfiles:MASTERING_PROFILES,selectMasteringProfile,m4aOk,stemBusy,exportStems,premiumUsage,previewMix,exportMix,shareMix,saveCurrentProject,polishTrack,undoPolish,polishBusy,canShareFiles,discardPreview,projects,project,screen,setScreen,menu,setMenu,selected,setSelected,armedTrackId,setArmedTrackId,recording,playing,preparingCount,monitorOn,modal,setModal,toast,query,setQuery,effectTab,setEffectTab,
-  showEffects,setShowEffects,previewTrackId,showChoir,setShowChoir,showSearch,setShowSearch,showTuneSettings,setShowTuneSettings,musicalKey,musicalScale,setMusicalKey,setMusicalScale,loaded,fileRef,currentTrack,notify,run,showLegal,
-  newProject,openProject,goLibrary,renameProject,deleteProject,projectActions,saveTrackSettings,saveAllSettings,restoreTrackSettings,deleteSavedSettings,resetTrackSettings,resetAllTracks,
-  beatBusy,toggleRecord,addVoiceTrack,bakeTrack,addLayer,armTrack,togglePlay,playFromStart,autoBalance,toggleMonitor,ensureVoiceTrack,liveDb,setLiveDb,beginMixGesture,setTrackVolume,autoMixLevels,undo,redo,importFile,pickBeat,beatRef,exportProject,importProject,onFilePicked,setFx,updateTrack,updateProject,removeTrack,trackActions,previewTrack,mergeSelection,toggleMergeSelection,mergeSelectedTracks,trackClipboard,clipClipboard,copyClip,pasteClip,deleteClip,mergeClips,shiftClip,fadeClip,denoiseClip,autoCleanClip,autoKeyClip,pasteTrack,moveTrack,reorderTrack,applyPreset,addFxPreset,removeFxPreset,addEffect,removeEffects,setSubFx,addSubFx,removeSubFx,calibrateTiming,autoPolish,applyAudioEdit,splitTrack,moveClip,trimTrack,makeChoir,autoTune,searchItems};
+ return{legalDoc,showLegal,closeLegal,deleteLocalData,deleteAccountAndData,renderProgress,cancelRender,engine,savingTake,user,authReady,authBusy,isPro,billing,signInGoogle,signOutGoogle,previewUrl,previewBlob,previewBuffer,haptics,toggleHaptics,exportBitDepth,setExportBitDepth,exportSampleRate,setExportSampleRate,exportFormat,setExportFormat,exportKbps,setExportKbps,exportBusy,previewBusy,masteringProfile,masteringProfiles:MASTERING_PROFILES,selectMasteringProfile,m4aOk,stemBusy,exportStems,premiumUsage,previewMix,exportMix,shareMix,saveCurrentProject,polishTrack,undoPolish,polishBusy,canShareFiles,discardPreview,projects,project,screen,setScreen,menu,setMenu,selected,setSelected,armedTrackId,setArmedTrackId,recording,playing,preparingCount,monitorOn,modal,setModal,toast,query,setQuery,effectTab,setEffectTab,
+  showEffects,setShowEffects,previewTrackId,showChoir,setShowChoir,showSearch,setShowSearch,showTuneSettings,setShowTuneSettings,musicalKey,musicalScale,setMusicalKey,setMusicalScale,loaded,fileRef,currentTrack,notify,run,showLegal,autoKeyClip,paywall,setPaywall,
+  saveFromStudio,newProject,openProject,goLibrary,renameProject,deleteProject,projectActions,saveTrackSettings,saveAllSettings,restoreTrackSettings,deleteSavedSettings,resetTrackSettings,resetAllTracks,
+  toggleRecord,addVoiceTrack,bakeTrack,addLayer,armTrack,togglePlay,playFromStart,autoBalance,toggleMonitor,ensureVoiceTrack,liveDb,setLiveDb,beginMixGesture,setTrackVolume,autoMixLevels,undo,redo,importFile,pickBeat,beatRef,exportProject,importProject,onFilePicked,setFx,updateTrack,updateProject,removeTrack,trackActions,previewTrack,mergeSelection,toggleMergeSelection,mergeSelectedTracks,trackClipboard,clipClipboard,copyClip,pasteClip,deleteClip,mergeClips,shiftClip,fadeClip,denoiseClip,autoCleanClip,pasteTrack,moveTrack,reorderTrack,applyPreset,addFxPreset,removeFxPreset,addEffect,removeEffects,setSubFx,addSubFx,removeSubFx,calibrateTiming,autoPolish,applyAudioEdit,splitTrack,moveClip,trimTrack,makeChoir,autoTune,searchItems};
 }
 export type Studio=ReturnType<typeof useStudio>;
