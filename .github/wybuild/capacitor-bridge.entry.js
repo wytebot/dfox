@@ -22,6 +22,7 @@ import { Dialog } from '@capacitor/dialog';
 import { registerPlugin } from '@capacitor/core';
 const WyBuildContactsPlugin = registerPlugin('WyBuildContacts');
 const WyBuildDownloadsPlugin = registerPlugin('WyBuildDownloads');
+const WyBuildPermissionsPlugin = registerPlugin('WyBuildPermissions');
 
 const safe = async (fn) => { try { return await fn(); } catch (e) { return { ok: false, error: String(e?.message || e) }; } };
 const pendingNativeUrls = (window.__WYBUILD_PENDING_APP_URLS__ = window.__WYBUILD_PENDING_APP_URLS__ || []);
@@ -162,22 +163,9 @@ const native = {
   // Inspect/request only the permission tied to the feature the user just invoked.
   // Never request broad storage access or prompt for unrelated permissions at startup.
   permissions: {
-    check: async (feature) => safe(async () => {
-      const key = String(feature || '').toLowerCase();
-      if (key === 'camera' || key === 'photos') return Camera.checkPermissions();
-      if (key === 'location') return Geolocation.checkPermissions();
-      if (key === 'notifications') return LocalNotifications.checkPermissions();
-      if (key === 'push') return PushNotifications.checkPermissions();
-      throw new Error('Unsupported permission feature.');
-    }),
-    request: async (feature) => safe(async () => {
-      const key = String(feature || '').toLowerCase();
-      if (key === 'camera' || key === 'photos') return Camera.requestPermissions();
-      if (key === 'location') return Geolocation.requestPermissions();
-      if (key === 'notifications') return LocalNotifications.requestPermissions();
-      if (key === 'push') return PushNotifications.requestPermissions();
-      throw new Error('Unsupported permission feature.');
-    }),
+    check: async (feature) => safe(async () => WyBuildPermissionsPlugin.check({ feature: String(feature || '') })),
+    request: async (feature) => safe(async () => WyBuildPermissionsPlugin.request({ feature: String(feature || '') })),
+    openSettings: async () => safe(() => WyBuildPermissionsPlugin.openSettings()),
   },
   camera: {
     permissions: () => safe(() => Camera.requestPermissions()),
