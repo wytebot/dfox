@@ -1,0 +1,540 @@
+{
+ "config": {
+  "app": "DFox",
+  "developer": "REPLACE_WITH_DEVELOPER_LEGAL_NAME",
+  "email": "REPLACE_WITH_SUPPORT_EMAIL",
+  "website": "REPLACE_WITH_WEBSITE_URL",
+  "law": "REPLACE_WITH_GOVERNING_LAW (for example the Federal Republic of Nigeria)",
+  "updated": "2026-12-11",
+  "updatedLabel": "11 December 2026"
+ },
+ "docs": [
+  {
+   "id": "faq",
+   "title": "FAQs",
+   "summary": "Quick answers to common questions about recording, exporting and Pro.",
+   "sections": [
+    {
+     "h": "What is {app}?",
+     "p": [
+      "{app} is a vocal studio for your phone. Record vocals, add beats, polish your voice with effects, and export a finished mix, all on your device."
+     ]
+    },
+    {
+     "h": "Do I need internet to use it?",
+     "p": [
+      "No. Recording, effects and exports work offline. You only need a connection to sign in, verify Pro and open checkout."
+     ]
+    },
+    {
+     "h": "Where are my projects and recordings stored?",
+     "p": [
+      "On your device only. Keep some free space for recording and exports, and export a .dfox archive from time to time as a manual backup."
+     ]
+    },
+    {
+     "h": "How do I get the lowest delay while recording?",
+     "p": [
+      "Use wired headphones. Bluetooth and some Android devices add delay. Close other apps that use the microphone, and run Calibrate mic timing in Settings."
+     ]
+    },
+    {
+     "h": "Why do I hear feedback or echo when I record?",
+     "p": [
+      "Turn on input monitoring only with headphones. Without them your microphone picks up the speaker and loops."
+     ]
+    },
+    {
+     "h": "Can I bring my own beat?",
+     "p": [
+      "Yes. Import a licensed instrumental or backing track from your device. Please only use music you have the rights to."
+     ]
+    },
+    {
+     "h": "How do I export my song?",
+     "p": [
+      "Export renders the full session to a WAV file on your device. Muted tracks are left out, and if a track is soloed only the soloed tracks are included."
+     ]
+    },
+    {
+     "h": "How do I move a project to another device or back it up?",
+     "p": [
+      "Package the project into a .dfox archive. It holds every original audio track and your settings, and you can import it again later."
+     ]
+    },
+    {
+     "h": "What does DFox Pro unlock?",
+     "p": [
+      "You can try everything for free. Pro adds unlimited beats and voice layers (free is 1 beat + 1 voice), 4 extra effects in every FX category, and Auto Clean, Denoise Voice and Auto Key Corrector in the clip menu. Exporting or sharing a mix that uses Pro features needs Pro; a card shows exactly which ones and all plan prices."
+     ]
+    },
+    {
+     "h": "Does Pro renew automatically?",
+     "p": [
+      "No. Pro passes are one-time purchases (Daily, Weekly, Monthly or Yearly) and never renew on their own. Buying while Pro is active adds the new time to what you have left."
+     ]
+    },
+    {
+     "h": "I paid but Pro is not active. What now?",
+     "p": [
+      "Activation usually takes about a minute after payment. If it still has not appeared, email {email} with your account email, the time of payment and the transaction reference. See Subscriptions, Payments & Refunds for details."
+     ]
+    },
+    {
+     "h": "What happens to my projects when Pro ends?",
+     "p": [
+      "Nothing is deleted. Your projects and recordings stay on your device, and premium features simply lock until you buy Pro again."
+     ]
+    },
+    {
+     "h": "How do I delete my account and data?",
+     "p": [
+      "Open Data & Account Deletion in this menu. You can delete data on this device, or delete your account and the data we hold."
+     ]
+    },
+    {
+     "h": "How do I contact support?",
+     "p": [
+      "Email {email}. Including your account email and a short description of the problem helps us reply faster."
+     ]
+    }
+   ]
+  },
+  {
+   "id": "privacy",
+   "title": "Privacy Policy",
+   "summary": "What DFox collects, why, and your choices.",
+   "sections": [
+    {
+     "h": "Who we are",
+     "p": [
+      "{app} is a mobile and web vocal-production studio operated by {developer} (\"we\", \"us\"). This policy explains what information {app} handles, how it is used and what controls you have. Questions: {email}."
+     ]
+    },
+    {
+     "h": "The short version",
+     "p": [],
+     "ul": [
+      "Your recordings, beats and projects are created and stored on your device. We do not upload them to our servers.",
+      "The microphone is used only to record, monitor and calibrate. Audio is processed on your device.",
+      "Signing in with Google is optional. It is needed only to buy and verify DFox Pro.",
+      "We do not show ads, do not sell your personal information and do not share it for advertising."
+     ]
+    },
+    {
+     "h": "Information that stays on your device",
+     "p": [
+      "Projects, recordings, imported beats, lyrics, effect settings, exports and app preferences are saved in your device storage (browser database, local storage and, on Android, app storage and the files you choose to export). We cannot see them. Uninstalling the app or clearing its data removes them, so export an archive if you want a backup."
+     ]
+    },
+    {
+     "h": "Information we receive when you sign in",
+     "p": [
+      "If you choose \"Sign in with Google\", Google and Firebase Authentication give us your name, email address, profile photo link and a unique account ID. We use them to show who is signed in and to link a DFox Pro purchase to your account."
+     ]
+    },
+    {
+     "h": "Purchase and entitlement records",
+     "p": [
+      "When you buy DFox Pro our payment provider (Flutterwave) processes your payment. We receive the plan, amount, currency, transaction reference, status and time, and we store your account ID, plan and expiry date so Pro can be unlocked and checked. We do not receive or store your full card number or bank login details."
+     ]
+    },
+    {
+     "h": "Technical information",
+     "p": [
+      "Like any online service, the servers we and our providers operate (Firebase / Google Cloud, our billing server and payment provider) receive your IP address, device and browser type and request times when the app signs you in or checks Pro status. This is used for security, fraud prevention and to keep the service working."
+     ]
+    },
+    {
+     "h": "Microphone and audio permission",
+     "p": [
+      "{app} asks for microphone access only when you record, turn on Monitor or calibrate timing. You can refuse or withdraw it in your device settings; recording and monitoring will then be unavailable, but other features keep working. Audio is not sent to us or to any third party."
+     ]
+    },
+    {
+     "h": "How we use information",
+     "p": [],
+     "ul": [
+      "To provide the studio features you use and to remember your settings on your device.",
+      "To sign you in, verify DFox Pro and prevent misuse or fraudulent payments.",
+      "To respond to support requests and to meet legal, tax and accounting obligations.",
+      "To keep the service secure and fix technical problems."
+     ]
+    },
+    {
+     "h": "Legal bases",
+     "p": [
+      "Where the law requires a legal basis (for example in the EEA, UK or Nigeria) we rely on: performance of our contract with you (accounts and Pro), our legitimate interests in security and fraud prevention, compliance with legal obligations, and your consent (for example the microphone permission)."
+     ]
+    },
+    {
+     "h": "Sharing",
+     "p": [
+      "We share information only with service providers that help us run {app}, under their own terms and privacy commitments: Google / Firebase (sign-in and hosting) and Flutterwave (payments). We may disclose information if required by law, to protect rights and safety, or in a business transfer, in which case this policy continues to apply. We do not sell personal information and do not share it for cross-context behavioural advertising."
+     ]
+    },
+    {
+     "h": "International transfers",
+     "p": [
+      "Our providers operate globally, so information such as your account ID and email may be processed in countries other than yours. We rely on the safeguards offered by those providers and by applicable law."
+     ]
+    },
+    {
+     "h": "Retention",
+     "p": [
+      "Information on your device stays until you delete it. Account and purchase records are kept while your account exists and afterwards only as long as needed for legal, tax, accounting, dispute and fraud-prevention purposes, then deleted or anonymised."
+     ]
+    },
+    {
+     "h": "Your rights and choices",
+     "p": [
+      "Depending on where you live (including under the Nigeria Data Protection Act 2023, the GDPR / UK GDPR and the CCPA/CPRA) you may have the right to access, correct, delete, restrict or object to our handling of your personal information, to data portability, to withdraw consent and to complain to your data-protection authority. To use these rights, contact {email}, or delete your account and data yourself in the app under Menu > Legal & policies > Data & Account Deletion. We will not discriminate against you for exercising your rights."
+     ]
+    },
+    {
+     "h": "Children",
+     "p": [
+      "{app} is not directed to children under 13 (or the higher minimum age in your country) and we do not knowingly collect their personal information. If you believe a child has given us personal information, contact {email} and we will delete it."
+     ]
+    },
+    {
+     "h": "Security",
+     "p": [
+      "We use HTTPS, Firebase Authentication and server-side verification of purchases. No system is perfectly secure, so please protect your device and Google account."
+     ]
+    },
+    {
+     "h": "Changes to this policy",
+     "p": [
+      "We may update this policy. The date at the top shows the latest version, and we will give notice in the app for material changes."
+     ]
+    },
+    {
+     "h": "Contact",
+     "p": [
+      "{developer} · {email} · {website}"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "terms",
+   "title": "Terms of Service",
+   "summary": "The rules for using DFox.",
+   "sections": [
+    {
+     "h": "Agreement",
+     "p": [
+      "By installing or using {app} you agree to these Terms and to our Privacy Policy. If you do not agree, do not use the app. You must be at least 13 years old (or the minimum age in your country) and, if you are under the age of majority, have a parent or guardian's permission."
+     ]
+    },
+    {
+     "h": "The service",
+     "p": [
+      "{app} lets you record, import, edit, process and export audio on your device. Some features require DFox Pro. We may change, suspend or discontinue features, and we aim to give notice of material changes."
+     ]
+    },
+    {
+     "h": "Your content",
+     "p": [
+      "You keep ownership of everything you record, import and create (\"Your Content\"). We do not claim any rights in it. Because it stays on your device, we only need a licence to process it locally on your behalf, which you grant by using the app. You are responsible for backing it up."
+     ]
+    },
+    {
+     "h": "Your responsibilities",
+     "p": [
+      "You confirm that you own, or have the necessary licences and permissions for, all audio you record, import, process or export, including beats, samples, lyrics and other people's voices. You are responsible for the licence terms of any beat or sample, and for obtaining consent before recording or processing another person's voice."
+     ]
+    },
+    {
+     "h": "Acceptable use",
+     "p": [],
+     "ul": [
+      "Do not use {app} to infringe copyright, trademark or other rights.",
+      "Do not use it to impersonate a real person in a deceptive way, to commit fraud, harassment, hate speech or unlawful activity, or to create content that sexualises minors.",
+      "Do not reverse engineer, tamper with, bypass the Pro checks of or resell the app, except where the law allows it.",
+      "Do not interfere with our servers, probe for vulnerabilities without permission, or misuse accounts or payments."
+     ]
+    },
+    {
+     "h": "DFox Pro and payments",
+     "p": [
+      "Pro is optional paid access to premium features for the period you buy. Prices, billing and refunds are described in the Subscriptions, Payments & Refunds page, which forms part of these Terms."
+     ]
+    },
+    {
+     "h": "Accounts",
+     "p": [
+      "Sign-in is optional and uses your Google account. Keep your credentials secure. You can delete your account at any time (see Data & Account Deletion). We may suspend an account for fraud, chargeback abuse or breach of these Terms."
+     ]
+    },
+    {
+     "h": "Intellectual property",
+     "p": [
+      "{app}, its software, design, effects, presets, images and branding belong to {developer} or its licensors and are protected by law. You receive a personal, non-exclusive, non-transferable, revocable licence to use the app. Third-party software is covered by its own licences (see Open-source Licenses)."
+     ]
+    },
+    {
+     "h": "Feedback",
+     "p": [
+      "If you send us ideas or feedback we may use them without obligation to you."
+     ]
+    },
+    {
+     "h": "Disclaimers",
+     "p": [
+      "{app} is provided \"as is\" and \"as available\". Audio processing, pitch correction, noise reduction and effects are creative tools and results can vary by recording and device. We do not guarantee that the app is error-free, uninterrupted or fit for a particular purpose, or that recordings will never be lost. Save and export important work often. Nothing here limits rights you cannot waive under consumer law."
+     ]
+    },
+    {
+     "h": "Limitation of liability",
+     "p": [
+      "To the maximum extent permitted by law, {developer} is not liable for indirect, incidental, special or consequential damages, loss of data, profits or goodwill, and our total liability for any claim is limited to the amount you paid for Pro in the 12 months before the claim (or USD 10 if you paid nothing). This does not exclude liability that cannot be excluded by law, including for death or personal injury caused by negligence or for fraud."
+     ]
+    },
+    {
+     "h": "Indemnity",
+     "p": [
+      "You will defend and compensate us against claims arising from Your Content or your breach of these Terms, to the extent allowed by law."
+     ]
+    },
+    {
+     "h": "Termination",
+     "p": [
+      "You may stop using {app} at any time by uninstalling it. We may suspend or end your access if you breach these Terms. Sections that by nature should survive (ownership, disclaimers, liability, governing law) will survive."
+     ]
+    },
+    {
+     "h": "Changes",
+     "p": [
+      "We may update these Terms. If a change is material we will notify you in the app. Continued use after the effective date means you accept the updated Terms."
+     ]
+    },
+    {
+     "h": "Governing law and disputes",
+     "p": [
+      "These Terms are governed by the laws of {law}, without regard to conflict-of-law rules. Courts of that place have jurisdiction, except that consumers keep any mandatory right to bring a claim in their country of residence. Please contact {email} first so we can try to resolve any issue informally."
+     ]
+    },
+    {
+     "h": "Contact",
+     "p": [
+      "{developer} · {email} · {website}"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "subscriptions",
+   "title": "Subscriptions, Payments & Refunds",
+   "summary": "Pricing, how Pro works and how to get a refund.",
+   "sections": [
+    {
+     "h": "What you are buying",
+     "p": [
+      "DFox Pro unlocks premium features for a fixed period: Daily (24 hours), Weekly (7 days), Monthly (30 days) or Yearly (365 days). Prices are shown in US dollars with the equivalent in Nigerian naira at the rate shown in the app, and the amount charged matches what the app shows before you pay."
+     ]
+    },
+    {
+     "h": "No automatic renewal",
+     "p": [
+      "Pro passes are one-time purchases. They do not renew automatically and we will not charge you again unless you buy again. Buying while Pro is active adds the new period to your remaining time."
+     ]
+    },
+    {
+     "h": "How payment works",
+     "p": [
+      "Payments are processed by our payment provider, Flutterwave, on its secure checkout page. {app} never sees your full card or bank details. After a successful payment our server verifies the transaction with the provider and activates Pro on your account, usually within a minute. Pro is tied to your Google sign-in and ends automatically when the period runs out."
+     ]
+    },
+    {
+     "h": "Access and expiry",
+     "p": [
+      "When Pro expires, premium features lock again. Your projects and recordings stay on your device and remain available with the free features."
+     ]
+    },
+    {
+     "h": "Refunds",
+     "p": [
+      "Digital access starts as soon as it is activated, so purchases are generally non-refundable once Pro is active. We will refund or fix the following within 14 days of purchase when you contact {email} with your transaction reference: a duplicate or incorrect charge; a payment taken but Pro not activated; a technical fault we cannot fix that stops you using the Pro features you paid for. Nothing in this policy limits refund rights that the law gives you as a consumer."
+     ]
+    },
+    {
+     "h": "Chargebacks",
+     "p": [
+      "If something is wrong, please contact us first; we resolve genuine problems quickly. Abusive chargebacks may lead to account suspension."
+     ]
+    },
+    {
+     "h": "Taxes and price changes",
+     "p": [
+      "Displayed prices include any taxes we are required to collect, where applicable. We may change prices for future purchases, never for a period you have already paid for. The naira amount follows the exchange rate shown at checkout."
+     ]
+    },
+    {
+     "h": "Help",
+     "p": [
+      "Email {email} with your account email, the time of payment and the transaction reference."
+     ]
+    }
+   ]
+  },
+  {
+   "id": "deletion",
+   "title": "Data & Account Deletion",
+   "summary": "Delete your account and the data DFox holds.",
+   "sections": [
+    {
+     "h": "Delete inside the app",
+     "p": [
+      "Open Menu > Legal & policies > Data & Account Deletion and choose:"
+     ],
+     "ul": [
+      "Delete data on this device: removes every project, recording, setting and cached Pro status stored by {app} on this device. This cannot be undone.",
+      "Delete my account and data: permanently deletes your DFox sign-in (Firebase account) and asks our server to erase your Pro entitlement record, and also clears the data on this device."
+     ]
+    },
+    {
+     "h": "Delete without the app",
+     "p": [
+      "You can also email {email} from the address linked to your account with the subject \"Delete my DFox account\". We verify the request and complete it within 30 days (normally much sooner), and confirm by email."
+     ]
+    },
+    {
+     "h": "What is deleted",
+     "p": [],
+     "ul": [
+      "Your account profile data (name, email, profile link, account ID) held by Firebase Authentication.",
+      "Your Pro entitlement and plan data linked to your account ID.",
+      "All projects and recordings on the device you use to delete. Data on other devices must be removed on that device (Settings > Apps > {app} > Storage > Clear data, or uninstall)."
+     ]
+    },
+    {
+     "h": "What we may keep",
+     "p": [
+      "Payment and tax records (transaction reference, amount, date) are kept for as long as financial, tax and anti-fraud laws require, and are then deleted. These records are no longer linked to your profile where possible."
+     ]
+    },
+    {
+     "h": "Before you delete",
+     "p": [
+      "Export any project you want to keep (project archive or mix). Deleted data cannot be recovered. Unused or expired Pro time is not refunded when you delete your account, except where required by law."
+     ]
+    }
+   ]
+  },
+  {
+   "id": "permissions",
+   "title": "Permissions & Data Safety",
+   "summary": "What {app} asks for and what leaves your device.",
+   "sections": [
+    {
+     "h": "Permissions",
+     "p": [],
+     "ul": [
+      "Microphone (RECORD_AUDIO): record vocals, live monitoring and timing calibration. Asked when you first use these features.",
+      "Audio settings (MODIFY_AUDIO_SETTINGS): choose the best input/output route and low-latency mode.",
+      "Network and network state (INTERNET): sign in, verify Pro and open checkout. Studio features work offline.",
+      "Files: {app} needs no broad storage permission. Importing a beat or exporting a file uses the system file picker or share sheet that you open, and the app does not read your other files or photos.",
+      "Vibration: optional haptic feedback, which you can turn off in Settings."
+     ]
+    },
+    {
+     "h": "Data safety summary",
+     "p": [],
+     "ul": [
+      "Audio recordings: processed and stored on your device only; not collected or shared.",
+      "Personal info (name, email, user ID): collected only if you sign in with Google, for account management and Pro; not sold; not used for ads.",
+      "Financial info: payments are handled by Flutterwave; we keep a transaction reference, amount and plan, not card details.",
+      "Device and diagnostic data: standard technical data handled by our providers for security.",
+      "Data in transit is encrypted (HTTPS). You can request deletion in the app or by email."
+     ]
+    },
+    {
+     "h": "What we do not do",
+     "p": [],
+     "ul": [
+      "No advertising SDKs, no data sales, no tracking across other apps or sites.",
+      "No access to contacts, location, camera, SMS or call logs."
+     ]
+    }
+   ]
+  },
+  {
+   "id": "content",
+   "title": "Copyright & Content Policy",
+   "summary": "Respecting creators, and how to report a problem.",
+   "sections": [
+    {
+     "h": "Respect other creators",
+     "p": [
+      "You may only use music, beats, samples and vocals that you created or are licensed to use. The beats and sample packs you import are your responsibility. Publishing a track that includes unlicensed material can lead to takedowns or legal claims from the owner."
+     ]
+    },
+    {
+     "h": "Voices and likeness",
+     "p": [
+      "Do not use pitch, harmony or voice effects to imitate a real person without their permission or to mislead others. Get consent before recording or processing another person's voice."
+     ]
+    },
+    {
+     "h": "Reporting infringement",
+     "p": [
+      "{app} does not host or publish your content, so we cannot remove material you share on other services. If you believe app content (for example a bundled image or preset) infringes your rights, email {email} with: your contact details; a description of the work; where it appears; a statement that you have a good-faith belief the use is not authorised; and a statement that the information is accurate and that you are the owner or authorised to act. We review notices promptly and may remove material and end access for repeat infringers."
+     ]
+    },
+    {
+     "h": "Prohibited content",
+     "p": [
+      "Content that is illegal, sexually exploits minors, incites violence or hate, or violates privacy is not allowed. Where {app} offers any sharing, we may remove such content and suspend the account involved."
+     ]
+    },
+    {
+     "h": "Contact",
+     "p": [
+      "{email}"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "licenses",
+   "title": "Open-source Licenses & Notices",
+   "summary": "Third-party software that makes DFox possible.",
+   "sections": [
+    {
+     "h": "Notices",
+     "p": [
+      "{app} is built with open-source and third-party software. We are grateful to the authors. Each component remains under its own licence, and nothing in these Terms changes your rights under them."
+     ]
+    },
+    {
+     "h": "Components",
+     "p": [],
+     "ul": [
+      "React and React DOM (MIT)",
+      "Capacitor core, Android, App, Filesystem, Haptics, Share and Status Bar (MIT)",
+      "Firebase JavaScript SDK (Apache-2.0) and Capacitor Firebase Authentication (Apache-2.0)",
+      "JSZip (MIT or GPL-3.0, used under MIT)",
+      "Meyda audio analysis (MIT)",
+      "Lucide icons (ISC)",
+      "LAME MP3 encoder via @breezystack/lamejs (LGPL; the encoder is loaded as a separate, replaceable module)",
+      "Vite build tooling (MIT)"
+     ]
+    },
+    {
+     "h": "Bundled media",
+     "p": [
+      "Images and sounds bundled with {app} are owned by {developer} or used under licence. Beats and samples you import remain subject to the licences from their owners."
+     ]
+    },
+    {
+     "h": "Full texts",
+     "p": [
+      "The complete licence texts and copyright notices are available on request at {email} and are included in the source distribution of each component."
+     ]
+    }
+   ]
+  }
+ ]
+}
