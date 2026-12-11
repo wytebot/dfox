@@ -4,6 +4,7 @@ import type {Studio} from '../useStudio';
 import {IconButton,useEscape} from './ui';
 import type {Screen} from '../lib';
 import {priceSummary,remainingLabel} from '../billing';
+import {LegalMenu} from './Legal';
 
 export function SideMenu({s}:{s:Studio}){
  const close=()=>s.setMenu(false);
@@ -14,7 +15,7 @@ export function SideMenu({s}:{s:Studio}){
    <div className="menu-head"><div className="brand-mark"><AudioWaveform/></div><b>DFox</b><IconButton label="Close menu" onClick={close}><X/></IconButton></div>
    {items.map(([id,name,Icon])=><button type="button" className="menu-item" key={id} onClick={()=>{s.setScreen(id);close()}}><Icon size={19}/><span>{name}</span><ChevronRight size={16}/></button>)}
    <div className="menu-divider"/>
-   {['Privacy Policy','Terms of Service','Licenses & Copyright'].map(n=><button type="button" className="menu-item quiet" key={n} onClick={()=>{close();s.showLegal(n)}}><span>{n}</span></button>)}
+   <LegalMenu s={s} onNavigate={close}/>
    <div className="menu-spacer"/>
    <div className="menu-account">
     {s.user&&<div className="menu-user"><b>{s.user.displayName||'Signed in'}</b><span>{s.user.email}</span></div>}

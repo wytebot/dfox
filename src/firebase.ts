@@ -1,5 +1,5 @@
 import { initializeApp, getApp, getApps } from 'firebase/app';
-import { getAuth, GoogleAuthProvider, signInWithRedirect, getRedirectResult, signInWithCredential, onAuthStateChanged, signOut, type User } from 'firebase/auth';
+import { getAuth, GoogleAuthProvider, signInWithRedirect, getRedirectResult, signInWithCredential, onAuthStateChanged, signOut, deleteUser, reauthenticateWithCredential, reauthenticateWithPopup, type User } from 'firebase/auth';
 import { Capacitor } from '@capacitor/core';
 import { FirebaseAuthentication } from '@capacitor-firebase/authentication';
 
@@ -33,16 +33,30 @@ export function isSignInCancelled(e: unknown){
  */
 export async function googleSignIn(): Promise<'native' | 'redirect'> {
   if (Capacitor.isNativePlatform()) {
-    const result = await FirebaseAuthentication.signInWithGoogle({ useCredentialManager: true, skipNativeAuth: true });
-    const idToken = result.credential?.idToken;
-    if (!idToken) throw new Error('Google did not return an ID token. Check the Android OAuth client, SHA-1/SHA-256 fingerprints and google-services.json.');
-    await signInWithCredential(auth, GoogleAuthProvider.credential(idToken, result.credential?.accessToken ?? undefined));
+    await signInWithCredential(auth, await nativeGoogleCredential());
     return 'native';
   }
   const provider = new GoogleAuthProvider();
   provider.setCustomParameters({ prompt: 'select_account' });
   await signInWithRedirect(auth, provider);
   return 'redirect';
+}
+
+/** Native Google picker. Setup mistakes (missing google.json, unregistered SHA-1, no web client) get one readable message. */
+async function nativeGoogleCredential() {
+  try {
+    const result = await FirebaseAuthentication.signInWithGoogle({ useCredentialManager: true, skipNativeAuth: true });
+    const idToken = result.credential?.idToken;
+    if (!idToken) throw new Error('NO_ID_TOKEN');
+    return GoogleAuthProvider.credential(idToken, result.credential?.accessToken ?? undefined);
+  } catch (e) {
+    if (isSignInCancelled(e)) throw e;
+    const msg = typeof e === 'object' && e !== null && 'message' in e ? String((e as { message?: unknown }).message) : String(e);
+    if (/NO_ID_TOKEN|developer_error|\b10:|default_web_client_id|google-services|google\.json|no credential|12500|configuration/i.test(msg)) {
+      throw new Error('Google sign-in is not set up in this build. Put the Firebase Android config (google.json) in the project root, register this build\'s SHA-1/SHA-256 fingerprints for com.dfox.studio in Firebase, then rebuild the app.');
+    }
+    throw e;
+  }
 }
 
 /** Call once on page load in the browser: completes a pending Google redirect. Resolves null when there is none. */
@@ -54,4 +68,35 @@ export async function completeRedirectSignIn(): Promise<User | null> {
 export async function googleSignOut(){
   if (Capacitor.isNativePlatform()) await FirebaseAuthentication.signOut();
   await signOut(auth);
+}
+
+/**
+ * Permanently deletes the signed-in account (Google Play account-deletion requirement).
+ * 1. Asks the billing server to erase the entitlement record (POST /api/account/delete, see BILLING-SERVER.md).
+ *    A server that has not deployed the endpoint (404/405) is tolerated; any other failure stops here so nothing is orphaned.
+ * 2. Deletes the Firebase user. Firebase wants a recent sign-in, so the Google sign-in is repeated once if needed.
+ */
+export async function deleteCurrentAccount(): Promise<void> {
+  const user = auth.currentUser;
+  if (!user) throw new Error('You are not signed in.');
+  let res: Response;
+  try {
+    res = await fetch('/api/account/delete', { method: 'POST', headers: { Authorization: `Bearer ${await user.getIdToken(true)}` }, cache: 'no-store' });
+  } catch {
+    throw new Error('Could not reach the server to erase your records. Check your connection and try again.');
+  }
+  if (!res.ok && res.status !== 404 && res.status !== 405) throw new Error('The server could not erase your records right now. Please try again in a few minutes, or email support.');
+  try {
+    await deleteUser(user);
+  } catch (e) {
+    const code = typeof e === 'object' && e !== null && 'code' in e ? String((e as { code?: unknown }).code) : '';
+    if (code !== 'auth/requires-recent-login') throw e;
+    if (Capacitor.isNativePlatform()) {
+      await reauthenticateWithCredential(user, await nativeGoogleCredential());
+    } else {
+      await reauthenticateWithPopup(user, new GoogleAuthProvider());
+    }
+    await deleteUser(user);
+  }
+  if (Capacitor.isNativePlatform()) { try { await FirebaseAuthentication.signOut(); } catch { /* already signed out */ } }
 }

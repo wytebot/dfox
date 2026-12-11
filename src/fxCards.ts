@@ -6,9 +6,15 @@ export type FxCard={
  id:string;
  name:string;
  desc:string;
- kind:'tune'|'shift'|'denoise'|'effect'|'volume';
+ kind:'tune'|'shift'|'effect'|'pan';
+ /** Pro-only card: free users see it with a crown and are sent to the Pro screen. */
+ pro?:boolean;
  strength:number;
- /** shift: semitones at 100%. volume: the track's level before the slider was used. */
+ /** pan: manual position -100 (left)..100 (right), automatic sweep on/off, sweep speed 1..10. */
+ pos?:number;
+ auto?:boolean;
+ speed?:number;
+ /** shift: semitones at 100%. */
  base?:number;
  /** effect: wet/dry mix at 100% strength (reverb keeps the dry voice, so this is below 100). */
  mix?:number;
@@ -17,12 +23,15 @@ export type FxCard={
  presets?:Partial<Record<EffectKey,string>>;
 };
 
+/** Left-right cycles per second for speed steps 1..10. */
+export const PAN_SPEEDS=[.1,.2,.3,.45,.65,.9,1.3,1.8,2.5,3.5];
+export const panRateHz=(speed:number)=>PAN_SPEEDS[Math.max(1,Math.min(PAN_SPEEDS.length,Math.round(speed)))-1];
+
+// Merged layers carry their own pan, which would override the track's: clear it so the card controls the whole track.
+const unpinClips=(t:Track)=>t.clips?.map(c=>({...c,pan:undefined}));
+
 export type CardChange={over:Partial<Track>;bake?:{strength:number;retune?:number}};
 
-/** Heavy response curve: a small slider move already gives a big change (10% -> 28%, 25% -> 47%, 50% -> 68%). */
-export const heavy=(strength:number)=>Math.pow(Math.max(0,Math.min(100,strength))/100,.55);
-/** Volume slider: 0% leaves the level alone, 10% adds ~4.5 dB, 25% ~9 dB, 50% ~12 dB, 100% +18 dB. */
-export const volumeBoostDb=(strength:number)=>18*Math.pow(Math.max(0,Math.min(100,strength))/100,.6);
 const manual=(t:Track,keys:EffectKey[])=>[...new Set([...(t.manualFx??[]),...keys])];
 const replaceCard=(list:FxCard[]|undefined,card:FxCard)=>{
  const cards=list||[];
@@ -33,27 +42,24 @@ const replaceCard=(list:FxCard[]|undefined,card:FxCard)=>{
 /** Adds a card, or changes its strength. Tune and shift cards re-bake the take; effect cards change the live chain only. */
 export function cardChange(t:Track,card:FxCard):CardChange{
  if(card.kind==='tune'){
-  // The slider shows what the user chose; the take is tuned with the heavy curve, so a small move already snaps notes.
-  const eff=card.strength>0?Math.round(100*heavy(card.strength)):0,retune=retuneForStrength(eff);
-  const effects={...t.effects,pitch:{...t.effects.pitch,enabled:card.strength>0,strength:eff,retuneSpeedMs:retune}};
-  return {over:{effects,manualFx:manual(t,['pitch']),fxCards:replaceCard(t.fxCards,card)},bake:{strength:eff,retune}};
+  const retune=retuneForStrength(card.strength);
+  const effects={...t.effects,pitch:{...t.effects.pitch,enabled:card.strength>0,strength:card.strength,retuneSpeedMs:retune}};
+  return {over:{effects,manualFx:manual(t,['pitch']),fxCards:replaceCard(t.fxCards,card)},bake:{strength:card.strength,retune}};
  }
  if(card.kind==='shift'){
-  const semis=(card.base??0)*card.strength/100,p=t.effects.pitch;
+  /* The slider is eased so even a low setting is clearly audible (50% gives about 60% of the full shift). */const semis=(card.base??0)*Math.pow(Math.max(0,Math.min(100,card.strength))/100,.75),p=t.effects.pitch;
   return {over:{voiceShift:semis,fxCards:replaceCard(t.fxCards,card)},bake:{strength:p.enabled?(p.strength??0):0,retune:p.retuneSpeedMs}};
  }
- if(card.kind==='denoise'){
-  const d=card.strength/100,p=t.effects.pitch;
-  return {over:{denoise:d>0?Math.max(.05,d):0,fxCards:replaceCard(t.fxCards,card)},bake:{strength:p.enabled?(p.strength??0):0,retune:p.retuneSpeedMs}};
- }
- if(card.kind==='volume'){
-  const base=(t.fxCards||[]).find(c=>c.id===card.id)?.base??t.volume,db=volumeBoostDb(card.strength);
-  return {over:{volume:Math.min(16,base*Math.pow(10,db/20)),fxCards:replaceCard(t.fxCards,{...card,base})}};
+ if(card.kind==='pan'){
+  const auto=!!card.auto;
+  const autopan={...t.effects.autopan,enabled:auto,amount:100,mix:100,preset:'Smooth sweep',rateHz:panRateHz(card.speed??4)};
+  // While Auto pan sweeps, the voice sits in the middle; the manual position is remembered for when it is switched off.
+  return {over:{pan:auto?0:(card.pos??0)/100,clips:unpinClips(t),effects:{...t.effects,autopan},fxBase:t.fxBase?{...t.fxBase,autopan}:undefined,manualFx:manual(t,['autopan']),fxCards:replaceCard(t.fxCards,card)}};
  }
  const keys=Object.keys(card.levels||{}) as EffectKey[];
  let eff=t.effects;
- for(const k of keys)eff={...eff,[k]:{...eff[k],enabled:card.strength>0,mix:(card.mix??100)*(k==='reverb'?card.strength/100:heavy(card.strength)),// A reverb keeps its room size: Strength only sets how much of it is heard, so each space stays at its own distance.
-   amount:(card.levels?.[k]??50)*(k==='reverb'?1:heavy(card.strength)),preset:card.presets?.[k]??eff[k].preset}};
+ for(const k of keys)eff={...eff,[k]:{...eff[k],enabled:card.strength>0,mix:(card.mix??100)*card.strength/100,// A reverb keeps its room size: Strength only sets how much of it is heard, so each space stays at its own distance.
+   amount:(card.levels?.[k]??50)*(k==='reverb'?1:card.strength/100),preset:card.presets?.[k]??eff[k].preset}};
  return {over:{effects:eff,manualFx:manual(t,keys),fxCards:replaceCard(t.fxCards,card)}};
 }
 
@@ -68,13 +74,9 @@ export function cardRemove(t:Track,card:FxCard):CardChange{
   const p=t.effects.pitch;
   return {over:{voiceShift:0,fxCards:cards},bake:{strength:p.enabled?(p.strength??0):0,retune:p.retuneSpeedMs}};
  }
- if(card.kind==='denoise'){
-  const p=t.effects.pitch;
-  return {over:{denoise:0,fxCards:cards},bake:{strength:p.enabled?(p.strength??0):0,retune:p.retuneSpeedMs}};
- }
- if(card.kind==='volume'){
-  const base=(t.fxCards||[]).find(c=>c.id===card.id)?.base??t.volume;
-  return {over:{volume:base,fxCards:cards}};
+ if(card.kind==='pan'){
+  const autopan={...t.effects.autopan,enabled:false};
+  return {over:{pan:0,clips:unpinClips(t),effects:{...t.effects,autopan},fxBase:t.fxBase?{...t.fxBase,autopan}:undefined,fxCards:cards}};
  }
  let eff=t.effects;
  for(const k of Object.keys(card.levels||{}) as EffectKey[])eff={...eff,[k]:{...eff[k],enabled:false}};

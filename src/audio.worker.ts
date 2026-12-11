@@ -1,4 +1,4 @@
-type Payload={jobId?:number;type:'harmony'|'autotune'|'wav'|'shift';semitones?:number;channels:ArrayBuffer[];sampleRate:number;voices?:Array<[string,number,number,number]>;key?:string;scale?:string;strength?:number;retuneSpeedMs?:number;bitDepth?:16|24|32};
+type Payload={jobId?:number;type:'harmony'|'autotune'|'wav'|'shift'|'steady';semitones?:number;channels:ArrayBuffer[];sampleRate:number;voices?:Array<[string,number,number,number]>;key?:string;scale?:string;strength?:number;retuneSpeedMs?:number;bitDepth?:16|24|32};
 const semitones:Record<string,number>={C:0,'C#':1,Db:1,D:2,'D#':3,Eb:3,E:4,F:5,'F#':6,Gb:6,G:7,'G#':8,Ab:8,A:9,'A#':10,Bb:10,B:11};
 const scaleSteps:Record<string,number[]>={Major:[0,2,4,5,7,9,11],Minor:[0,2,3,5,7,8,10],'Harmonic Minor':[0,2,3,5,7,8,11],'Pentatonic Major':[0,2,4,7,9],'Pentatonic Minor':[0,3,5,7,10]};
 function pitchShift(input:Float32Array,semitones:number){
@@ -83,7 +83,7 @@ function psolaTune(channels:Float32Array[],sr:number,sourceF0:number[],targetF0:
  }
  if(marks.length<3)return channels.map(c=>new Float32Array(c));
  const out=channels.map(()=>new Float32Array(n)),weights=new Float32Array(n);let t=marks[0],markIndex=0,guard=0,wasUnvoiced=true;
- while(t<n&&guard++<n){const pos=Math.max(0,t/hop),fi=Math.min(sourceF0.length-1,Math.floor(pos)),fj=Math.min(sourceF0.length-1,fi+1),fr=pos-fi,lerpF=(a:number[])=>a[fi]&&a[fj]?a[fi]+(a[fj]-a[fi])*fr:a[fi],srcHz=lerpF(sourceF0),dstHz=lerpF(targetF0),conf=confidence[fi];
+ while(t<n&&guard++<n){const fi=Math.min(sourceF0.length-1,Math.max(0,Math.floor(t/hop))),srcHz=sourceF0[fi],dstHz=targetF0[fi],conf=confidence[fi];
   if(!srcHz||!dstHz||conf<VOICED_CONF){wasUnvoiced=true;t+=Math.max(1,Math.floor(sr*.006));continue}
   while(markIndex+1<marks.length&&Math.abs(marks[markIndex+1]-t)<=Math.abs(marks[markIndex]-t))markIndex++;
   // Unvoiced -> voiced: start the first grain exactly on a pitch mark so the onset is not placed at an arbitrary phase.
@@ -96,9 +96,9 @@ function psolaTune(channels:Float32Array[],sr:number,sourceF0:number[],targetF0:
  return channels.map((src,ch)=>{const dst=out[ch];for(let i=0;i<n;i++){if(weights[i]>.0001){const processed=dst[i]/weights[i];const wet=Math.min(1,weights[i])*.98;dst[i]=src[i]*(1-wet)+processed*wet}else dst[i]=src[i]}return dst});
 }
 /** One voiced/unvoiced gate for analysis AND resynthesis. Using two different values made corrected and raw audio switch on and off, which stuttered. */
-const VOICED_CONF=.26;
-/** Share of the note error that is corrected. Heavy by design: 30% strength already corrects ~88% of each note's error, 50% about 98%. */
-function correctionAmount(strength:number){return 1-Math.pow(1-Math.max(0,Math.min(100,strength))/100,6)}
+const VOICED_CONF=.30;
+/** Share of the note error that is corrected. Heavy by design: 85% strength already snaps almost every note to the key. */
+function correctionAmount(strength:number){return 1-Math.pow(1-Math.max(0,Math.min(100,strength))/100,4)}
 function autoTune(channels:Float32Array[],sr:number,key:string,scale:string,strength:number,retuneSpeedMs=55){
  const tonic=semitones[key]??0,steps=scaleSteps[scale]||scaleSteps.Major,mono=new Float32Array(channels[0].length);
  for(const channel of channels)for(let i=0;i<mono.length;i++)mono[i]+=channel[i]/channels.length;
@@ -124,6 +124,75 @@ function autoTune(channels:Float32Array[],sr:number,key:string,scale:string,stre
  for(let i=0;i<target.length;i++)if(valid[i])target[i]=stable[i]*Math.pow(2,((fwd[i]+bwd[i])/2)/1200);
  return psolaTune(channels,sr,stable,target,confidence,hop);
 }
+
+/**
+ * Voice steadiness (used by Auto Clean). Unlike Auto Tune it never snaps to a key: it only removes the SHAKE.
+ *  1. Pitch: each voiced run is split into notes at real note changes (> ~0.6 semitone jump). Inside a note the pitch contour is
+ *     averaged over ~130 ms, which flattens wobble, jitter and fast tremor-vibrato but keeps the note, its slides between
+ *     notes and its slow expression. Each frame's correction is capped at 80 cents, so a wrong detection can never wreck a note.
+ *  2. Level: a fast loudness wobble (unsteady breath / tremolo) is pulled toward the slow loudness curve, only where the
+ *     voice is clearly above the noise floor, so background noise is never boosted.
+ * `amount` 0..100 scales both. Silence, breaths and consonants (unvoiced frames) pass through untouched.
+ */
+function steadyVoice(channels:Float32Array[],sr:number,amount:number){
+ const k=Math.max(0,Math.min(100,amount))/100,n=channels[0].length,mono=new Float32Array(n);
+ for(const c of channels)for(let i=0;i<n;i++)mono[i]+=c[i]/channels.length;
+ const windowSize=Math.min(4096,Math.max(2048,Math.round(sr*.085))),hop=Math.max(256,Math.round(sr*.012));
+ const f0:number[]=[],conf:number[]=[];
+ for(let start=0;start<n;start+=hop){const center=Math.max(0,Math.min(n-windowSize,start-Math.floor((windowSize-hop)/2)));const r=estimatePitch(mono,sr,center,Math.min(windowSize,n-center));f0.push(r.hz);conf.push(r.confidence)}
+ const stable=f0.map((f,i)=>{if(!f||conf[i]<VOICED_CONF)return 0;const local=f0.slice(Math.max(0,i-2),Math.min(f0.length,i+3)).filter(Boolean);if(local.length<2)return f;const med=median(local);return Math.abs(12*Math.log2(f/med))>5?med:f});
+ const m=stable.length,st=new Float32Array(m);                       // contour in semitones (0 = unvoiced)
+ for(let i=0;i<m;i++)st[i]=stable[i]?12*Math.log2(stable[i]/440):0;
+ const half=Math.max(2,Math.round(.065/(hop/sr))),slowHalf=Math.max(2,Math.round(.065/(hop/sr)));
+ const target=stable.slice(),cents=new Float32Array(m),valid=new Uint8Array(m);
+ let i=0;
+ while(i<m){
+  if(!stable[i]){i++;continue}
+  let j=i;while(j<m&&stable[j])j++;                                 // voiced run [i,j)
+  // split the run into notes: a frame starts a new note when it sits > 0.6 st from the running mean of the current note for 3 frames in a row
+  const cuts:number[]=[i];let sum=st[i],cnt=1,far=0;
+  for(let t=i+1;t<j;t++){
+   const mean=sum/cnt;
+   if(Math.abs(st[t]-mean)>.6){far++;if(far>=3){cuts.push(t-2);sum=st[t-2]+st[t-1]+st[t];cnt=3;far=0;continue}}else far=0;
+   sum+=st[t];cnt++;
+  }
+  cuts.push(j);
+  for(let c=0;c+1<cuts.length;c++){
+   const a=cuts[c],b=cuts[c+1];
+   for(let t=a;t<b;t++){
+    const lo=Math.max(a,t-slowHalf),hi=Math.min(b-1,t+slowHalf);let s=0;for(let u=lo;u<=hi;u++)s+=st[u];
+    const slow=s/(hi-lo+1);
+    cents[t]=Math.max(-80,Math.min(80,(slow-st[t])*100*k));valid[t]=1;
+   }
+  }
+  i=j;
+ }
+ let maxC=0;for(let t=0;t<m;t++)if(valid[t])maxC=Math.max(maxC,Math.abs(cents[t]));
+ let out=channels.map(c=>new Float32Array(c));
+ if(maxC>=2.5){                                                     // under 2.5 cents nobody hears a difference
+  // Short zero-phase smoothing of the correction itself, so it never steps between neighbouring frames.
+  const alpha=1-Math.exp(-hop/sr/.02),fwd=new Float32Array(m),bwd=new Float32Array(m);
+  for(let t=0,y=0;t<m;t++){if(!valid[t]){y=0;continue}y=t>0&&valid[t-1]?y+(cents[t]-y)*alpha:cents[t];fwd[t]=y}
+  for(let t=m-1,y=0;t>=0;t--){if(!valid[t]){y=0;continue}y=t<m-1&&valid[t+1]?y+(cents[t]-y)*alpha:cents[t];bwd[t]=y}
+  for(let t=0;t<m;t++)if(valid[t])target[t]=stable[t]*Math.pow(2,((fwd[t]+bwd[t])/2)/1200);
+  out=psolaTune(channels,sr,stable,target,conf,hop);
+ }
+ // ---- level steadiness ----
+ const win=Math.max(64,Math.round(sr*.01)),frames=Math.floor(n/win);
+ if(frames>20&&k>0){
+  const env=new Float32Array(frames);
+  for(let f=0;f<frames;f++){let e=0;for(let x=f*win;x<(f+1)*win;x++){const v=out[0][x];e+=v*v}env[f]=Math.sqrt(e/win)}
+  const sorted=Array.from(env).sort((x,y)=>x-y),floor=sorted[Math.floor(sorted.length*.1)]||0,loud=sorted[Math.floor(sorted.length*.9)]||0,gate=Math.max(.004,Math.min(floor*4,loud*.3));
+  const slowEnv=new Float32Array(env),aL=1-Math.exp(-1/15);       // ~150 ms at 10 ms frames
+  for(let f=1,y=env[0];f<frames;f++){y+=(env[f]-y)*aL;slowEnv[f]=y}
+  for(let f=frames-2,y=slowEnv[frames-1];f>=0;f--){y+=(slowEnv[f]-y)*aL;slowEnv[f]=y}
+  const gain=new Float32Array(frames).fill(1);
+  for(let f=0;f<frames;f++){if(env[f]>gate&&slowEnv[f]>gate)gain[f]=Math.max(.75,Math.min(1.3,Math.pow(slowEnv[f]/env[f],.75*k)))}
+  // glide the per-frame gain to per-sample gain so there are no steps (no zipper noise)
+  for(const ch of out){for(let f=0;f<frames;f++){const g0=gain[f],g1=f+1<frames?gain[f+1]:g0,base=f*win;for(let x=0;x<win;x++)ch[base+x]*=g0+(g1-g0)*x/win}}
+ }
+ return out;
+}
 /** Typed view of the worker's postMessage (the project's DOM-only lib has no worker global scope). */
 const post=(message:unknown,transfer?:Transferable[])=>(self as unknown as {postMessage(m:unknown,t?:Transferable[]):void}).postMessage(message,transfer);
 self.onmessage=(event:MessageEvent<Payload>)=>{try{const p=event.data,channels=p.channels.map(b=>new Float32Array(b));
@@ -147,6 +216,7 @@ self.onmessage=(event:MessageEvent<Payload>)=>{try{const p=event.data,channels=p
  else if(p.type==='harmony'){
   const n=channels[0].length,left=new Float32Array(n),right=new Float32Array(n);for(const v of p.voices||[]){const shifted=channels.map(c=>pitchShift(c,v[1])),l=shifted[0],r=shifted[1]||l,angle=(v[2]+1)*Math.PI/4,lg=Math.cos(angle)*v[3],rg=Math.sin(angle)*v[3];for(let i=0;i<n;i++){left[i]+=l[i]*lg;right[i]+=r[i]*rg}}
   let peak=0;for(let i=0;i<n;i++)peak=Math.max(peak,Math.abs(left[i]),Math.abs(right[i]));if(peak>.92){const g=.92/peak;for(let i=0;i<n;i++){left[i]*=g;right[i]*=g}}out=[left,right];
- }else out=autoTune(channels,p.sampleRate,p.key||'C',p.scale||'Major',p.strength??72,p.retuneSpeedMs??55);
+ }else if(p.type==='steady'){out=steadyVoice(channels,p.sampleRate,p.strength??80)}
+ else out=autoTune(channels,p.sampleRate,p.key||'C',p.scale||'Major',p.strength??72,p.retuneSpeedMs??55);
  const buffers=out.map(x=>x.buffer);post({jobId:p.jobId,channels:buffers},buffers);
  }catch(e){post({jobId:event.data?.jobId,error:e instanceof Error?e.message:'Vocal processing failed'})}};

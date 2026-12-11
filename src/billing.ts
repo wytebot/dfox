@@ -1,5 +1,5 @@
 import {useCallback,useEffect,useRef,useState} from 'react';
-import type {DfoxUser} from './firebase';
+import type {DfoxUser} from './authLazy';
 
 /** Pricing is defined in USD; every price is shown with its naira equivalent. */
 export type PlanId='daily'|'weekly'|'monthly'|'yearly';

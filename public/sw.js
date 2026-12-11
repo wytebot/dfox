@@ -1,7 +1,7 @@
 // DFox service worker
 // - navigations: network first, fall back to the cached shell (so a new deploy is never hidden behind a stale index.html)
 // - same-origin assets: stale-while-revalidate (Vite hashes bundle names, images rarely change)
-const CACHE = 'dfox-shell-v7';
+const CACHE = 'dfox-shell-v8';
 // worklets are pre-cached so recording, live Auto Tune and the master limiter still load when the app starts offline
 const SHELL = ['/', '/manifest.webmanifest', '/icons/icon-192.png', '/audio-recorder.worklet.js', '/dfox-limiter.worklet.js', '/dfox-tuner.worklet.js'];
 
@@ -35,6 +35,15 @@ self.addEventListener('fetch', (event) => {
   // unhashed scripts (audio worklet/worker) must never be served stale
   if (/\.js$/.test(url.pathname) && !url.pathname.startsWith('/assets/')) {
     event.respondWith(fetch(req).then((res) => { if (res.ok) { const copy = res.clone(); caches.open(CACHE).then((c) => c.put(req, copy)); } return res; }).catch(() => caches.match(req)));
+    return;
+  }
+
+  // Vite hashes everything under /assets/, so a cached copy can never be stale: serve it with no network round-trip at all
+  // (instant on slow connections), and only hit the network the first time a file is needed.
+  if (url.pathname.startsWith('/assets/')) {
+    event.respondWith(
+      caches.match(req).then((cached) => cached || fetch(req).then((res) => { if (res.ok) { const copy = res.clone(); caches.open(CACHE).then((c) => c.put(req, copy)); } return res; }))
+    );
     return;
   }
 

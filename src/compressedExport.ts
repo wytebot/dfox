@@ -90,7 +90,7 @@ async function pickAacConfig(sampleRate:number,channels:number,kbps:number):Prom
 }
 /** True when this device/WebView can encode AAC (checked once, cached). */
 let m4aCheck:Promise<boolean>|null=null;
-export const m4aAvailable=()=>m4aCheck??(m4aCheck=pickAacConfig(44100,2,192).then(Boolean));
+export const m4aAvailable=()=>m4aCheck??(m4aCheck=pickAacConfig(48000,2,192).then(Boolean));
 
 export async function encodeM4a(buffer:AudioBuffer,kbps:CompressedKbps,onProgress?:(done:number)=>void):Promise<Blob>{
  const channels=Math.min(2,buffer.numberOfChannels),sampleRate=buffer.sampleRate;
