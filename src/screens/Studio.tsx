@@ -87,6 +87,7 @@ function applyQuickVocalPack(s:StudioState,track:Track,name:string){
 export default function Studio({s}:{s:StudioState}){
  const [fxCard,setFxCard]=useState<string|null>(null);
  const [mixerOpen,setMixerOpen]=useState(false);
+ const [addOpen,setAddOpen]=useState(false);
  const [fxSel,setFxSel]=useState<DockKey[]>([]);
  const [vocalPresetOpen,setVocalPresetOpen]=useState(false);
  const [savedVocalPresets,setSavedVocalPresets]=useState<SavedVocalPreset[]>(()=>{try{const v=JSON.parse(localStorage.getItem('dfox.vocal-presets')||'[]');return Array.isArray(v)?v as SavedVocalPreset[]:[]}catch{return[]}});
@@ -306,7 +307,7 @@ export default function Studio({s}:{s:StudioState}){
    {s.currentTrack?<PresetEffectRow track={s.currentTrack} active={fxCard} onOpen={setFxCard} onAdd={()=>{s.ensureVoiceTrack();s.setScreen('fx')}}
     selected={fxSel} onSelect={k=>setFxSel([k])} onToggle={k=>setFxSel(l=>l.includes(k)?l.filter(x=>x!==k):[...l,k])} onCancel={()=>setFxSel([])}
     onDelete={()=>{const track=s.currentTrack;if(!track||!fxSel.length)return;const names=fxSel.length===1?dockTitle(fxSel[0]):`${fxSel.length} effects`;
-     s.setModal({kind:'confirm',title:`Remove ${names}?`,body:`${names} will be switched off on ${track.name}. You can add them back with +.`,confirmLabel:'Remove',danger:true,onConfirm:()=>{const subs=fxSel.filter(isSubFx),whole=fxSel.filter((k):k is EffectKey=>!isSubFx(k));if(whole.length)s.removeEffects(whole,track);if(subs.length)s.removeSubFx(subs,track);setFxSel([]);if(fxCard&&fxSel.includes(fxCard))setFxCard(null)}})}}/>:<div className="preset-fx-row" role="toolbar" aria-label="Effects"><button type="button" className="preset-fx-icon preset-fx-add" aria-label="Add effect to try on your voice" onClick={()=>{if(s.ensureVoiceTrack())setAddOpen(true)}}><Plus size={18}/></button><span className="fx-empty-hint">Add effects, then turn on Monitor to hear them live</span></div>}
+     s.setModal({kind:'confirm',title:`Remove ${names}?`,body:`${names} will be switched off on ${track.name}. You can add them back with +.`,confirmLabel:'Remove',danger:true,onConfirm:()=>{const subs=fxSel.filter(isSubFx),whole=fxSel.filter((k):k is EffectKey=>!isSubFx(k));if(whole.length)s.removeEffects(whole,track);if(subs.length)s.removeSubFx(subs,track);setFxSel([]);if(fxCard&&fxSel.some(x=>x===fxCard))setFxCard(null)}})}}/>:<div className="preset-fx-row" role="toolbar" aria-label="Effects"><button type="button" className="preset-fx-icon preset-fx-add" aria-label="Add effect to try on your voice" onClick={()=>{if(s.ensureVoiceTrack())setAddOpen(true)}}><Plus size={18}/></button><span className="fx-empty-hint">Add effects, then turn on Monitor to hear them live</span></div>}
    <button type="button" className="dock-btn" aria-label="Open FX" onClick={()=>{s.ensureVoiceTrack();s.setScreen('fx')}}><AudioLines/><small>FX</small></button>
    <button type="button" className={`dock-btn ${s.monitorOn?'active':''}`} aria-pressed={s.monitorOn} onClick={()=>{if(s.monitorOn)void s.toggleMonitor();else s.run('monitor',()=>{void s.toggleMonitor()})}}><Headphones/><small>Monitor</small></button>
    <button type="button" className={`record-btn ${s.recording?'recording':''}`} aria-label={s.recording?'Stop recording':'Start recording'} onClick={()=>{if(s.recording)void s.toggleRecord();else s.run('record',()=>{void s.toggleRecord()})}}><span/></button>
@@ -321,6 +322,7 @@ export default function Studio({s}:{s:StudioState}){
   {clipMenu&&<ClipMenu s={s} menu={clipMenu} onClose={()=>setClipMenu(null)} onTool={kind=>{setClipTool({kind,trackId:clipMenu.trackId,clipId:clipMenu.clipId});setClipMenu(null)}} onRemoved={()=>{setSelectedClipId(undefined);setSelectedClipIds([])}} onMergePick={()=>{setSelectedClipId(clipMenu.clipId);setSelectedClipIds([clipMenu.clipId]);setClipMergeTrackId(clipMenu.trackId);setClipMenu(null);s.notify('Tap other clips on this track, then Merge')}}/>}
   {(()=>{const t=s.currentTrack,c=t?.fxCards?.find(x=>x.id===fxCard);if(!t||!c)return null;const close=()=>setFxCard(null);
    return c.kind==='pan'?<PanPopup s={s} track={t} card={c} onClose={close}/>:<CardPopup s={s} track={t} card={c} onClose={close}/>})()}
+  {addOpen&&s.currentTrack&&<AddEffectSheet s={s} track={s.currentTrack} onClose={()=>setAddOpen(false)}/>}
   {clipTool&&<ClipToolSheet s={s} tool={clipTool} onClose={()=>setClipTool(null)}/>}
   {s.showChoir&&<Sheet title="Choir Studio" eyebrow="Harmony generator" subtitle="Create one aligned composite harmony clip from one vocal take." onClose={()=>s.setShowChoir(false)}>
    <div className="choir-grid">{CHOIR_SPEC.map(([n,st],i)=><div key={n}><span style={{background:TRACK_COLORS[(i+1)%TRACK_COLORS.length]}}/><b>{n}</b><small>{st>0?'+':''}{st} st</small></div>)}</div>
@@ -383,7 +385,7 @@ function stepFx(track:Track,current:DockKey,dir:1|-1):DockKey{
 }
 
 /** Icons for the preset effects, shown under the dock's action buttons. */
-function PresetEffectRow({track,active,onOpen,onAdd}:{track:Track;active:string|null;onOpen:(id:string)=>void;onAdd:()=>void;selected?:unknown;onSelect?:unknown;onToggle?:unknown;onCancel?:unknown;onDelete?:unknown}){
+function PresetEffectRow({track,active,onOpen,onAdd}:{track:Track;active:string|null;onOpen:(id:string)=>void;onAdd:()=>void;selected?:DockKey[];onSelect?:(k:DockKey)=>void;onToggle?:(k:DockKey)=>void;onCancel?:()=>void;onDelete?:()=>void}){
  const cards=track.fxCards||[];
  return <div className="preset-fx-row" role="toolbar" aria-label="Effects on this track">
   {cards.map(c=><button key={c.id} type="button" className={`preset-fx-icon ${active===c.id?'on':''}`} aria-label={c.name} aria-pressed={active===c.id} onClick={()=>onOpen(c.id)}><span>{c.name}</span></button>)}
@@ -611,7 +613,7 @@ function applyBassPunch(s:StudioState,track:Track){
    bass:{...t.effects.bass,enabled:true,amount:70,mix:100,preset:'Massive deep'},
    transient:{...t.effects.transient,enabled:true,amount:65,mix:100,preset:'Punchy attack'}},
   fxBase:t.fxBase?{...t.fxBase,bass:{...t.fxBase.bass,enabled:true,amount:70,mix:100,preset:'Massive deep'},transient:{...t.fxBase.transient,enabled:true,amount:65,mix:100,preset:'Punchy attack'}}:undefined,
-  manualFx:[...new Set([...(t.manualFx??[]),'bass','transient'])]}));
+  manualFx:[...new Set<EffectKey>([...(t.manualFx??[]),'bass','transient'])]}));
  s.setEffectTab('bass');
  s.notify(`Bass & Punch on for ${track.name}`);
 }
