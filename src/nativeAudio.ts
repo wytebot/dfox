@@ -28,6 +28,19 @@ export type NativePoll={playing:boolean;posSec:number;ended:boolean;inPeak:numbe
 const Plugin=registerPlugin<DfoxAudioPlugin>('DfoxAudio');
 export function nativeSupported(){try{return Capacitor.getPlatform()==='android'&&Capacitor.isPluginAvailable('DfoxAudio')}catch{return false}}
 
+export type NativeEngineStatus={ok:boolean;kind:'native'|'starting'|'failed'|'browser';text:string};
+/** Human-readable state of the native (Oboe) engine, or the exact reason audio is on the browser fallback. */
+export function nativeEngineStatus(m?:NativeMixer|null):NativeEngineStatus{
+ let platform='web';try{platform=Capacitor.getPlatform()}catch{}
+ if(!m){
+  if(platform!=='android')return{ok:false,kind:'browser',text:'browser audio (the native engine only runs in the Android app)'};
+  return{ok:false,kind:'browser',text:'browser audio fallback (DfoxAudio plugin not available in this build)'};
+ }
+ if(m.failed)return{ok:false,kind:'failed',text:'native engine failed to start, using browser audio'};
+ if(m.info)return{ok:true,kind:'native',text:`native engine active (${m.sampleRate} Hz, burst ${m.info.framesPerBurst}${m.info.mmap?', MMAP':''})`};
+ return{ok:false,kind:'starting',text:'native engine starting…'};
+}
+
 const toBase64=(buf:ArrayBuffer)=>new Promise<string>((res,rej)=>{const r=new FileReader();r.onload=()=>res(String(r.result).split(',')[1]||'');r.onerror=()=>rej(r.error);r.readAsDataURL(new Blob([buf]))});
 const mixTrim=(n:number)=>1/Math.sqrt(Math.max(1,(n+1)/2));
 /** Bump whenever the offline renderer (effects, plugins, edge fades) changes: old on-disk stems then stop matching. */
