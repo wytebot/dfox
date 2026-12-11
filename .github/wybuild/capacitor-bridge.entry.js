@@ -17,12 +17,14 @@ import { Keyboard } from '@capacitor/keyboard';
 import { PushNotifications } from '@capacitor/push-notifications';
 import { FirebaseAuthentication } from '@capacitor-firebase/authentication';
 import { BiometricAuth } from '@aparajita/capacitor-biometric-auth';
+import { NativePurchases, PURCHASE_TYPE } from '@capgo/native-purchases';
 import { ActionSheet } from '@capacitor/action-sheet';
 import { Dialog } from '@capacitor/dialog';
 import { registerPlugin } from '@capacitor/core';
 const WyBuildContactsPlugin = registerPlugin('WyBuildContacts');
 const WyBuildDownloadsPlugin = registerPlugin('WyBuildDownloads');
 const WyBuildPermissionsPlugin = registerPlugin('WyBuildPermissions');
+const WyBuildMediaPlugin = registerPlugin('WyBuildMedia');
 
 const safe = async (fn) => { try { return await fn(); } catch (e) { return { ok: false, error: String(e?.message || e) }; } };
 const pendingNativeUrls = (window.__WYBUILD_PENDING_APP_URLS__ = window.__WYBUILD_PENDING_APP_URLS__ || []);
@@ -204,6 +206,15 @@ const native = {
     available: () => safe(() => BiometricAuth.checkBiometry()),
     verify: (reason = 'Verify your identity') => safe(() => BiometricAuth.authenticate({ reason })),
   },
+  // Google Play Billing (feature: playbilling). Thin wrapper over Play Billing; a purchase is only a CLIENT claim.
+  // Always verify the returned purchase token on your server with the Google Play Developer API before granting access.
+  playBilling: {
+    isSupported: () => safe(() => NativePurchases.isBillingSupported()),
+    products: (ids = [], type = 'inapp') => safe(() => NativePurchases.getProducts({ productIdentifiers: [].concat(ids).map(String), productType: type === 'subs' ? PURCHASE_TYPE.SUBS : PURCHASE_TYPE.INAPP })),
+    purchase: (productId, options = {}) => safe(() => NativePurchases.purchaseProduct({ productIdentifier: String(productId), productType: options.type === 'subs' ? PURCHASE_TYPE.SUBS : PURCHASE_TYPE.INAPP, ...(options.planId ? { planIdentifier: String(options.planId) } : {}), ...(options.accountToken ? { appAccountToken: String(options.accountToken) } : {}) })),
+    restore: () => safe(() => NativePurchases.restorePurchases()),
+    owned: () => safe(() => NativePurchases.getPurchases()),
+  },
   clipboard: { read: () => safe(() => Clipboard.read()), write: (text) => safe(() => Clipboard.write({ string: String(text) })) },
   device: { info: () => safe(() => Device.getInfo()), id: () => safe(() => Device.getId()), battery: () => safe(() => Device.getBatteryInfo()) },
   files: {
@@ -374,6 +385,14 @@ const native = {
     pick: async () => safe(async () => {
       if (!window.Capacitor?.isNativePlatform?.()) throw new Error('Contact picker is available in the native Android app only.');
       return await WyBuildContactsPlugin.pick();
+    }),
+  },
+  media: {
+    // Android system photo picker; needs no media permission. type: 'image' | 'video' | 'all'.
+    pick: async (options = {}) => safe(async () => {
+      if (!window.Capacitor?.isNativePlatform?.()) throw new Error('The photo picker bridge is available in the native Android app only.');
+      const out = await WyBuildMediaPlugin.pick({ type: options.type || 'image', multiple: !!options.multiple });
+      return { ...out, files: (out.files || []).map((f) => ({ ...f, webPath: window.Capacitor.convertFileSrc(f.path) })) };
     }),
   },
   share: (title, text, url) => safe(() => Share.share({ title, text, url })),
