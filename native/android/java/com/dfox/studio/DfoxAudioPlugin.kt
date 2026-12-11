@@ -80,33 +80,18 @@ class DfoxAudioPlugin : Plugin() {
         return null
     }
 
-    private fun reply(out: OutputStream, code: Int, text: String, body: String = "") =
-        replyBytes(out, code, text, body.toByteArray(Charsets.UTF_8), "application/json")
-
-    private fun replyBytes(out: OutputStream, code: Int, text: String, bytes: ByteArray, type: String) {
+    private fun reply(out: OutputStream, code: Int, text: String, body: String = "") {
+        val bytes = body.toByteArray(Charsets.UTF_8)
         val head = "HTTP/1.1 $code $text\r\n" +
             "Access-Control-Allow-Origin: *\r\n" +
-            "Access-Control-Allow-Methods: GET, POST, OPTIONS\r\n" +
+            "Access-Control-Allow-Methods: POST, OPTIONS\r\n" +
             "Access-Control-Allow-Headers: X-Dfox-Token, Content-Type\r\n" +
             "Access-Control-Allow-Private-Network: true\r\n" +
             "Access-Control-Max-Age: 600\r\n" +
-            "Content-Type: $type\r\n" +
+            "Content-Type: application/json\r\n" +
             "Content-Length: ${bytes.size}\r\n" +
             "Connection: close\r\n\r\n"
         out.write(head.toByteArray(Charsets.ISO_8859_1)); out.write(bytes); out.flush()
-    }
-
-    /** GET /take?offset=&frames= : a slice of the finished recording as raw little-endian Float32 (no Base64, no JSON). */
-    private fun serveTake(out: OutputStream, headers: Map<String, String>, target: String, q: Int) {
-        if (!MessageDigest.isEqual((headers["x-dfox-token"] ?: "").toByteArray(Charsets.UTF_8), uploadToken.toByteArray(Charsets.UTF_8))) return reply(out, 403, "Forbidden")
-        val query = HashMap<String, String>()
-        if (q >= 0) for (kv in target.substring(q + 1).split("&")) { val e = kv.indexOf('='); if (e > 0) query[URLDecoder.decode(kv.substring(0, e), "UTF-8")] = URLDecoder.decode(kv.substring(e + 1), "UTF-8") }
-        val offset = query["offset"]?.toLongOrNull(); val frames = query["frames"]?.toIntOrNull()
-        if (offset == null || frames == null || offset < 0 || frames <= 0 || frames > MAX_TAKE_CHUNK) return reply(out, 400, "Bad Request")
-        val f = n.nReadTake(offset, frames) ?: FloatArray(0)
-        val bb = ByteBuffer.allocate(f.size * 4).order(ByteOrder.LITTLE_ENDIAN)
-        bb.asFloatBuffer().put(f)
-        replyBytes(out, 200, "OK", bb.array(), "application/octet-stream")
     }
 
     private fun handleUpload(sock: Socket) {
@@ -124,9 +109,7 @@ class DfoxAudioPlugin : Plugin() {
                 for (i in 1 until lines.size) { val c = lines[i].indexOf(':'); if (c > 0) headers[lines[i].substring(0, c).trim().lowercase()] = lines[i].substring(c + 1).trim() }
                 if (req[0] == "OPTIONS") return reply(out, 204, "No Content")   // CORS / private-network preflight carries no token
                 val target = req[1]; val q = target.indexOf('?')
-                val path = if (q >= 0) target.substring(0, q) else target
-                if (req[0] == "GET" && path == "/take") return serveTake(out, headers, target, q)
-                if (req[0] != "POST" || path != "/stem") return reply(out, 404, "Not Found")
+                if (req[0] != "POST" || (if (q >= 0) target.substring(0, q) else target) != "/stem") return reply(out, 404, "Not Found")
                 if (!MessageDigest.isEqual((headers["x-dfox-token"] ?: "").toByteArray(Charsets.UTF_8), uploadToken.toByteArray(Charsets.UTF_8))) return reply(out, 403, "Forbidden")
                 val query = HashMap<String, String>()
                 if (q >= 0) for (kv in target.substring(q + 1).split("&")) { val e = kv.indexOf('='); if (e > 0) query[URLDecoder.decode(kv.substring(0, e), "UTF-8")] = URLDecoder.decode(kv.substring(e + 1), "UTF-8") }
@@ -176,7 +159,7 @@ class DfoxAudioPlugin : Plugin() {
 
     @PluginMethod
     fun start(call: PluginCall) {
-        val r = n.nStart(call.getInt("sampleRate") ?: 44100)
+        val r = n.nStart(call.getInt("sampleRate") ?: 48000)
         if (r == null) { call.reject("Native audio could not start"); return }
         val res = JSObject().put("sampleRate", r[0]).put("framesPerBurst", r[1]).put("mmap", r[2] == 1)
         try { val port = ensureUploadServer(); res.put("uploadPort", port).put("uploadToken", uploadToken) } catch (e: Exception) {}   // no port = JS uses the Base64 bridge
@@ -223,7 +206,7 @@ class DfoxAudioPlugin : Plugin() {
             val o = items.getJSONObject(i)
             ids[i] = o.getInt("id"); starts[i] = o.getDouble("startSec"); gains[i] = o.getDouble("gain").toFloat(); pans[i] = o.getDouble("pan").toFloat()
         }
-        n.nSetMix(ids, starts, gains, pans, (call.getFloat("master") ?: 1.4f), call.getDouble("endSec") ?: 0.0)
+        n.nSetMix(ids, starts, gains, pans, (call.getFloat("master") ?: 0.82f), call.getDouble("endSec") ?: 0.0)
         call.resolve()
     }
 
@@ -272,6 +255,5 @@ class DfoxAudioPlugin : Plugin() {
     private companion object {
         val KEY_RE = Regex("^[a-f0-9]{16,64}$")
         const val CACHE_CAP = 250L * 1024 * 1024
-        const val MAX_TAKE_CHUNK = 1_048_576   // frames per /take request (4 MB): bounds the memory one request can hold
     }
 }

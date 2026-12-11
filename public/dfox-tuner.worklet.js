@@ -12,7 +12,7 @@
  *   Detect   YIN (same CMND estimator, octave guards and 0.30 confidence gate as the worker) on the last ~37 ms,
  *            re-run every 10 ms. Isolated spikes are rejected with a causal 5-frame median (octave jumps > 5 st).
  *   Decide   nearest note of the project's key/scale (a little hysteresis so vibrato on a note boundary does not flip),
- *            strength curve identical to the worker: 1 - (1 - s)^6 (extreme correction).
+ *            strength curve identical to the worker: 1 - (1 - s)^4 (extreme correction).
  *   Smooth   one-pole retune filter on the correction in cents. A voiced onset starts on the full correction (as offline);
  *            unvoiced stretches (breath, consonants, silence) are left untouched and the correction relaxes to zero.
  *   Shift    a period-synchronous delay-line shifter: the read head runs at `ratio` x the write head, so the delay drifts;
@@ -189,7 +189,7 @@
         // hysteresis: stay on the current note until another one is clearly closer
         if (this.curNote !== null && this.curNote !== note && Math.abs(this.curNote - midi) < Math.abs(note - midi) + 0.2) note = this.curNote;
         this.curNote = note;
-        var amount = 1 - Math.pow(1 - this.strength / 100, 6);
+        var amount = 1 - Math.pow(1 - this.strength / 100, 4);
         cents = (note - midi) * amount * 100;
       } else this.curNote = null;
       var alpha = 1 - Math.exp(-hopSec / (Math.max(2, Math.min(60, this.retuneMs)) / 1000));
