@@ -295,7 +295,7 @@ if 'wybuild-signing.properties' not in g:
 workspace = Path(os.environ.get('GITHUB_WORKSPACE',''))
 # Firebase client config may live at the repo root, under config/android (WyCut layout), in android/app, or arrive as a base64 variable.
 source_google = workspace / 'google-services.json'
-for candidate in ('google-services.json', 'config/android/google-services.json', 'android/app/google-services.json', 'app/google-services.json'):
+for candidate in ('google-services.json', 'google.json', 'config/android/google-services.json', 'android/app/google-services.json', 'app/google-services.json'):
     if (workspace / candidate).exists():
         source_google = workspace / candidate
         break
@@ -479,7 +479,7 @@ for main_activity in (project / 'app/src/main/java').rglob('MainActivity.java'):
     main_activity.write_text(source, encoding='utf-8')
 
 if any(f in (config.get('nativeFeatures') or []) for f in ('googleauth', 'push')) and not source_google.exists():
-    raise SystemExit('Native Google/Apple sign-in or remote push was selected, but google-services.json is missing at the repository root. Add the Firebase Android config for the exact package ID and rebuild.')
+    raise SystemExit('Native Google/Apple sign-in or remote push was selected, but google-services.json is missing at the repository root. Add the Firebase Android config as google.json (or google-services.json) in the root for the exact package ID and rebuild.')
 
 if source_google.exists():
     # Fail early when Firebase config belongs to a different Android application ID.
@@ -487,7 +487,7 @@ if source_google.exists():
         firebase_cfg = json.loads(source_google.read_text(encoding='utf-8'))
         firebase_packages = {c.get('client_info', {}).get('android_client_info', {}).get('package_name') for c in firebase_cfg.get('client', [])}
         if firebase_packages and meta.get('packageId') not in firebase_packages:
-            raise SystemExit(f'google-services.json package name does not match WyBuild package ID {meta.get("packageId")}. Add the Firebase Android app for this exact package ID.')
+            raise SystemExit(f'google.json / google-services.json package name does not match WyBuild package ID {meta.get("packageId")}. Add the Firebase Android app for this exact package ID.')
     except json.JSONDecodeError as exc:
         raise SystemExit(f'google-services.json is not valid JSON: {exc}')
     shutil.copy2(source_google, project / 'app/google-services.json')

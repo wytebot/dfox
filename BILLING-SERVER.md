@@ -30,3 +30,10 @@ so the "≈ ₦" shown in the app matches the charge. Client fallback rate: `VIT
 - Offline: a cached grant is honoured only until its expiry.
 - Exports are produced on-device, so a determined user can patch the client; the server check is what protects
   anything you serve remotely.
+
+## Account deletion (required by Google Play)
+- `POST /api/account/delete` (Authorization: Bearer <Firebase ID token>, verify with Admin SDK) → `200`.
+  Delete `entitlements/{uid}` and any other per-user records. Keep only payment/tax records you are legally required to
+  keep (transaction ref, amount, date), detached from the profile where possible, and delete them when that period ends.
+- The app calls this before deleting the Firebase user. 404/405 are tolerated (endpoint not deployed yet); any other
+  failure aborts the deletion so no data is orphaned. Deploy this endpoint before publishing.

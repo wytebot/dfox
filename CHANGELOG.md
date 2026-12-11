@@ -122,3 +122,18 @@ Tests: `npm run test:effects` (mock-graph smoke test, `tests/test-new-effects.cj
 ## Voice / Ring mod / Filter sweep split
 - Voice character, Ring modulator and Filter sweep each held three different effects behind one slider. They are now nine separate effects (Super high, Baby voice, Behind you; Robot voice, Metallic bell, Slow tremor; Low-pass, Band-pass, Slow tide sweeps). Each has its own switch and slider, shows in the + picker and the dock, and several can run together.
 - Projects saved with the old `voice`, `ringmod` or `filtersweep` keys are moved onto the matching new effect when loaded or imported (`migrateEffects` in `src/audio.ts`).
+
+## Performance pass for slow and fast devices
+- Adaptive audio latency hint, native poll interval and metronome lookahead by device tier.
+- Frame-time governor that automatically calms the UI on struggling devices.
+- Transform-based playhead, cached layout reads, change-only DOM writes, gated live-waveform repaint, coalesced clip waveform redraws.
+- Lazy screens, deferred Firebase, on-demand JSZip, React vendor chunk, cache-first hashed assets (service worker v8).
+
+## Auto Clean steadies shaky voices
+- New `steadyVoice` step (offline worker): inside each detected note the pitch contour is averaged over ~130 ms to remove wobble, jitter and fast tremor-vibrato, capped at 80 cents per frame; real note changes and slides are kept and nothing snaps to a key. Loudness wobble is pulled toward the slow level curve only above the noise floor.
+- Auto Clean order: repair -> denoise -> steady voice -> gate -> limiter. Tests: `npm run test:steady`.
+
+## Legal pages for Play Store
+- Menu and Settings: collapsible "Legal & policies" group with seven full pages (Privacy, Terms, Subscriptions & Refunds, Data & Account Deletion, Permissions & Data Safety, Copyright & Content, Open-source Licenses). Text is a separate lazy chunk (`src/legal/legal.json`).
+- In-app deletion: "Delete data on this device" and "Delete my account and data" (server erase + Firebase user + local wipe, with re-sign-in when Firebase requires it).
+- `npm run legal:pages` writes public web copies (`public/legal/*.html`) for Play Console URLs; `npm run check:legal` blocks the strict build while placeholders remain. See PLAY-STORE-LEGAL-CHECKLIST.md.

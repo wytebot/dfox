@@ -186,7 +186,7 @@ jobs:
           if [ -z "$CLIENT_VALUE" ]; then
             CLIENT_VALUE="$(node - <<'NODECLIENT'
           const fs=require('fs'); const cfg=JSON.parse(process.env.TWA_CONFIG||'{}');
-          for(const f of ['google-services.json','config/android/google-services.json','android/app/google-services.json','app/google-services.json']){
+          for(const f of ['google-services.json','google.json','config/android/google-services.json','android/app/google-services.json','app/google-services.json']){
             try { const j=JSON.parse(fs.readFileSync(f,'utf8')); const all=j.client||[]; const matched=all.filter(c=>!cfg.packageId||c.client_info?.android_client_info?.package_name===cfg.packageId); const clients=matched.length?matched:all; const web=clients.flatMap(c=>c.oauth_client||[]).find(o=>String(o.client_type)==='3'); if(web?.client_id){console.log(web.client_id);break;} } catch {}
           }
           NODECLIENT
@@ -265,7 +265,7 @@ jobs:
             if (pkg.dependencies?.next || pkg.devDependencies?.next) {
               if (!process.env.NEXT_PUBLIC_API_BASE_URL && cfg.webUrl) { try { console.log('export NEXT_PUBLIC_API_BASE_URL=' + q(new URL(cfg.webUrl).origin)); } catch {} }
               if (!process.env.NEXT_PUBLIC_GOOGLE_WEB_CLIENT_ID) {
-                for (const f of ['google-services.json', 'config/android/google-services.json', 'android/app/google-services.json']) {
+                for (const f of ['google-services.json', 'google.json', 'config/android/google-services.json', 'android/app/google-services.json']) {
                   try {
                     const j = JSON.parse(fs.readFileSync(f, 'utf8'));
                     const clients = (j.client || []).filter((c) => !cfg.packageId || c.client_info?.android_client_info?.package_name === cfg.packageId);
@@ -455,7 +455,7 @@ jobs:
           const returnScheme = /^[a-z][a-z0-9+.-]{1,30}$/.test(requestedScheme) && !['http','https','javascript','file','content','intent','data'].includes(requestedScheme) ? requestedScheme : derivedScheme;
           const runtimeConfig = { apiBaseUrl: process.env.VITE_API_BASE_URL || process.env.NEXT_PUBLIC_API_BASE_URL || cfg.apiBaseUrl || new URL(cfg.webUrl).origin, googleWebClientId: process.env.VITE_GOOGLE_WEB_CLIENT_ID || process.env.NEXT_PUBLIC_GOOGLE_WEB_CLIENT_ID || '', apiPrefixes: Array.isArray(cfg.apiPrefixes) ? cfg.apiPrefixes : ['/api'], authMode: cfg.authMode || 'none', nativeFeatures: Array.isArray(cfg.nativeFeatures) ? cfg.nativeFeatures.filter((f) => typeof f === 'string' && /^[a-z]{2,24}$/.test(f)) : [], returnScheme, webFallbackUrl: cfg.webFallbackUrl || cfg.webUrl,
             // Android PushNotifications.register() throws a native, uncatchable IllegalStateException (app crash) when no Firebase config is packaged.
-            firebaseConfigured: ['google-services.json','config/android/google-services.json','android/app/google-services.json','app/google-services.json'].some((f) => fs.existsSync(f)) || !!String(process.env.GOOGLE_SERVICES_JSON_BASE64 || '').trim() };
+            firebaseConfigured: ['google-services.json','google.json','config/android/google-services.json','android/app/google-services.json','app/google-services.json'].some((f) => fs.existsSync(f)) || !!String(process.env.GOOGLE_SERVICES_JSON_BASE64 || '').trim() };
           fs.writeFileSync(path.join(webDir, 'wybuild-runtime-config.json'), JSON.stringify(runtimeConfig, null, 2));
           fs.writeFileSync(path.join(webDir, 'wybuild-runtime-config.js'), 'window.__WYBUILD_RUNTIME_CONFIG__=' + JSON.stringify(runtimeConfig).replace(/</g, '\\u003c') + ';');
           const entryPath = path.join(webDir, 'index.html');
