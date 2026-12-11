@@ -2,6 +2,7 @@ import {ArrowLeft,ChevronRight,Crown,FolderOpen,Headphones,HelpCircle,Menu,Mic2,
 import type {ReactNode} from 'react';
 import type {Studio} from '../useStudio';
 import {IconButton} from '../components/ui';
+import {LegalMenu} from '../components/Legal';
 import {PRESET_ART,tips,presetImage} from '../lib';
 import {presets,EffectKey,EffectState} from '../audio';
 
@@ -32,10 +33,8 @@ export function SettingsPage({s}:{s:Studio}){
    {icon:<Crown/>,label:'DFox Pro',onClick:()=>s.setScreen('pro')},
    {icon:<FolderOpen/>,label:'Storage & backups',onClick:info('Storage & backups','Projects and recordings are stored locally. Keep free space for recording and exports, and export editable archives for manual backup.')},
    {icon:<HelpCircle/>,label:'Tutorials & help',onClick:()=>s.setScreen('help')},
-   {icon:<span/>,label:'Privacy Policy',onClick:()=>s.showLegal('Privacy Policy')},
-   {icon:<span/>,label:'Terms of Service',onClick:()=>s.showLegal('Terms of Service')},
-   {icon:<span/>,label:'Licenses & Copyright',onClick:()=>s.showLegal('Licenses & Copyright')},
-  ]}/></main>;
+  ]}/>
+  <LegalMenu s={s} variant="list"/></main>;
 }
 
 const TIP_TITLES:Record<string,string>={record:'Recording',beat:'Adding a beat',polish:'Vocal polish',choir:'Choir studio',export:'Exporting a mix',archive:'Project archives',preset:'Presets',monitor:'Input monitoring'};

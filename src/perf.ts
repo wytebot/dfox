@@ -20,10 +20,6 @@ export function perfTier():PerfTier{
  let score=0;
  try{
   const nav=navigator as Navigator&{deviceMemory?:number};
-  // Android WebView hides the real CPU: an 8-core budget phone looks like a flagship. Start cautious and let strong signals win.
-  const ua=nav.userAgent||'';
-  if(/Android/i.test(ua))score+=2;
-  if(/infinix|tecno|itel|redmi 1|realme c|moto e|galaxy a0|\bsm-a0/i.test(ua))score+=2;
   const mem=nav.deviceMemory||0,cores=nav.hardwareConcurrency||0;
   if(!mem)score+=2;else if(mem<=2)score+=4;else if(mem<=4)score+=2;
   if(!cores)score+=2;else if(cores<=2)score+=4;else if(cores<=4)score+=2;else if(cores<=6)score+=1;
@@ -35,4 +31,52 @@ export function perfTier():PerfTier{
   if(connection?.saveData||connection?.effectiveType==='2g')score+=1;
  }catch{score+=2}
  return cached=score>=4?'low':score>=2?'mid':'high';
+}
+
+/** AudioContext latency hint per tier: fast phones get the smallest buffer, slow ones the safest. */
+export function audioLatencyHint():AudioContextLatencyCategory{
+ const t=perfTier();
+ return t==='low'?'playback':t==='mid'?'balanced':'interactive';
+}
+/** Polling interval (ms) for the native engine bridge: slower devices pay less for each bridge round-trip. */
+export function nativePollMs():number{const t=perfTier();return t==='low'?80:t==='mid'?55:40}
+/** Metronome / scheduler lookahead (seconds): a busy main thread needs more headroom before the audio clock. */
+export function schedulerLookahead():number{const t=perfTier();return t==='low'?.35:t==='mid'?.2:.12}
+/** Highest canvas pixel ratio worth paying for. */
+export function maxDpr():number{return perfTier()==='low'?1:2}
+
+/**
+ * Frame-time governor. Hardware hints cannot know how a phone behaves under load, so the UI loop reports each frame
+ * delta here. Sustained slow frames raise `stress` (0..2) and heavy visuals are thinned out; steady fast frames lower it.
+ * Stress 2 also switches the whole app to the cheap `low-end` look (no blur, no aurora, no long animations).
+ */
+let stress=0,avg=16.7,slow=0,fast=0,lastNow=0;
+export function uiStress():number{return stress}
+/** Draw every Nth frame for secondary visuals (readouts, live waveform, meters). */
+export function uiStride():number{
+ const base=perfTier()==='low'?3:perfTier()==='mid'?2:1;
+ return Math.max(base,stress+1);
+}
+export function reportFrame(now:number){
+ if(lastNow&&now>lastNow){
+  const dt=Math.min(250,now-lastNow);
+  if(dt<250){ // ignore tab-switch gaps
+   avg=avg*.9+dt*.1;
+   if(avg>34){slow++;fast=0}else if(avg<22){fast++;slow=0}else{slow=0;fast=0}
+   if(slow>45&&stress<2){stress++;slow=0;applyStress()}
+   else if(fast>360&&stress>0){stress--;fast=0;applyStress()}
+  }
+ }
+ lastNow=now;
+}
+export function resetFrameClock(){lastNow=0}
+function applyStress(){
+ try{document.documentElement.classList.toggle('low-end',stress>=2||lowEndHardware())}catch{/* no DOM */}
+}
+export function lowEndHardware():boolean{
+ try{
+  if(isAudioSafeMode())return true;
+  const nav=navigator as Navigator&{deviceMemory?:number};
+  return (nav.deviceMemory??8)<=3||(nav.hardwareConcurrency||8)<=4;
+ }catch{return false}
 }

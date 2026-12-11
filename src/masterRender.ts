@@ -38,7 +38,7 @@ export interface MasterResult<B extends PcmBuffer> {
 /** Upper bound on makeup gain: beyond this the limiter would be doing the mixing. */
 export const MAX_MAKEUP_DB = 12;
 const MIN_GAIN_DB = -24;
-const TOLERANCE_LU = 0.5;
+const TOLERANCE_LU = 0.25;
 const MAX_PASSES = 3;
 
 const clamp = (v: number, lo: number, hi: number): number => Math.max(lo, Math.min(hi, v));

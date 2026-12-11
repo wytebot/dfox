@@ -2,6 +2,7 @@ import React from 'react';
 import ReactDOM from 'react-dom/client';
 import App from './App';
 import './styles.css';
+import {lowEndHardware} from './perf';
 
 ReactDOM.createRoot(document.getElementById('root')!).render(<React.StrictMode><App /></React.StrictMode>);
 
@@ -20,5 +21,5 @@ if ('serviceWorker' in navigator && import.meta.env.PROD) {
   }).catch(() => {}));
 }
 
-// Weak phones: live background blur is redrawn on every scrolled frame, so turn it off there (see styles.css).
-{const nav=navigator as Navigator&{deviceMemory?:number};if((nav.deviceMemory??8)<=3||(nav.hardwareConcurrency||8)<=4)document.documentElement.classList.add('low-end')}
+// Weak phones: live background blur is redrawn on every scrolled frame, so turn it off there (see styles.css). The frame governor in perf.ts can add this class later if a device proves slow.
+if(lowEndHardware())document.documentElement.classList.add('low-end');

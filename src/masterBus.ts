@@ -101,8 +101,6 @@ export class MasterBus {
   private readonly glueTrim: GainNode;
   private readonly bands: { hp: BiquadFilterNode; low: BiquadFilterNode; low2: BiquadFilterNode; mid: BiquadFilterNode; high2: BiquadFilterNode; high: BiquadFilterNode };
   private readonly clipper: WaveShaperNode;
-  private readonly preTrim: GainNode;
-  private readonly postTrim: GainNode;
   private fallback?: DynamicsCompressorNode;
   private node?: AudioWorkletNode;
   private loading?: Promise<boolean>;
@@ -129,20 +127,14 @@ export class MasterBus {
     const high = ctx.createBiquadFilter(); high.type = 'highshelf';
     this.bands = { hp, low, low2, mid, high2, high };
     this.clipper = ctx.createWaveShaper();
-    // Live: no 4x oversampling (CPU). Both modes: the clipper sees the signal at -6 dB and its output is restored by +6 dB,
-    // so loud summed layers are shaped instead of hard-clipped at 1.0 (the limiter still sets the final ceiling).
-    this.clipper.oversample = live ? 'none' : '4x';
-    this.preTrim = ctx.createGain(); this.preTrim.gain.value = 0.5;
-    this.postTrim = ctx.createGain(); this.postTrim.gain.value = 2;
+    this.clipper.oversample = '4x';
     this.applyClipper();
 
     this.input.connect(glue.input);
     glue.output.connect(hp);
     hp.connect(low); low.connect(low2); low2.connect(mid); mid.connect(high2); high2.connect(high);
-    high.connect(this.preTrim);
-    this.preTrim.connect(this.clipper);
-    this.clipper.connect(this.postTrim);
-    this.postTrim.connect(this.tail);
+    high.connect(this.clipper);
+    this.clipper.connect(this.tail);
     this.applyEq(false);
     this.applyGlue();
 
