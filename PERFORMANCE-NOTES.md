@@ -34,30 +34,25 @@
 - Live mic monitoring remains subject to device/browser input latency; test with headphones and on target devices.
 
 
-## Native flow: smoothness and responsiveness pass (2026-12-10)
+## Slow and fast device pass (2026-12-11)
 
-**Fixed: the native engine did not compile.** `lastBump` in `dfox_engine.cpp` was declared inside a `//` comment, so
-`maybeGrowOutputBuffer()` failed with "'lastBump' was not declared". Declared properly now. Nothing from the adaptive-buffer
-work could have run in an APK built from the previous source.
+**Audio / latency**
+- `AudioContext` latency hint now follows the device tier: `playback` (low), `balanced` (mid), `interactive` (high). Audio Safe mode forces `playback`.
+- Native engine polling interval is tier based (80 / 55 / 40 ms) and backs off automatically when a bridge call is slow, so a weak phone is never flooded with calls.
+- Metronome scheduler lookahead is 0.35 s / 0.2 s / 0.12 s by tier, so a busy main thread cannot make clicks late or uneven.
 
-Audio thread (C++, `native/android/cpp/dfox_mix.h`, unit-tested off-device by `tests/test-native-mix.cpp`):
-- **Click-free faders/pan.** Every edit builds a new mix; gains used to step once per block (zipper noise while dragging). Each layer now
-  keeps its last gain (`GainState`, carried across mixes) and ramps to the new one over 480 frames (~10 ms). Test: a 0.2 -> 1.0 move
-  steps at most 0.0017 per sample instead of 0.8 in one sample.
-- **Cheaper mixing.** Blocks a clip is not under are rejected up front; same-rate stems (placed on a whole frame, at most half a frame off)
-  are copied with no per-sample double math or interpolation. About 1.6x faster on a desktop CPU. The callback was never close to its
-  budget (about 20 us of 10,000 us for 24 stems), so this is headroom for weak phones, not the main fix.
+**Smoothness**
+- `perf.ts` has a frame-time governor. The studio loop reports each frame; sustained slow frames raise a stress level that thins out the readout, meters and live waveform, and at the top level switches the app to the `low-end` look (no blur, no long animations). It relaxes again after a few seconds of smooth frames.
+- Playhead moves with a GPU `transform` (no layout each frame). Viewport width comes from a `ResizeObserver` cache instead of reading `clientWidth` every frame. DOM writes only happen when a value changed, so an idle studio costs almost nothing.
+- Live recording waveform repaints only when new peaks arrive or the view scrolls, with a coarser step on slow devices.
+- Clip waveforms coalesce resizes into one repaint per frame (pinch-zoom) and skip no-op resizes; canvas pixel ratio is capped at 1 on low tier.
 
-JS / bridge (`src/nativeAudio.ts`, `tests/test-native-flow.cjs`):
-- **No long UI freezes while preparing stems.** The content hash, the mono check and the upload buffer ran as single loops over the whole layer.
-  They now run in ~6 ms slices, and the upload body is built as a Blob (no 100+ MB Float32Array). Longest freeze preparing a 3-minute stereo
-  take: 158 ms -> 11 ms on a desktop CPU. Hash values are unchanged, so stems already cached on disk stay valid (no `STEM_VERSION` bump).
-- **Coalesced `applyMix`.** Dragging a fader no longer queues dozens of `setMix` bridge calls ahead of `poll()`; one is in flight and the
-  newest state replaces anything waiting (60 updates became 2 calls in the test).
-- **Back-off under load.** While the output is underrunning, the next stem render waits (at most 3 s per stem) so it stops competing with the
-  audio thread. Fed by the xrun counter from the existing poll.
-- **Faster "stop recording".** The take is downloaded as raw Float32 from the loopback server (`GET /take`), not Base64 through the bridge.
-  Falls back to the bridge on any failure.
+**Startup / loading**
+- Only the Library loads up front. Studio, FX, Settings/Help/Beats and Preview/Pro are separate chunks, and Studio + FX are prefetched when the browser is idle.
+- Firebase Auth loads after first paint (`authLazy.ts`); JSZip loads only when exporting or importing an archive. MP3 encoder was already on demand.
+- Service worker (`dfox-shell-v8`): hashed `/assets/*` are served cache-first with no network round-trip.
 
-Not verified here: the Kotlin and the C++ engine were compile-checked only against stubs (C++ with JNI/Oboe stubs; Kotlin by review), and nothing
-was run on a phone. Check on a device: `chrome://inspect` frame times while dragging a fader during playback, and the "Stop" time after a long take.
+**Not verified here (needs your machine / a device)**
+- No `node_modules` and no network were available in this session, so `npm run build`, `typecheck` and device tests were not run. Changed files were syntax-checked, `perf.ts` was strict-compiled and its tier/governor logic exercised, and the existing DSP tests (`limiter`, `master-render`, `metering`) pass. Please run `npm install && npm run build:strict` before shipping.
+- `interactive` latency on high tier trades a little dropout safety for lower monitoring latency; if any high-end device glitches with very heavy chains, change `audioLatencyHint()` in `perf.ts` to return `balanced`.
+- No software can guarantee zero glitches on every phone; confirm on a low-end and a flagship device with chrome://inspect.

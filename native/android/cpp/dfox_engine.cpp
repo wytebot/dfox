@@ -15,16 +15,19 @@
 #include <thread>
 #include <unordered_map>
 #include <vector>
-#include "dfox_mix.h"
 
 #define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, "DfoxAudio", __VA_ARGS__)
 namespace {
-using dfox::Clip; using dfox::GainState; using dfox::Item; using dfox::Mix;   // the mixing core lives in dfox_mix.h (unit-tested off-device)
+struct Clip { std::vector<float> data; int channels = 1; int rate = 48000; int64_t frames = 0; };
+// fadeFromFrame: -1 = no fade, -2 = start a short fade-in at the first rendered block (a clip that joins a mix that is already playing).
+struct Item { int id = 0; std::shared_ptr<Clip> clip; double startFrame = 0; float gl = 1, gr = 1; mutable int64_t fadeFromFrame = -1; };
+constexpr int64_t kJoinFade = 256;
+struct Mix { std::vector<Item> items; float master = .82f; int64_t endFrame = INT64_MAX; };
 
 class Engine : public oboe::AudioStreamDataCallback, public oboe::AudioStreamErrorCallback {
  public:
   std::shared_ptr<oboe::AudioStream> out, in;
-  int rate = 44100;
+  int rate = 48000;
   std::mutex ctl;
   std::unordered_map<int, std::shared_ptr<Clip>> clips;
   std::atomic<Mix*> active{nullptr};
@@ -38,23 +41,17 @@ class Engine : public oboe::AudioStreamDataCallback, public oboe::AudioStreamErr
   std::thread drainThread; std::atomic<bool> drainRun{false};
   std::mutex takeMu; std::vector<float> take, peaks;
   std::atomic<float> inPeak{0}, outPeak{0};
-  float limGain = 1.f;   // render-thread only: smooth gain reduction so loud mixes get quieter instead of crackling
   std::vector<float> inTmp = std::vector<float>(16384);
   int64_t idleFrames = 0;
   // adaptive output buffer: grows one burst at a time after an underrun and is remembered across stream restarts
-  int32_t outBufferFrames = 4096, lastXRun = 0;   // 4096-frame playback buffer (~85 ms at 48 kHz): steadier on slow phones; still grows one burst after an underrun
-  std::chrono::steady_clock::time_point lastBump{};
+  int32_t outBufferFrames = 0, lastXRun = 0; std::chrono::steady_clock::time_point lastBump{};
   std::atomic<int32_t> xrunsPub{0}, bufferPub{0};   // read lock-free by nPoll
 
   // ---------- streams ----------
   bool openOutput() {
-    // Playback uses the shared, power-friendly profile with a larger buffer. Low latency + exclusive is kept only while
-    // the mic input is open (live monitoring or recording), where the round trip matters.
-    const bool monitoring = in != nullptr;
     oboe::AudioStreamBuilder b;
-    b.setDirection(oboe::Direction::Output)
-     ->setPerformanceMode(monitoring ? oboe::PerformanceMode::LowLatency : oboe::PerformanceMode::None)
-     ->setSharingMode(monitoring ? oboe::SharingMode::Exclusive : oboe::SharingMode::Shared)->setFormat(oboe::AudioFormat::Float)
+    b.setDirection(oboe::Direction::Output)->setPerformanceMode(oboe::PerformanceMode::LowLatency)
+     ->setSharingMode(oboe::SharingMode::Exclusive)->setFormat(oboe::AudioFormat::Float)
      ->setChannelCount(oboe::ChannelCount::Stereo)->setSampleRate(rate)
      ->setSampleRateConversionQuality(oboe::SampleRateConversionQuality::Medium)
      ->setUsage(oboe::Usage::Media)->setContentType(oboe::ContentType::Music)
@@ -108,18 +105,22 @@ class Engine : public oboe::AudioStreamDataCallback, public oboe::AudioStreamErr
 
   // ---------- realtime ----------
   void render(float* o, int n, int64_t pos, const Mix& m) {
-    dfox::mixBlock(o, n, pos, rate, m);
-    {
-      // Gain-riding limiter ahead of the soft ceiling: when the summed mix would overdrive it, pull the whole mix down
-      // quickly and let it back up slowly. The tanh stage below then only catches the tiny remainder (no crackle).
-      float peakIn = 0;
-      for (int i = 0; i < n * 2; i++) { const float a = std::fabs(o[i] * m.master); if (a > peakIn) peakIn = a; }
-      const float want = peakIn > 0.80f ? 0.80f / peakIn : 1.f;
-      const float g0 = limGain;
-      const float g1 = want < g0 ? want : std::min(want, g0 + (float)n / (float)(rate * 0.25));
-      const float inv = 1.f / (float)std::max(1, n);
-      for (int i = 0; i < n; i++) { const float g = g0 + (g1 - g0) * ((float)i * inv); o[2 * i] *= g; o[2 * i + 1] *= g; }
-      limGain = g1;
+    for (const Item& it : m.items) {
+      if (it.fadeFromFrame == -2) it.fadeFromFrame = pos;
+      const int64_t ff = it.fadeFromFrame;
+      const Clip& c = *it.clip; const double ratio = (double)c.rate / rate; const float* d = c.data.data(); const int ch = c.channels;
+      int64_t i0 = (int64_t)std::max(0.0, std::ceil(it.startFrame - (double)pos));
+      for (int64_t i = i0; i < n; i++) {
+        double cf = ((double)(pos + i) - it.startFrame) * ratio; int64_t k = (int64_t)cf;
+        if (k < 0) continue;   // negative nudge: this output frame is before the clip's first sample
+        if (k >= c.frames) break;
+        float f = (float)(cf - (double)k); int64_t k2 = (k + 1 < c.frames) ? k + 1 : k;
+        float r = 1.f;
+        if (ff >= 0) { int64_t dd = pos + i - ff; if (dd < kJoinFade) r = dd <= 0 ? 0.f : (float)dd / (float)kJoinFade; }
+        const float gL = it.gl * r, gR = it.gr * r;
+        if (ch == 1) { float s = d[k] + (d[k2] - d[k]) * f; o[2 * i] += s * gL; o[2 * i + 1] += s * gR; }
+        else { float a = d[k * 2] + (d[k2 * 2] - d[k * 2]) * f, b = d[k * 2 + 1] + (d[k2 * 2 + 1] - d[k * 2 + 1]) * f; o[2 * i] += a * gL; o[2 * i + 1] += b * gR; }
+      }
     }
     float pk = 0;
     for (int i = 0; i < n * 2; i++) {
@@ -278,16 +279,9 @@ FN(void, nSetMix)(JNIEnv* env, jobject, jintArray ids, jdoubleArray starts, jflo
   env->GetFloatArrayRegion(gains, 0, n, ga.data()); env->GetFloatArrayRegion(pans, 0, n, pa.data());
   auto* m = new Mix(); m->master = master; m->endFrame = endSec > 0 ? (int64_t)(endSec * E->rate) : INT64_MAX;
   std::lock_guard<std::mutex> l(E->ctl);
-  Mix* prev = E->active.load(std::memory_order_acquire);   // only replaced under E->ctl, which we hold
-  std::vector<char> claimed(prev ? prev->items.size() : 0, 0);
   for (jsize i = 0; i < n; i++) {
     auto f = E->clips.find(id[i]); if (f == E->clips.end()) continue;
     Item it; it.id = id[i]; it.clip = f->second; it.startFrame = st[i] * E->rate;
-    // A stem at the device rate is placed on a whole frame (at most half a frame, ~11 us, off): the mixer then copies instead of interpolating.
-    if (it.clip->rate == E->rate) it.startFrame = std::round(it.startFrame);
-    // Continue the previous gain of the same layer (n-th item with this id) so a fader / pan move ramps instead of stepping.
-    if (prev) for (size_t pi = 0; pi < prev->items.size(); pi++) if (!claimed[pi] && prev->items[pi].id == it.id) { claimed[pi] = 1; it.gs = prev->items[pi].gs; break; }
-    if (!it.gs) it.gs = std::make_shared<GainState>();
     float g = std::max(0.f, ga[i]), p = std::max(-1.f, std::min(1.f, pa[i]));
     if (it.clip->channels == 1) { float ang = (p + 1.f) * (float)M_PI / 4.f; it.gl = g * std::cos(ang); it.gr = g * std::sin(ang); }
     else { it.gl = g * (p > 0 ? std::cos(p * (float)M_PI / 2.f) : 1.f); it.gr = g * (p < 0 ? std::cos(-p * (float)M_PI / 2.f) : 1.f); }

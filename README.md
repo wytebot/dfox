@@ -76,7 +76,7 @@ Firebase project config for `dfox-61` is initialized in `src/firebase.ts`. Googl
 
 Before Android sign-in works:
 1. In Firebase Console, enable Google under Authentication > Sign-in method.
-2. Register the Android app ID `com.dfox.studio`, add debug/upload/Play App Signing SHA-1 and SHA-256 fingerprints, and place the downloaded `google-services.json` in `android/app/`.
+2. Register the Android app ID `com.dfox.studio`, add debug/upload/Play App Signing SHA-1 and SHA-256 fingerprints, and download the Android config. Save it as **`google.json` in the project root** (the name `google-services.json` also works). Run `npm run native:signin` to check it; it is copied to `android/app/google-services.json` automatically.
 3. Follow the plugin's Android Gradle setup for Google Credential Manager, then run `npm install` and `npx cap sync android`.
 4. Add authorized web domains for the PWA.
 
@@ -97,6 +97,6 @@ The current upgrade adds a non-destructive recording safeguard: Record always cr
 Validation in this environment: source syntax parsing passed. Dependency-backed `npm run typecheck` and `npm run build` could not run because this checkout has no installed dependencies and the npm registry connection timed out. Install dependencies and rerun both commands before release. Android build, microphone capture, and performance require device testing.
 
 ## Sign-in flow (native vs browser)
-- **Android APK:** `googleSignIn()` opens the system Google account picker (Credential Manager) through `@capacitor-firebase/authentication`, then signs the WebView into Firebase with the returned ID token. Needs `google-services.json` in `android/app/` and the debug, upload and Play App Signing SHA-1/SHA-256 fingerprints registered for `com.dfox.studio`. Run `npx cap sync android` after changes.
+- **Android APK:** `googleSignIn()` opens the system Google account picker (Credential Manager) through `@capacitor-firebase/authentication`, then signs the WebView into Firebase with the returned ID token. Needs `google.json` (or `google-services.json`) in the project root (`npm run native:signin` validates it and copies it into `android/app/`; `npm run cap:sync` does both and syncs) and the debug, upload and Play App Signing SHA-1/SHA-256 fingerprints registered for `com.dfox.studio`. Run `npx cap sync android` after changes.
 - **Browser / PWA:** full-page redirect (`signInWithRedirect`), completed on load by `completeRedirectSignIn()`. Add the site's domain under Firebase Authentication > Settings > Authorized domains. If the site is not served from the Firebase `authDomain`, host the site on that domain or proxy `/__/auth/` to it so redirect sign-in works in browsers that partition storage.
 - Dismissing the picker is silent; other failures show a toast.
