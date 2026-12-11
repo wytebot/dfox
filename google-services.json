@@ -1,0 +1,47 @@
+{
+  "project_info": {
+    "project_number": "918644565270",
+    "project_id": "dfox-61",
+    "storage_bucket": "dfox-61.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:918644565270:android:a1a2ad4a4b6bc539471c37",
+        "android_client_info": {
+          "package_name": "app.dfoxedac.vercel"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "918644565270-j8tdnpqd570p9fqb3rp80t126nbgi8tj.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "app.dfoxedac.vercel",
+            "certificate_hash": "1add8ae4ac21f9ae21cef0fc6cf673b05aafc9be"
+          }
+        },
+        {
+          "client_id": "918644565270-t6adu9hgjiu63uldc3ij8jj502s5memo.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCw4YvOpA0MBdfwtzpKr_o41EIvETc9D2U"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "918644565270-t6adu9hgjiu63uldc3ij8jj502s5memo.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
