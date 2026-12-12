@@ -189,7 +189,7 @@
         // hysteresis: stay on the current note until another one is clearly closer
         if (this.curNote !== null && this.curNote !== note && Math.abs(this.curNote - midi) < Math.abs(note - midi) + 0.2) note = this.curNote;
         this.curNote = note;
-        var amount = 1 - Math.pow(1 - this.strength / 100, 4);
+        var amount = Math.pow(Math.max(0, Math.min(100, this.strength)) / 100, 1.25); // same curve as audio.worker.ts
         cents = (note - midi) * amount * 100;
       } else this.curNote = null;
       var alpha = 1 - Math.exp(-hopSec / (Math.max(2, Math.min(60, this.retuneMs)) / 1000));
