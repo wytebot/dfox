@@ -211,11 +211,14 @@ function applyBiquad(ch:Chan,sr:number,kind:'highpass'|'peaking'|'lowshelf'|'hig
 }
 /** Chest, clarity and air curve; deliberately gentle enough for repeated use. */
 function vocalTone(ch:Chan,sr:number):Chan{
-  let out=applyBiquad(ch,sr,'highpass',70,0,.707);
-  out=applyBiquad(out,sr,'peaking',130,4,.8);   // chest body: controlled 115–145 Hz weight, not sub-bass hype
-  out=applyBiquad(out,sr,'peaking',320,-3.5,1.05); // reduce low-mid boxiness without hollowing the chest
-  out=applyBiquad(out,sr,'peaking',3800,4,.82);
-  return applyBiquad(out,sr,'highshelf',10000,4.5,.707);
+  // Spec: one vocal tone pass. HP 80 Hz, chest body +2 dB at 135 Hz, mud cut -3 dB at 300 Hz,
+  // phone-mic nasal honk -1.5 dB at 950 Hz, smooth presence +2 dB at 4.8 kHz, air shelf +2.5 dB at 11.5 kHz.
+  let out=applyBiquad(ch,sr,'highpass',80,0,.707);
+  out=applyBiquad(out,sr,'peaking',135,2,.8);
+  out=applyBiquad(out,sr,'peaking',300,-3,1.1);
+  out=applyBiquad(out,sr,'peaking',950,-1.5,1.3);
+  out=applyBiquad(out,sr,'peaking',4800,2,.9);
+  return applyBiquad(out,sr,'highshelf',11500,2.5,.707);
 }
 /** Low-level even-harmonic-friendly soft saturation with unity small-signal gain. */
 function warmSaturate(ch:Chan,drive=1.22):Chan{

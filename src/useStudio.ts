@@ -81,12 +81,15 @@ const voiceDefaults=(t:Track):Partial<Track>=>({
 const AUTO_CLEAN_STRENGTH=75;
 const autoCleanFx=(fx:Track['effects'],live=false):Track['effects']=>({...fx,
  pitch:{...fx.pitch,enabled:true,strength:AUTO_CLEAN_STRENGTH,retuneSpeedMs:retuneForStrength(AUTO_CLEAN_STRENGTH)},
- compressor:{...fx.compressor,enabled:true,preset:'Rap punch',amount:60,mix:100},
- bass:{...fx.bass,enabled:true,preset:'Massive deep',amount:70,mix:100},
- limiter:{...fx.limiter,enabled:true,amount:55,mix:100},
+ compressor:{...fx.compressor,enabled:true,preset:'Rap punch',amount:50,mix:100},
+ highpass:{...fx.highpass,enabled:true,amount:30,mix:100},
+ bass:{...fx.bass,enabled:true,preset:'Warmth',amount:32,mix:100},
+ deesser:{...fx.deesser,enabled:true,preset:'Soft S control',amount:40,mix:100},
+ saturation:{...fx.saturation,enabled:true,preset:'Warm tape',amount:20,mix:18},
+ limiter:{...fx.limiter,enabled:true,preset:'Transparent peak',amount:30,mix:100},
  ...(live?{}:{
-  transient:{...fx.transient,enabled:true,preset:'Punchy attack',amount:65,mix:100},
-  eq:{...fx.eq,enabled:true,preset:'Vocal clarity',amount:50,mix:100}})});
+  transient:{...fx.transient,enabled:true,preset:'Punchy attack',amount:35,mix:100},
+  eq:{...fx.eq,enabled:true,preset:'Vocal clarity',amount:42,mix:100}})});
 const AUTO_CLEAN_CARDS:FxCard[]=[
  {id:'tune',name:'Auto Tune',desc:`Tune to the key at ${AUTO_CLEAN_STRENGTH}% strength`,kind:'tune',strength:AUTO_CLEAN_STRENGTH},
  {id:'bass-punch',name:'Bass & Punch',desc:'Heavy low end and tight attack',kind:'effect',strength:100,levels:{bass:70,transient:65},presets:{bass:'Massive deep',transient:'Punchy attack'}}];
@@ -564,7 +567,7 @@ export function useStudio(){
  // ---------- Auto Clean: on demand, or switched on for live monitoring and new recordings ----------
  const levelAndLimitBuf=(buf:AudioBuffer)=>{
   const out=new AudioBuffer({length:buf.length,numberOfChannels:buf.numberOfChannels,sampleRate:buf.sampleRate});
-  const rms=activeLevel(buf),gain=rms>0?Math.min(rms<.004?8:40,.25/rms):1;   // loud: voiced parts to a strong level, then look-ahead limited
+  const rms=activeLevel(buf),gain=rms>0?Math.min(rms<.004?8:40,.125/rms):1;   // loud: voiced parts to a strong level, then look-ahead limited
   for(let c=0;c<buf.numberOfChannels;c++){const src=buf.getChannelData(c),dst=out.getChannelData(c);for(let i=0;i<src.length;i++)dst[i]=src[i]*gain}
   return limitBuffer(engine.ctx,out,.89);
  };
