@@ -14,7 +14,7 @@ import {masterToTarget,type MasterResult} from './masterRender';
 import {MeterTap} from './meterTap';
 import {watchAppState,isPickingFile} from './lifecycle';
 /** The only effects the app keeps: pitch, bass, punch and clean dynamics/tone. Everything else is removed from the graph. */
-export const LIGHT_FX_KEYS=['pitch','bass','transient','compressor','eq','deesser','highpass','limiter','reverb'] as const;
+export const LIGHT_FX_KEYS=['pitch','bass','transient','compressor','eq','deesser','highpass','limiter','reverb','echo'] as const;
 export type EffectKey = 'pitch'|'compressor'|'eq'|'echo'|'reverb'|'bass'|'chorus'|'gate'|'deesser'|'saturation'|'limiter'|'stereo'|'highpass'|'flanger'|'phaser'|'tremolo'|'bitcrusher'|'autopan'|'ringRobot'|'ringBell'|'ringTremor'|'lofitape'|'vinyl'|'sweepLow'|'sweepBand'|'sweepTide'|'voiceHigh'|'voiceBaby'|'voiceBehind'|'exciter'|'transient'|'autowah'|'spring'|'parallel'|'vocalDepth';
 /** Effects whose presets used to share one slot are now separate effects, each with its own switch and slider and able to run together. */
 export const VOICE_KEYS=['voiceHigh','voiceBaby','voiceBehind'] as const;
@@ -1310,6 +1310,17 @@ function fftInPlace(re:Float32Array,im:Float32Array,inverse:boolean){
   for(let i=0;i<n;i+=len){let cr=1,ci=0;for(let k=0;k<len/2;k++){const a=i+k,b=a+len/2,xr=re[b]*cr-im[b]*ci,xi=re[b]*ci+im[b]*cr;re[b]=re[a]-xr;im[b]=im[a]-xi;re[a]+=xr;im[a]+=xi;const t=cr*wr-ci*wi;ci=cr*wi+ci*wr;cr=t}}
  }
  if(inverse)for(let i=0;i<n;i++){re[i]/=n;im[i]/=n}
+}
+
+/** De-esser for one clip: the same sibilance control the effect rack uses, rendered into the clip. `amount` is 0-100. The compressor's ~6 ms look-ahead is trimmed so the clip keeps its timing. */
+export async function deEssBuffer(ctx:BaseAudioContext,src:AudioBuffer,amount=50,preset='Soft S control'):Promise<AudioBuffer>{
+ const lat=Math.round(.006*src.sampleRate),fx=defaultEffects();
+ fx.deesser={...fx.deesser,enabled:true,amount:clamp(amount,0,100),mix:100,preset};
+ const off=new OfflineAudioContext(src.numberOfChannels,src.length+lat,src.sampleRate),s=off.createBufferSource();
+ s.buffer=src;connectTrackEffects(off,s,fx).connect(off.destination);s.start();
+ const r=await off.startRendering(),out=ctx.createBuffer(src.numberOfChannels,src.length,src.sampleRate);
+ for(let c=0;c<src.numberOfChannels;c++)out.getChannelData(c).set(r.getChannelData(c).subarray(lat,lat+src.length));
+ return out;
 }
 
 /** Spectral-gate noise reduction. The noise profile is learned from the quietest

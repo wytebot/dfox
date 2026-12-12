@@ -3,6 +3,8 @@ import type {DfoxUser} from './authLazy';
 
 /** Pricing is defined in USD; every price is shown with its naira equivalent. */
 export type PlanId='daily'|'weekly'|'monthly'|'yearly';
+/** Which card currency the payer chooses. The server prices the plan in it; the hosted page takes dollar and naira cards. */
+export type PayCurrency='USD'|'NGN';
 export type Plan={id:PlanId;name:string;usd:number;days:number;period:string;popular?:boolean};
 export const PLANS:Plan[]=[
  {id:'daily',name:'Daily',usd:0.5,days:1,period:'24 hours'},
@@ -30,6 +32,74 @@ function readCache(uid:string):Cache|null{try{const raw=localStorage.getItem(cac
  return{ent,offset:Number.isFinite(c.offset)?Number(c.offset):0,highWater:Number.isFinite(c.highWater)?Number(c.highWater):0,rate:Number(c.rate)>0?Number(c.rate):DEFAULT_USD_NGN}}catch{return null}}
 function writeCache(uid:string,c:Cache){try{localStorage.setItem(cacheKey(uid),JSON.stringify(c))}catch{/* storage unavailable: server remains the source of truth */}}
 
+/** A checkout that was opened but not yet confirmed by the server. Only used to decide when to poll; it never grants Pro. */
+export type PendingPay={plan:PlanId;at:number;prevExpiresAt:number;ref?:string};
+const pendingKey=(uid:string)=>`dfox.pending-pay.${uid}`;
+/** Polling for a payment stops mattering after this long (the payer has long since left or abandoned it). */
+const PENDING_TTL=30*60_000;
+function readPending(uid:string):PendingPay|null{try{const raw=localStorage.getItem(pendingKey(uid));if(!raw)return null;const p=JSON.parse(raw) as Partial<PendingPay>;
+ if(!isPlan(p.plan)||!Number.isFinite(p.at)||Date.now()-Number(p.at)>PENDING_TTL||Number(p.at)>Date.now()+60_000){localStorage.removeItem(pendingKey(uid));return null}
+ return{plan:p.plan,at:Number(p.at),prevExpiresAt:Number.isFinite(p.prevExpiresAt)?Number(p.prevExpiresAt):0,ref:typeof p.ref==='string'?p.ref:undefined}}catch{return null}}
+function writePending(uid:string,p:PendingPay|null){try{if(p)localStorage.setItem(pendingKey(uid),JSON.stringify(p));else localStorage.removeItem(pendingKey(uid))}catch{/* storage unavailable: the server still grants Pro, the app just checks on focus instead */}}
+
+const FETCH_MS=12_000;
+const sleep=(ms:number)=>new Promise<void>(r=>window.setTimeout(r,ms));
+/** Authenticated call to our billing server: hard timeout, and one retry with a freshly minted ID token if the first one was rejected. */
+async function billingFetch(user:DfoxUser,path:string,init:RequestInit={}):Promise<Response>{
+ const ctl=new AbortController(),timer=window.setTimeout(()=>ctl.abort(),FETCH_MS);
+ try{
+  const send=async(force:boolean)=>fetch(path,{...init,headers:{...(init.headers as Record<string,string>|undefined),Authorization:`Bearer ${await user.getIdToken(force)}`},signal:ctl.signal,cache:'no-store'});
+  const res=await send(false);
+  return res.status===401?await send(true):res;
+ }finally{window.clearTimeout(timer)}
+}
+/** Only https links (or http on localhost for development) may be opened as a checkout page. */
+export function safeCheckoutUrl(raw:string):string|null{
+ try{const u=new URL(raw,window.location.origin);
+  if(u.protocol==='https:'||(u.protocol==='http:'&&(u.hostname==='localhost'||u.hostname==='127.0.0.1')))return u.href;
+ }catch{/* not a URL */}
+ return null;
+}
+let checkoutBusy=false;
+/**
+ * Starts a one-time payment: the server creates the Flutterwave hosted checkout for the plan (the amount is decided server-side, never by the client)
+ * and returns the page to pay on. The pending order is remembered so Pro can be confirmed the moment the payer comes back.
+ */
+export async function beginCheckout(user:DfoxUser,plan:PlanId,prevExpiresAt=0,currency:PayCurrency='NGN'):Promise<void>{
+ if(checkoutBusy)throw new Error('A checkout is already opening. Please wait a moment.');
+ if(!PLANS.some(p=>p.id===plan))throw new Error('Choose a plan to continue.');
+ checkoutBusy=true;
+ try{
+  let res:Response;
+  try{res=await billingFetch(user,'/api/billing/checkout',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({plan,currency})})}
+  catch(e){throw new Error((e as Error)?.name==='AbortError'?'Checkout timed out. Check your connection and try again.':'Could not reach the billing server. Check your connection and try again.')}
+  const data=await res.json().catch(()=>({})) as {checkoutUrl?:unknown;message?:unknown;txRef?:unknown;tx_ref?:unknown;reference?:unknown};
+  if(!res.ok||typeof data.checkoutUrl!=='string'){
+   const msg=typeof data.message==='string'&&data.message.trim()?data.message.trim().slice(0,200):res.status===404?'Billing is not set up on the server yet.':res.status===401?'Please sign in again to continue.':res.status===429?'Too many attempts. Please wait a minute and try again.':'Could not start checkout. Please try again.';
+   throw new Error(msg);
+  }
+  const url=safeCheckoutUrl(data.checkoutUrl);
+  if(!url)throw new Error('The billing server returned an invalid checkout link.');
+  const ref=[data.txRef,data.tx_ref,data.reference].find((x):x is string=>typeof x==='string'&&x.length>0&&x.length<120);
+  writePending(user.uid,{plan,at:Date.now(),prevExpiresAt,ref});
+  window.location.assign(url);
+ }finally{checkoutBusy=false}
+}
+/** Result of returning from the payment page, read from the redirect URL. The URL is only a hint to start checking: the server decides. */
+function readPaymentReturn():'failed'|'return'|null{
+ try{
+  const q=new URLSearchParams(window.location.search),keys=['status','payment','tx_ref','transaction_id','charge_id','billing'];
+  if(!keys.some(k=>q.has(k)))return null;
+  const st=(q.get('status')||q.get('payment')||'').toLowerCase();
+  const failed=['cancelled','canceled','failed','declined','error'].includes(st);
+  const ours=q.has('tx_ref')||q.has('transaction_id')||q.has('charge_id')||q.get('billing')==='return'||q.has('payment');
+  if(!ours&&!failed)return null;
+  keys.forEach(k=>q.delete(k));
+  const rest=q.toString();window.history.replaceState(null,'',window.location.pathname+(rest?`?${rest}`:'')+window.location.hash);
+  return failed?'failed':'return';
+ }catch{return null}
+}
+
 export function remainingLabel(ms:number){
  if(ms<=0)return 'expired';const m=Math.floor(ms/60000),h=Math.floor(m/60),d=Math.floor(h/24);
  return d>=2?`${d} days left`:h>=1?`${h}h ${m%60}m left`:`${Math.max(1,m)} min left`;
@@ -48,6 +118,9 @@ export function useBilling(user:DfoxUser|null,onChange:(msg:string)=>void){
  const [rate,setRate]=useState(DEFAULT_USD_NGN);
  const [tick,setTick]=useState(0);
  const offset=useRef(0),high=useRef(0),uidRef=useRef<string|null>(null),notify=useRef(onChange),wasPro=useRef(false);
+ const [pending,setPending]=useState<PendingPay|null>(null);
+ const [checking,setChecking]=useState(false);
+ const inflight=useRef<Promise<boolean>|null>(null),serverEnt=useRef<Entitlement|null>(null),waiting=useRef(false),confirmRef=useRef<(ms?:number)=>Promise<boolean>>(async()=>false);
  notify.current=onChange;
 
  const now=()=>{const t=Date.now()+offset.current;if(t<high.current-60_000)return high.current;if(t>high.current)high.current=t;return t};
@@ -57,23 +130,69 @@ export function useBilling(user:DfoxUser|null,onChange:(msg:string)=>void){
 
  const persist=(uid:string,e:Entitlement|null,r:number)=>writeCache(uid,{ent:e,offset:offset.current,highWater:high.current,rate:r});
 
- const refresh=useCallback(async():Promise<boolean>=>{
+ const doRefresh=useCallback(async():Promise<boolean>=>{
   const u=user;if(!u)return false;
+  const attempt=async()=>{
+   const res=await billingFetch(u,'/api/billing/status');
+   // A definite "no" (signed in but no entitlement) is an answer; only server trouble falls through to the cache.
+   if(res.status>=500||res.status===429)throw new Error(`status ${res.status}`);
+   if(!res.ok)return null;
+   return await res.json() as StatusReply;
+  };
   try{
-   const token=await u.getIdToken();
-   const res=await fetch('/api/billing/status',{headers:{Authorization:`Bearer ${token}`},cache:'no-store'});
-   if(!res.ok)throw new Error(`status ${res.status}`);
-   const d=await res.json() as StatusReply;
+   let d:StatusReply|null;
+   try{d=await attempt()}catch{await sleep(700);d=await attempt()}
+   if(!d)throw new Error('status rejected');
    if(Number.isFinite(d.serverTime))offset.current=Number(d.serverTime)-Date.now();
    const r=Number(d.usdNgnRate)>0?Number(d.usdNgnRate):rate;setRate(r);
    const next=d.active&&isPlan(d.plan)&&Number.isFinite(d.expiresAt)&&Number(d.expiresAt)>Date.now()+offset.current?{plan:d.plan,expiresAt:Number(d.expiresAt)}:null;
-   setEnt(next);persist(u.uid,next,r);return !!next;
+   serverEnt.current=next;setEnt(next);persist(u.uid,next,r);return !!next;
   }catch{
    // Offline / server unreachable: fall back to the cached grant, but only inside its paid period.
    const c=readCache(u.uid);return !!c?.ent&&c.ent.expiresAt>now();
   }
  // eslint-disable-next-line react-hooks/exhaustive-deps
  },[user,rate]);
+ /** One status call at a time: focus, visibility, polling and export checks share the same request. */
+ const refresh=useCallback(():Promise<boolean>=>{
+  if(inflight.current)return inflight.current;
+  const p=doRefresh().finally(()=>{inflight.current=null});inflight.current=p;return p;
+ },[doRefresh]);
+
+ /**
+  * After a payment: asks the server until it has verified the charge and extended Pro (the webhook can lag the redirect by a few seconds).
+  * Success needs the SERVER to report an expiry later than before the purchase, so a cached or stale answer can never count.
+  */
+ confirmRef.current=async(maxMs=120_000)=>{
+  const u=user;if(!u||waiting.current)return false;
+  const p=readPending(u.uid);if(!p){setPending(null);return false}
+  waiting.current=true;setPending(p);setChecking(true);
+  const end=Date.now()+maxMs;let delay=1500;
+  try{
+   for(;;){
+    await refresh();
+    const e=serverEnt.current;
+    if(e&&e.expiresAt>now()&&e.expiresAt>p.prevExpiresAt){
+     writePending(u.uid,null);setPending(null);
+     notify.current(`Payment confirmed. Pro is unlocked · ${remainingLabel(e.expiresAt-now())}`);return true;
+    }
+    if(Date.now()+delay>end)break;
+    await sleep(delay);delay=Math.min(8000,Math.round(delay*1.5));
+    if(!readPending(u.uid)){setPending(null);return false}
+   }
+   if(maxMs>=60_000)notify.current('Still confirming your payment. Pro unlocks by itself once it is verified, so you can keep working.');
+   return false;
+  }finally{waiting.current=false;setChecking(false)}
+ };
+ const confirmPayment=useCallback((ms?:number)=>confirmRef.current(ms),[]);
+ /** "I didn't complete a payment": stops waiting for it. */
+ const dismissPending=useCallback(()=>{if(uidRef.current)writePending(uidRef.current,null);setPending(null)},[]);
+ /** Opens the payment page for a plan. Extending while Pro is active stacks on the current expiry. */
+ const checkout=useCallback(async(plan:PlanId,currency:PayCurrency='USD')=>{
+  if(!user)throw new Error('Sign in with Google to continue to payment.');
+  await beginCheckout(user,plan,serverEnt.current?.expiresAt??ent?.expiresAt??0,currency);
+ // eslint-disable-next-line react-hooks/exhaustive-deps
+ },[user,ent]);
 
  // Load cache instantly, then verify with the server; re-verify when the app returns to the foreground.
  useEffect(()=>{
@@ -81,8 +200,11 @@ export function useBilling(user:DfoxUser|null,onChange:(msg:string)=>void){
   uidRef.current=user.uid;
   const c=readCache(user.uid);
   if(c){offset.current=c.offset;high.current=c.highWater;setRate(c.rate);setEnt(c.ent&&c.ent.expiresAt>now()?c.ent:null)}
-  void refresh();
-  const onVis=()=>{if(document.visibilityState==='visible')void refresh()};
+  const back=readPaymentReturn(),p=readPending(user.uid);
+  if(back==='failed'&&p){writePending(user.uid,null);setPending(null);notify.current('Payment was not completed. You can try again whenever you are ready.')}
+  else setPending(p);
+  void refresh().then(()=>{if(readPending(user.uid))void confirmRef.current(back==='return'?120_000:30_000)});
+  const onVis=()=>{if(document.visibilityState!=='visible')return;if(readPending(user.uid))void confirmRef.current(20_000);else void refresh()};
   document.addEventListener('visibilitychange',onVis);window.addEventListener('focus',onVis);
   return()=>{document.removeEventListener('visibilitychange',onVis);window.removeEventListener('focus',onVis)};
  // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -108,5 +230,5 @@ export function useBilling(user:DfoxUser|null,onChange:(msg:string)=>void){
  /** Authoritative check used before exports. */
  const verifyPro=useCallback(async()=>{const ok=await refresh();return ok},[refresh]);
 
- return{isPro:active,plan:active?ent!.plan:null,expiresAt:active?ent!.expiresAt:0,msLeft,rate,refresh,verifyPro};
+ return{isPro:active,plan:active?ent!.plan:null,expiresAt:active?ent!.expiresAt:0,msLeft,rate,refresh,verifyPro,pending,checking,confirmPayment,dismissPending,checkout};
 }
