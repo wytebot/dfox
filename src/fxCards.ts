@@ -22,6 +22,9 @@ export type FxCard={
  mix?:number;
  /** effect: level of each effect at 100%, and its preset. */
  levels?:Partial<Record<EffectKey,number>>;
+ /** effect (delay): time between repeats in ms and how many repeats follow (0-100). */
+ timeMs?:number;
+ feedback?:number;
  presets?:Partial<Record<EffectKey,string>>;
 };
 
@@ -64,7 +67,8 @@ export function cardChange(t:Track,card:FxCard):CardChange{
  const keys=Object.keys(card.levels||{}) as EffectKey[];
  let eff=t.effects;
  for(const k of keys)eff={...eff,[k]:{...eff[k],enabled:card.strength>0,mix:(card.mix??100)*card.strength/100,// A reverb keeps its room size: Strength only sets how much of it is heard, so each space stays at its own distance.
-   amount:(card.levels?.[k]??50)*(k==='reverb'?1:card.strength/100),preset:card.presets?.[k]??eff[k].preset}};
+   amount:(card.levels?.[k]??50)*(k==='reverb'?1:card.strength/100),preset:card.presets?.[k]??eff[k].preset,
+   ...(k==='echo'&&card.timeMs!==undefined?{timeMs:card.timeMs,feedback:card.feedback??eff[k].feedback}:{})}};
  return {over:{effects:eff,manualFx:manual(t,keys),fxCards:replaceCard(t.fxCards,card)}};
 }
 
