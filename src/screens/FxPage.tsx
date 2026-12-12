@@ -53,6 +53,17 @@ const GROUPS:{label:string;cards:FxCard[]}[]=[
    {id:'reverb',name:'Big Stage',pro:true,desc:'Large, lively hall sound',kind:'effect',strength:100,mix:24,levels:{reverb:55},presets:{reverb:'Large hall'}},
    {id:'reverb',name:'Dreamy Wash',pro:true,desc:'Huge, soft and floating',kind:'effect',strength:100,mix:40,levels:{reverb:80},presets:{reverb:'Cathedral'}},
  ]},
+ {label:'Delay',cards:[
+   {id:'delay',name:'Slapback',desc:'One quick, close echo',kind:'effect',strength:100,mix:24,timeMs:110,feedback:12,levels:{echo:45},presets:{echo:'Slapback'}},
+   {id:'delay',name:'8th Note',desc:'Steady rhythmic repeats',kind:'effect',strength:100,mix:22,timeMs:240,feedback:30,levels:{echo:45},presets:{echo:'8th note bounce'}},
+   {id:'delay',name:'Dotted Quarter',desc:'Long, swinging repeats',kind:'effect',strength:100,mix:22,timeMs:360,feedback:34,levels:{echo:45},presets:{echo:'Dotted quarter'}},
+   {id:'delay',name:'Ping-Pong',desc:'Repeats bounce left and right',kind:'effect',strength:100,mix:24,timeMs:430,feedback:36,levels:{echo:50},presets:{echo:'Ping-pong'}},
+   {id:'delay',name:'Triplet Bounce',pro:true,desc:'Quick rolling triplet repeats',kind:'effect',strength:100,mix:22,timeMs:320,feedback:32,levels:{echo:45},presets:{echo:'Triplet bounce'}},
+   {id:'delay',name:'Right to Left',pro:true,desc:'Wide repeats that travel across the ears',kind:'effect',strength:100,mix:26,timeMs:420,feedback:38,levels:{echo:55},presets:{echo:'Right to left'}},
+   {id:'delay',name:'Slinky',pro:true,desc:'Bouncy, springy repeats',kind:'effect',strength:100,mix:22,timeMs:310,feedback:34,levels:{echo:45},presets:{echo:'Slinky'}},
+   {id:'delay',name:'Coin Drop',pro:true,desc:'Tight, fast, dropping repeats',kind:'effect',strength:100,mix:20,timeMs:160,feedback:40,levels:{echo:45},presets:{echo:'Coin drop'}},
+   {id:'delay',name:'Long Tail',pro:true,desc:'Slow echo that fades far away',kind:'effect',strength:100,mix:28,timeMs:480,feedback:55,levels:{echo:60},presets:{echo:'Dotted quarter'}},
+ ]},
  {label:'Panning',cards:[
    {id:'pan',name:'Panning',desc:'Place the voice left or right, or sweep it automatically',kind:'pan',strength:100},
    {id:'pan',name:'Hard Left',pro:true,desc:'Voice fully in the left ear',kind:'pan',strength:100,pos:-100,auto:false},
@@ -127,7 +138,7 @@ export function FxPage({s}:{s:Studio}){
  return <main className="page">
   <header className="topbar"><IconButton label="Back to Studio" onClick={()=>s.setScreen('studio')}><ArrowLeft/></IconButton><b className="bar-title">Effects</b><span/></header>
   <section className="vocal-pack-category">
-   <b>Auto Clean</b>
+   <b>Auto Clean{!s.isPro&&<Crown size={13} className="chip-pro" aria-label="Pro: free to try, export needs Pro"/>}</b>
    <div className="card">
     <p className="hint">Loud, bassy, punchy, steady (no shake) and auto tuned. Tap Apply on the selected vocal, or switch it on for live monitoring and every new recording.</p>
     <button type="button" className="btn primary full" onClick={()=>void s.autoClean()}>Apply Auto Clean</button>

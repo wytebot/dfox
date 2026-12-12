@@ -2,27 +2,31 @@ import {useMemo,useRef,useState} from 'react';
 import {AudioWaveform,Chrome,Crown,ShieldCheck,ArrowLeft,Download,Share2,Layers,Pencil,Music2,LoaderCircle} from 'lucide-react';
 import type {Studio} from '../useStudio';
 import {errorMessage} from '../lib';
-import {PLANS,fmtUsd,fmtNgn,remainingLabel,type PlanId} from '../billing';
+import {PLANS,fmtUsd,fmtNgn,remainingLabel,type PlanId,type PayCurrency} from '../billing';
 import {Sheet} from '../components/ui';
 
-async function startCheckout(s:Studio,plan:PlanId){
- const token=await s.user?.getIdToken();
- const res=await fetch('/api/billing/checkout',{method:'POST',headers:{'Content-Type':'application/json',Authorization:`Bearer ${token||''}`},body:JSON.stringify({plan,currency:'NGN'})});
- const data=await res.json();
- if(!res.ok||!data.checkoutUrl)throw new Error(data.message||'Billing checkout is not configured on the server.');
- window.location.assign(data.checkoutUrl);
+/** Pending-payment notice: shown after a checkout was opened and until the server confirms it. */
+function PendingPayment({s}:{s:Studio}){
+ const b=s.billing;
+ if(!b.pending)return null;
+ return <section className="pro-pending" role="status" aria-live="polite"><b><LoaderCircle size={15} className={b.checking?'processing-spin':''}/> {b.checking?'Confirming your payment…':'Waiting for payment confirmation'}</b>
+  <p>Pro unlocks as soon as the server verifies your payment. This can take a minute. If you already paid, you can leave this screen.</p>
+  <div className="row gap-8"><button type="button" className="btn subtle sm" disabled={b.checking} onClick={()=>void b.confirmPayment(60_000)}>Check now</button><button type="button" className="btn ghost sm" disabled={b.checking} onClick={b.dismissPending}>I didn't pay</button></div></section>;
 }
 
 /** Shown when a free user tries to export or share a mix that uses Pro features: what was used, and every plan with its price. */
 export function PaywallCard({s}:{s:Studio}){
  const [busy,setBusy]=useState<PlanId|null>(null);
+ const [cur,setCur]=useState<PayCurrency>('USD');
  const rate=s.billing.rate;
- const go=async(plan:PlanId)=>{setBusy(plan);try{await startCheckout(s,plan)}catch(e){s.notify(errorMessage(e,'Could not start checkout'))}finally{setBusy(null)}};
+ const go=async(plan:PlanId)=>{setBusy(plan);try{await s.billing.checkout(plan,cur)}catch(e){s.notify(errorMessage(e,'Could not start checkout'))}finally{setBusy(null)}};
  return <Sheet title="Unlock Pro to export" eyebrow="DFox Pro" subtitle="Everything stays free to try while you create. Exporting or sharing a mix that uses Pro features needs Pro." onClose={()=>s.setPaywall(false)}>
+  <PendingPayment s={s}/>
   <section className="pro-feature-list paywall-used"><b><Crown size={16}/> Pro features in this mix</b>
    {s.premiumUsage.length?s.premiumUsage.map((x,i)=><div key={i}><span>{x.track}</span><strong>{x.effect}</strong></div>):<p>No Pro features are active.</p>}
   </section>
   <section className="paywall-plans"><b>Choose a plan</b>
+   <div className="row gap-8" role="group" aria-label="Pay in"><button type="button" className={`btn sm ${cur==='USD'?'primary':'subtle'}`} aria-pressed={cur==='USD'} onClick={()=>setCur('USD')}>Pay in $ (USD)</button><button type="button" className={`btn sm ${cur==='NGN'?'primary':'subtle'}`} aria-pressed={cur==='NGN'} onClick={()=>setCur('NGN')}>Pay in ₦ (NGN)</button></div>
    {PLANS.map(p=><div className={`paywall-plan ${p.popular?'featured':''}`} key={p.id}>
     <span><strong>{p.name}{p.popular&&<em className="chip">POPULAR</em>}</strong><small>{p.period} access · one-time payment</small></span>
     <span className="paywall-price"><strong>{fmtUsd(p.usd)}</strong><small>≈ {fmtNgn(p.usd,rate)}</small></span>
@@ -30,7 +34,7 @@ export function PaywallCard({s}:{s:Studio}){
    </div>)}
    {!s.user&&<button type="button" className="btn primary full" disabled={s.authBusy} onClick={s.signInGoogle}><Chrome size={17}/>{s.authBusy?'Connecting…':'Sign in with Google to pay'}</button>}
   </section>
-  <p className="hint"><ShieldCheck size={14}/> No automatic renewal. Naira amounts are approximate (₦{rate.toLocaleString('en-NG')} per $1); the final charge is confirmed at checkout. Pro activates after the server verifies your payment.</p>
+  <p className="hint"><ShieldCheck size={14}/> No automatic renewal. Pay by card in dollars or naira on Flutterwave's secure page (PIN or OTP if your bank asks). Naira amounts are approximate (₦{rate.toLocaleString('en-NG')} per $1). Pro activates after the server verifies your payment.</p>
   <button type="button" className="btn subtle full" onClick={()=>s.setPaywall(false)}>Keep editing</button>
  </Sheet>;
 }
@@ -75,16 +79,17 @@ export function Preview({s}:{s:Studio}){
 }
 export function Pro({s}:{s:Studio}){
  const [busy,setBusy]=useState(false);
+ const [cur,setCur]=useState<PayCurrency>('USD');
  const rate=s.billing.rate;
- const start=async(plan:PlanId)=>{setBusy(true);try{await startCheckout(s,plan)}catch(e){s.notify(errorMessage(e,'Could not start checkout'))}finally{setBusy(false)}};
+ const start=async(plan:PlanId)=>{setBusy(true);try{await s.billing.checkout(plan,cur)}catch(e){s.notify(errorMessage(e,'Could not start checkout'))}finally{setBusy(false)}};
  return <main className="page pro-page"><header className="topbar"><button className="btn subtle sm" onClick={()=>s.setScreen('settings')}><ArrowLeft size={16}/> Back</button><b className="bar-title">DFox Pro</b><span/></header>
  <section className="pro-hero"><Crown size={30}/><span className="eyebrow">UNLOCK YOUR FULL SOUND</span><h1>Make every take count.</h1><p>Try premium processing in your mix. Upgrade when you're ready to export it.</p></section>
  <section className="pro-includes"><b>What Pro includes</b><ul>
   <li>Unlimited beats and voice layers (free: 1 beat + 1 voice)</li>
-  <li>Auto Clean, Denoise Voice and Auto Key Corrector in the clip menu</li>
+  <li>Auto Clean on the Effects page, plus Denoise Voice and Auto Key Corrector in the clip menu</li>
   <li>4 extra premium effects in every FX category</li>
   <li>Free to try everything · Pro is needed to export or share a mix that uses it</li></ul></section>
  <div className="pro-feature-list"><b>Premium features you've used</b>{s.premiumUsage.length?s.premiumUsage.map((x,i)=><div key={i}><span>{x.track}</span><strong>{x.effect}</strong></div>):<p>No premium effects currently active.</p>}</div>
- {!s.user?<section className="pro-feature-list"><b>Sign in to continue to secure payment</b><p>Your projects and recording tools remain available without an account. Google sign-in is only needed for premium billing.</p><button className="btn primary full" disabled={s.authBusy} onClick={s.signInGoogle}><Chrome size={17}/>{s.authBusy?'Connecting…':'Continue with Google'}</button></section>:<>{s.isPro&&<section className="pro-active"><b><Crown size={16}/> Pro is active</b><p>{PLANS.find(p=>p.id===s.billing.plan)?.name} plan · {remainingLabel(s.billing.msLeft)} · ends {new Date(s.billing.expiresAt).toLocaleString()}</p><small>Pro locks automatically when this period ends. Buy again to extend it.</small></section>}<div className="billing-grid">{PLANS.map(p=><article className={`billing-card ${p.popular?'featured':''}`} key={p.id}>{p.popular&&<span className="chip">POPULAR</span>}<b>{p.name}</b><strong>{fmtUsd(p.usd)}</strong><em className="ngn">≈ {fmtNgn(p.usd,rate)}</em><small>one-time payment · {p.period} access</small><button className="btn primary full" disabled={busy} onClick={()=>start(p.id)}>{busy?'Opening…':s.isPro?'Extend':'Continue'}</button></article>)}</div></>}
- <p className="hint"><ShieldCheck size={14}/> No automatic renewal. Access locks automatically when the purchased period ends. Naira amounts are approximate (₦{rate.toLocaleString('en-NG')} per $1) and the final charge is confirmed at checkout. Pro is activated only after the server verifies your payment.</p></main>;
+ <PendingPayment s={s}/>{!s.user?<section className="pro-feature-list"><b>Sign in to continue to secure payment</b><p>Your projects and recording tools remain available without an account. Google sign-in is only needed for premium billing.</p><button className="btn primary full" disabled={s.authBusy} onClick={s.signInGoogle}><Chrome size={17}/>{s.authBusy?'Connecting…':'Continue with Google'}</button></section>:<>{s.isPro&&<section className="pro-active"><b><Crown size={16}/> Pro is active</b><p>{PLANS.find(p=>p.id===s.billing.plan)?.name} plan · {remainingLabel(s.billing.msLeft)} · ends {new Date(s.billing.expiresAt).toLocaleString()}</p><small>Pro locks automatically when this period ends. Buy again to extend it.</small></section>}<div className="row gap-8" role="group" aria-label="Pay in"><button type="button" className={`btn sm ${cur==='USD'?'primary':'subtle'}`} aria-pressed={cur==='USD'} onClick={()=>setCur('USD')}>Pay in $ (USD)</button><button type="button" className={`btn sm ${cur==='NGN'?'primary':'subtle'}`} aria-pressed={cur==='NGN'} onClick={()=>setCur('NGN')}>Pay in ₦ (NGN)</button></div><div className="billing-grid">{PLANS.map(p=><article className={`billing-card ${p.popular?'featured':''}`} key={p.id}>{p.popular&&<span className="chip">POPULAR</span>}<b>{p.name}</b><strong>{fmtUsd(p.usd)}</strong><em className="ngn">≈ {fmtNgn(p.usd,rate)}</em><small>one-time payment · {p.period} access</small><button className="btn primary full" disabled={busy} onClick={()=>start(p.id)}>{busy?'Opening…':s.isPro?'Extend':'Continue'}</button></article>)}</div></>}
+ <p className="hint"><ShieldCheck size={14}/> No automatic renewal. Access locks automatically when the purchased period ends. Pay by card in dollars or naira on Flutterwave's secure page (PIN or OTP if your bank asks). Naira amounts are approximate (₦{rate.toLocaleString('en-NG')} per $1). Pro is activated only after the server verifies your payment.</p></main>;
 }

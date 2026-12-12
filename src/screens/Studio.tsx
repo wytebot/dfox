@@ -134,7 +134,7 @@ export default function Studio({s}:{s:StudioState}){
  const [selectedClipIds,setSelectedClipIds]=useState<string[]>([]);
  const [clipMergeTrackId,setClipMergeTrackId]=useState<string|undefined>(undefined);
  const [clipMenu,setClipMenu]=useState<{trackId:string;clipId:string;rect:{left:number;top:number;width:number;height:number}}|null>(null);
- const [clipTool,setClipTool]=useState<{kind:'shift'|'fade'|'denoise'|'autoclean';trackId:string;clipId:string}|null>(null);
+ const [clipTool,setClipTool]=useState<{kind:'shift'|'fade'|'denoise'|'deess';trackId:string;clipId:string}|null>(null);
  const pinch=useRef<number|null>(null);
  const timelineWidth=Math.max(560,(len+20)*pxPerSecond);
  const tick=len<=40?5:len<=120?15:30;
@@ -357,8 +357,6 @@ function MixerCard({s,onClose}:{s:StudioState;onClose:()=>void}){
  const ordered=[...layers.filter(t=>t.kind!=='beat'),...layers.filter(t=>t.kind==='beat')];
  const liveFill=((s.liveDb+24)/33)*100,livePos=liveFill;
  return <div className="mixer-card" ref={ref} role="dialog" aria-label="Mixer">
-  <div className="mixer-auto"><Sparkles size={20}/><div><b>Auto Clean</b><small>Loud, bassy, punchy, steady and tuned vocal</small></div><button type="button" className="btn" disabled={layers.length<1} onClick={()=>void s.autoClean()}>Apply</button></div>
-  <Toggle on={s.autoCleanOn} label="Auto Clean on live monitor and new recordings" onChange={s.setAutoCleanOn}/>
   <div className="mixer-auto"><Wand2 size={20}/><div><b>Auto Mix</b><small>Balance levels across all tracks</small></div><button type="button" className="btn" disabled={layers.length<1} onClick={s.autoMixLevels}>Apply</button></div>
   <div className="mixer-rows">
    <div className={`mixer-row ${s.recording||s.monitorOn?'':'idle'}`}><span className="mixer-ico"><Mic2 size={20}/></span>
@@ -537,7 +535,7 @@ function EffectPanel({effect,state,onChange,onPreview,previewing=false,onTune}:{
  </article>;
 }
 
-function ClipMenu({s,menu,onClose,onTool,onRemoved,onMergePick}:{s:StudioState;menu:{trackId:string;clipId:string;rect:{left:number;top:number;width:number;height:number}};onClose:()=>void;onTool:(k:'shift'|'fade'|'denoise'|'autoclean')=>void;onRemoved:()=>void;onMergePick:()=>void}){
+function ClipMenu({s,menu,onClose,onTool,onRemoved,onMergePick}:{s:StudioState;menu:{trackId:string;clipId:string;rect:{left:number;top:number;width:number;height:number}};onClose:()=>void;onTool:(k:'shift'|'fade'|'denoise'|'deess')=>void;onRemoved:()=>void;onMergePick:()=>void}){
  const t=s.project?.tracks.find(x=>x.id===menu.trackId);
  const ref=useRef<HTMLDivElement>(null);
  // The menu opens on the tap's pointer-up, and the browser's click for that same tap lands on whatever sits under the finger.
@@ -562,8 +560,8 @@ function ClipMenu({s,menu,onClose,onTool,onRemoved,onMergePick}:{s:StudioState;m
   {label:'Copy',icon:<Copy size={16}/>,run:()=>{s.copyClip(t.id,menu.clipId);onClose()}},
   {label:'Paste at playhead',icon:<Layers size={16}/>,run:()=>{s.pasteClip(t.id);onClose()}},
   {label:'Paste after this clip',icon:<Layers size={16}/>,hide:!s.clipClipboard,run:()=>{const cl=trackClips(t).find(x=>x.id===menu.clipId);s.pasteClip(t.id,cl?cl.offsetMs/1000+cl.buffer.duration:undefined,'after this clip');onClose()}},
+  {label:'De-esser',icon:<Wand2 size={16}/>,hide:isBeat,run:()=>onTool('deess')},
   {label:'Denoise Voice',icon:<Wand2 size={16}/>,hide:isBeat,pro:true,run:()=>onTool('denoise')},
-  {label:'Auto Clean',icon:<Sparkles size={16}/>,hide:isBeat,pro:true,run:()=>onTool('autoclean')},
   {label:'Auto Key Corrector',icon:<Wand2 size={16}/>,hide:isBeat,pro:true,run:()=>{void s.autoKeyClip(t.id,menu.clipId);onClose()}},
   {label:'Remove',icon:<Trash2 size={15}/>,danger:true,run:()=>{s.deleteClip(t.id,menu.clipId);onRemoved();onClose()}},
  ];
@@ -572,13 +570,15 @@ function ClipMenu({s,menu,onClose,onTool,onRemoved,onMergePick}:{s:StudioState;m
  </div>;
 }
 
-function ClipToolSheet({s,tool,onClose}:{s:StudioState;tool:{kind:'shift'|'fade'|'denoise'|'autoclean';trackId:string;clipId:string};onClose:()=>void}){
+function ClipToolSheet({s,tool,onClose}:{s:StudioState;tool:{kind:'shift'|'fade'|'denoise'|'deess';trackId:string;clipId:string};onClose:()=>void}){
  const t=s.project?.tracks.find(x=>x.id===tool.trackId);
  const clip=t?trackClips(t).find(c=>c.id===tool.clipId):undefined;
  const [delta,setDelta]=useState(0);
  const [fin,setFin]=useState(.3);
  const [fout,setFout]=useState(.5);
  const [den,setDen]=useState(65);
+ const [ds,setDs]=useState(50);
+ const [dsMode,setDsMode]=useState('Soft S control');
  if(!t||!clip)return null;
  const dur=clip.buffer.duration;
  if(tool.kind==='shift')return <Sheet title="Time Shift" eyebrow={t.name} subtitle="Move this clip earlier or later without changing its audio." onClose={onClose}>
@@ -589,9 +589,13 @@ function ClipToolSheet({s,tool,onClose}:{s:StudioState;tool:{kind:'shift'|'fade'
   </div>
   <button type="button" className="btn primary lg full" onClick={()=>{s.shiftClip(t.id,clip.id,delta);onClose()}}>Apply shift</button>
  </Sheet>;
- if(tool.kind==='autoclean')return <Sheet title="Auto Clean" eyebrow={t.name} subtitle="Repair clipping, soften background noise and steady a shaky voice. The original clip is kept for Undo." onClose={onClose}>
-  <div className="card"><p className="hint">Auto Clean uses gentle peak repair, noise reduction and voice cleanup, then steadies wobbly pitch and uneven loudness inside each note. It never snaps notes to a key, so your melody and expression stay natural. Severe clipped distortion may only be reduced, not fully recovered.</p></div>
-  <button type="button" className="btn primary lg full" onClick={()=>{void s.autoCleanClip(t.id,clip.id);onClose()}}><Sparkles size={17}/> Clean this clip</button>
+ if(tool.kind==='deess')return <Sheet title="De-esser" eyebrow={t.name} subtitle="Soften harsh S and T sounds in this clip, then apply." onClose={onClose}>
+  <div className="card">
+   <Control label="Strength" value={ds} min={5} max={100} step={5} format={v=>`${v}% · ${v<35?'Light':v<70?'Balanced':'Strong'}`} onChange={setDs}/>
+   <div className="row gap-8 pad-top">{['Soft S control','Strong S control','Air control'].map(p=><button type="button" key={p} className={`btn sm ${dsMode===p?'primary':'subtle'}`} aria-pressed={dsMode===p} onClick={()=>setDsMode(p)}>{p.replace(' control','')}</button>)}</div>
+   <p className="hint">Soft is gentle for most voices. Strong listens lower and cuts harder. Air tames very bright, hissy top end. Start around 50% and use Undo if it dulls the voice.</p>
+  </div>
+  <button type="button" className="btn primary lg full" onClick={()=>{void s.deEssClip(t.id,clip.id,ds,dsMode);onClose()}}>Apply de-esser</button>
  </Sheet>;
  if(tool.kind==='denoise')return <Sheet title="Denoise Voice" eyebrow={t.name} subtitle="Choose how much background noise to remove, then apply." onClose={onClose}>
   <div className="card">
