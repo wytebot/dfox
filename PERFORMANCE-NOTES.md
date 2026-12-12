@@ -56,3 +56,32 @@
 - No `node_modules` and no network were available in this session, so `npm run build`, `typecheck` and device tests were not run. Changed files were syntax-checked, `perf.ts` was strict-compiled and its tier/governor logic exercised, and the existing DSP tests (`limiter`, `master-render`, `metering`) pass. Please run `npm install && npm run build:strict` before shipping.
 - `interactive` latency on high tier trades a little dropout safety for lower monitoring latency; if any high-end device glitches with very heavy chains, change `audioLatencyHint()` in `perf.ts` to return `balanced`.
 - No software can guarantee zero glitches on every phone; confirm on a low-end and a flagship device with chrome://inspect.
+
+
+## Effect-add stutter pass (2026-12-12)
+- **Late graph start.** Adding an effect rebuilds the live graph and starts it at a fixed lead (60-220 ms). If building took longer than that, the new sources started late and out of sync with the fading old graph, heard as a stutter or double hit. The lead now grows to cover the measured build time (`buildMsAvg`, rises fast on an overrun, falls slowly), capped at 0.9 s.
+- **Gate curve cache.** The gate's 65k-point curve (a `Math.pow` per point) was rebuilt for every clip on every edit; it is now cached per threshold/power.
+- **Latency hint.** `interactive` is gone: only low-tier devices use `playback`, everything else `balanced`. Heavy chains underran at `interactive` on several Android WebViews. Recorded takes are still aligned by the round-trip calibration.
+- Not run on a device (no node_modules or network here); syntax-checked with the TypeScript transpiler only. Run `npm run build:strict`, then test adding Reverb, Spring and Lo-fi tape during playback on a low-end and a flagship phone.
+- **Budget phones (Infinix Smart 7 HD class: 2 GB, Android Go).** Live waveshapers use no oversampling on the low tier (2x mid, 4x high; exports stay 4x), and the live master clipper follows the same tiers (it was always 4x). This project's `native/` folder holds only a stub, so an APK built from it plays through Web Audio in the system WebView.
+
+## Strong Auto Tune slider (2026-12-12)
+- FX page now opens with a Strong Auto Tune slider. It is a normal `tune` card flagged `heavy`, so it shares the tune slot with Hard/Natural/Smooth Tune chips. Applied strength = slider x 2.2 (capped at 100), so about 45% on the slider is full robotic tune (4 ms retune). Live pitch strength updates at once; the take is re-baked 350 ms after the last move, so dragging does not queue renders.
+
+## Instant Record / Monitor (2026-12-12)
+- The first-use "Quick guide" popup no longer gates Record or Monitor; both act on the first tap (`run()` in `useStudio.ts` now just calls the action). Add Beat already opened the file picker directly.
+
+## Export button responsiveness (2026-12-12)
+- The Studio export arrow now shows a spinner and a progress overlay with Cancel while the review renders (before, only a toast showed and the button silently disabled).
+- Download: the button turns busy at once; the server Pro check runs inside the busy state and gives up after 4 s, falling back to the cached Pro state (`verifyProFast`).
+- Native save writes the file in 768 KB pieces (`downloadBlob`) instead of one Base64 string of the whole mix, which stalled or crashed 2 GB phones.
+
+## No automatic processing after a take (2026-12-12)
+- A new recording lands exactly as captured: no declip/rumble/bass/harshness repair, no auto level-up or limiter, no default Auto Tune/Bass/Punch/Reverb chain, no background Auto Tune pass, no volume bump. Timing alignment and lead-in trim are kept.
+- The automatic EQ dip on the beat when a vocal exists ("beat pocket") is off, so live playback matches export and beat + vocal sessions can use the native mixer.
+- Auto Mix (mixer card) and Vocal polish stay as manual buttons.
+
+## Auto Clean (2026-12-12)
+- Nothing runs automatically by default. **Auto Clean** (Mixer card and FX page) is an on-demand button for the selected vocal (all vocals when none is selected): repair (declip, rumble, body, harshness) -> steady voice (no shaky pitch or level) -> loud (voiced level + limiter) -> Auto Tune 75% -> compressor, bass, punch, EQ and limiter. One Undo step. Re-running skips the repair/level steps.
+- The **Auto Clean on live monitor and new recordings** switch (off by default, remembered) makes Monitor use a light chain (tune, compressor, bass, limiter; no reverb, transient or EQ) and cleans each new take in the background after it lands.
+- **Auto Mix** (levels across tracks) stays as its own button.
