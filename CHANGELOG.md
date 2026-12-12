@@ -1,3 +1,16 @@
+## Payment flow and Pro unlock hardening (Dec 2026)
+
+- Checkout moved into `billing.ts` (`beginCheckout`): 12 s timeout, one retry with a fresh ID token on 401, clear messages for 401/404/429/network errors, https-only checkout URLs, and a guard against double-opening.
+- A pending order is remembered. When the payer returns (redirect, app resume or focus) the app polls `/api/billing/status` until the server reports a later expiry, then unlocks Pro, closes the paywall and confirms with a message. "Confirming your payment" notice with Check now / I didn't pay on the Pro page and the paywall.
+- `/api/billing/status` calls are de-duplicated and retried once on 5xx. A definite "not active" answer is no longer treated as an outage.
+- Server contract updated in `BILLING-SERVER.md`. The Flutterwave v4 backend is still not part of this repository.
+
+## De-esser, Delay and Pro Auto Clean (Dec 2026)
+
+- Clip menu: new **De-esser** (strength slider plus Soft / Strong / Air modes) that renders the same sibilance control as the effect rack into the clip. Free.
+- Effects page: new **Delay** group (Slapback, 8th Note, Dotted Quarter, Ping-Pong free; Triplet Bounce, Right to Left, Slinky, Coin Drop, Long Tail Pro). Cards carry their own delay time and repeats. `echo` is now part of the light effect set so these are audible in playback, monitor and export.
+- Auto Clean removed from the clip menu and the volume (mixer) card. It stays on the Effects page and is now **Pro**: free users can try it, export needs Pro (tracked as the "Auto Clean" Pro tool).
+
 ## Live Auto Tune (Dec 2026)
 
 True real-time pitch correction while monitoring, via a new AudioWorklet (`public/dfox-tuner.worklet.js`).

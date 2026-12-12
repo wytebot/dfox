@@ -37,3 +37,27 @@ so the "≈ ₦" shown in the app matches the charge. Client fallback rate: `VIT
   keep (transaction ref, amount, date), detached from the profile where possible, and delete them when that period ends.
 - The app calls this before deleting the Firebase user. 404/405 are tolerated (endpoint not deployed yet); any other
   failure aborts the deletion so no data is orphaned. Deploy this endpoint before publishing.
+
+## Hardened payment flow (client side, Dec 2026)
+What the app now does, and what the server must provide for it to work.
+
+**Checkout** (`POST /api/billing/checkout`, body `{plan, currency:'NGN'}`)
+- Respond `200 {checkoutUrl, txRef}`. `checkoutUrl` must be https. `txRef` is optional but recommended (the app stores it with the pending order).
+- On errors respond with a JSON `{message}` (shown to the payer, max 200 chars). `401` = bad/expired ID token (the app retries once with a fresh token), `429` = rate limited.
+- The amount comes from the plan on the SERVER (`round(usd * USD_NGN_RATE)`), never from the request. Ignore any amount, currency or user id sent by the client; take the uid from the verified ID token.
+- Make orders idempotent: one open order per `uid+plan` for a few minutes, and a unique `tx_ref` per order.
+- Set the redirect URL to the app origin, with `?billing=return` (the provider may add `status`, `tx_ref`, `transaction_id`, `charge_id`). The app only uses these to start checking, `status=cancelled|failed` just stops the wait. They never grant Pro.
+
+**Unlock** (`GET /api/billing/status`)
+- After returning from payment the app polls this for up to 2 minutes (1.5 s growing to 8 s), then keeps checking on focus for 30 minutes.
+- Pro unlocks in the app only when the SERVER reports `active:true` with an `expiresAt` later than before the purchase. A cached or stale answer cannot unlock it.
+- Return `5xx` only for real server trouble. A signed-in user without an entitlement gets `200 {active:false}`.
+- Status calls are de-duplicated and have a 12 s timeout; one retry on 5xx/network error, one on 401.
+
+**Webhook / verification (must exist before release)**
+- Verify the Flutterwave webhook signature using the secret hash from your dashboard, per the current v4 webhook docs. Reject on mismatch. Never trust the body alone.
+- Re-fetch the charge from the Flutterwave v4 API (OAuth bearer token from your client id/secret) and require: status successful, currency NGN, amount >= expected, `tx_ref` known and bound to that uid+plan, not already processed (store processed ids in a transaction so a replayed webhook cannot extend twice).
+- Grant by writing `expiresAt = max(now, currentExpiresAt) + plan duration` to `entitlements/{uid}` from the server only; Firestore rules must deny client writes.
+- Also run the same verification from `/status` or a small reconcile job when an order is pending, so a missed webhook cannot leave a paid user locked.
+
+**Server:** checkout, WyBuild confirmation and status are implemented in `api/index.js` + `server/` (setup: `DFOX-BILLING-SERVER-SETUP.md`). Still not built: `POST /api/account/delete`.
