@@ -98,7 +98,8 @@ function psolaTune(channels:Float32Array[],sr:number,sourceF0:number[],targetF0:
 /** One voiced/unvoiced gate for analysis AND resynthesis. Using two different values made corrected and raw audio switch on and off, which stuttered. */
 const VOICED_CONF=.30;
 /** Share of the note error that is corrected. Heavy by design: 85% strength already snaps almost every note to the key. */
-function correctionAmount(strength:number){return 1-Math.pow(1-Math.max(0,Math.min(100,strength))/100,4)}
+/** Smooth correction curve: 30–50% sounds natural, 70% is tight pop, 100% is hard tune. */
+function correctionAmount(strength:number){return Math.pow(Math.max(0,Math.min(100,strength))/100,1.25)}
 function autoTune(channels:Float32Array[],sr:number,key:string,scale:string,strength:number,retuneSpeedMs=55){
  const tonic=semitones[key]??0,steps=scaleSteps[scale]||scaleSteps.Major,mono=new Float32Array(channels[0].length);
  for(const channel of channels)for(let i=0;i<mono.length;i++)mono[i]+=channel[i]/channels.length;

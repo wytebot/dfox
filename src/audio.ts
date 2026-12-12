@@ -244,13 +244,13 @@ function dynamics(ctx:BaseAudioContext,o:{thr:number;ratio:number;knee:number;at
  c.connect(trim);return{input:c as AudioNode,output:trim as AudioNode};
 }
 /** Thresholds stay shallow (-20..-30 dB): the old -36..-49 dB presets pulled up room noise and crushed punch. */
-const COMP_SPEC:Record<string,{thr:number;ratio:number;knee:number;att:number;rel:number}>={
- 'Gentle':{thr:-20,ratio:2.8,knee:24,att:.014,rel:.14},'Pop':{thr:-20,ratio:2.8,knee:18,att:.014,rel:.14},
- 'Vocal':{thr:-22,ratio:3.8,knee:16,att:.010,rel:.11},'Moderate':{thr:-22,ratio:3.8,knee:20,att:.010,rel:.11},
- 'Rap':{thr:-25,ratio:5,knee:8,att:.007,rel:.085},'Rap punch':{thr:-25,ratio:5,knee:8,att:.007,rel:.085},
+const COMP_SPEC:Record<string,{thr:number;ratio:number;knee:number;att:number;rel:number;makeup?:number}>={
+ 'Gentle':{thr:-18,ratio:2.5,knee:18,att:.018,rel:.16,makeup:1.5},'Pop':{thr:-18,ratio:2.5,knee:18,att:.018,rel:.16,makeup:1.5},
+ 'Vocal':{thr:-20,ratio:3.5,knee:12,att:.012,rel:.11,makeup:2.5},'Moderate':{thr:-20,ratio:3.5,knee:12,att:.012,rel:.11,makeup:2.5},
+ 'Rap':{thr:-22,ratio:4.5,knee:6,att:.018,rel:.08,makeup:3},'Rap punch':{thr:-22,ratio:4.5,knee:6,att:.018,rel:.08,makeup:3},
  'Parallel Compression':{thr:-30,ratio:8,knee:5,att:.004,rel:.12},
- 'Blasted':{thr:-28,ratio:8.5,knee:2,att:.003,rel:.075},
- 'Heavy':{thr:-28,ratio:8,knee:3,att:.004,rel:.08},'Massive':{thr:-26,ratio:6.5,knee:6,att:.006,rel:.1}
+ 'Blasted':{thr:-24,ratio:6,knee:4,att:.008,rel:.075,makeup:3.5},
+ 'Heavy':{thr:-24,ratio:6,knee:4,att:.008,rel:.075,makeup:3.5},'Massive':{thr:-24,ratio:6,knee:4,att:.008,rel:.075,makeup:3.5}
 };
 COMP_SPEC['Parallel compression']=COMP_SPEC['Parallel Compression'];
 type Band=[BiquadFilterType,number,number,number];
@@ -333,7 +333,17 @@ export function connectTrackEffects(ctx:BaseAudioContext,source:AudioNode,fxIn:R
  // ---- High-pass: two cascaded 12 dB stages = 24 dB/oct, a proper studio low-cut ----
  if(fx.highpass.enabled){const p=fx.highpass.preset,a=fx.highpass.amount;let ch:ReturnType<typeof series>;if(p==='Plosive cleanup'||p==='Thin radio'){const f=p==='Plosive cleanup'?130+a*.6:300+a*1.2;ch=series(ctx,[bq(ctx,'highpass',f,.54),bq(ctx,'highpass',f,1.3)])}else{/* the ONE vocal high-pass: 12 dB/oct, ~65-85 Hz depending on amount */ch=series(ctx,[bq(ctx,'highpass',clamp(55+a*.5,55,90),.707)])}add('highpass',ch.input,ch.output)}
  // ---- Gate: downward expander (quiet noise is pulled down, anything above the threshold is untouched) ----
- if(fx.gate.enabled){const p=fx.gate.preset,thr=dbToGain(-62+fx.gate.amount*.42+(p==='Room noise'?6:p==='Strong gate'?9:0)),sh=ctx.createWaveShaper();sh.curve=gateCurve(Math.min(.5,thr),p==='Strong gate'?3.2:p==='Room noise'?2:1.2);sh.oversample='none';add('gate',sh)}
+if(fx.gate.enabled&&fx.gate.amount>0){
+  // Envelope-driven downward expander. A 20 Hz smoothed level of the input sets the gain, so there is no
+  // instantaneous waveshaping (no zero-crossing distortion) and the attenuation never exceeds the preset floor.
+  const p=fx.gate.preset,thrDb=-62+fx.gate.amount*.42+(p==='Room noise'?6:p==='Strong gate'?9:0),ratio=p==='Strong gate'?3.2:p==='Room noise'?2:1.2,floorDb=p==='Strong gate'?-14:-12;
+  const gin=ctx.createGain(),G=ctx.createGain(),rect=ctx.createWaveShaper(),env=bq(ctx,'lowpass',20,.707),ws=ctx.createWaveShaper();
+  rect.curve=new Float32Array([1,0,1]);rect.oversample='none';
+  const N=4096,curve=new Float32Array(N);
+  for(let i=0;i<N;i++){const x=Math.abs(i*2/(N-1)-1),db=20*Math.log10(Math.max(x,1e-5)),g=Math.max(floorDb,Math.min(0,(db-thrDb)*(ratio-1)));curve[i]=dbToGain(g)}
+  ws.curve=curve;ws.oversample='none';G.gain.value=0;
+  gin.connect(G);gin.connect(rect);rect.connect(env);env.connect(ws);ws.connect(G.gain);
+  add('gate',gin,G)}
  // ---- EQ: multi-band curves per preset, scaled by the amount control ----
  if(fx.eq.enabled){const p=fx.eq.preset,k=clamp(fx.eq.amount/50,.2,2);let ch;
   if(p==='Parametric')ch=series(ctx,(fx.eq.bands?.length?fx.eq.bands:DEFAULT_EQ_BANDS).map(b=>bq(ctx,b.type,clamp(b.freq,20,20000),clamp(b.q,.1,18),clamp(b.gain*k,-18,18))));
@@ -345,14 +355,14 @@ export function connectTrackEffects(ctx:BaseAudioContext,source:AudioNode,fxIn:R
  if(fx.bass.enabled){
   const p=fx.bass.preset,a=clamp(fx.bass.amount/100,0,1);
   // Vocal bass is chest body, not sub-bass hype: avoid plosive pumping before compression.
-  const body=series(ctx,[bq(ctx,'peaking',130,.8,3+2*a),bq(ctx,'peaking',315,1.0,-3.5*a)]);
-  const inp=ctx.createGain(),out=ctx.createGain();inp.connect(body.input);body.output.connect(out);
+  const body=series(ctx,[bq(ctx,'peaking',130,.75,1.5+2*a),bq(ctx,'peaking',300,1.1,-(2+1.5*a))]);
+  const inp=ctx.createGain(),out=ctx.createGain(),rumble=bq(ctx,'highpass',75,.707);inp.connect(rumble);rumble.connect(body.input);body.output.connect(out);
   // Parallel low-harmonic synthesis makes bass perceptible on small speakers without a huge sub boost.
   const hv=a*(p==='Massive deep'?1:p==='Deep bass'?.9:p==='Bass lift'?.7:.5);
   if(hv>.02){
-   const lo=bq(ctx,'lowpass',160,.707),pre=ctx.createGain(),sh=ctx.createWaveShaper(),hp=bq(ctx,'highpass',140,.707),lp=bq(ctx,'lowpass',450,.707),hg=ctx.createGain();
+   const lo=bq(ctx,'lowpass',160,.707),pre=ctx.createGain(),sh=ctx.createWaveShaper(),hp=bq(ctx,'highpass',140,.707),lp=bq(ctx,'lowpass',350,.707),hg=ctx.createGain();
    const curve=new Float32Array(2048);for(let i=0;i<curve.length;i++){const x=i/(curve.length-1)*2-1;curve[i]=(Math.tanh(2.4*(x+.08))-Math.tanh(2.4*.08))/Math.tanh(2.4)}
-   pre.gain.value=2.2;sh.curve=curve;sh.oversample=shaperOversample(ctx);hg.gain.value=.18+.20*hv;
+   pre.gain.value=1.6;sh.curve=curve;sh.oversample=shaperOversample(ctx);hg.gain.value=.04+.08*hv;
    inp.connect(lo);lo.connect(pre);pre.connect(sh);sh.connect(hp);hp.connect(lp);lp.connect(hg);hg.connect(out);
   }
   add('bass',inp,out)
@@ -370,7 +380,7 @@ export function connectTrackEffects(ctx:BaseAudioContext,source:AudioNode,fxIn:R
   add('deesser',inp,out,.006)}
  // ---- Compressor: per-preset threshold / ratio / knee / attack / release with make-up gain handled ----
  if(fx.compressor.enabled){const pn=fx.compressor.preset,sp=COMP_SPEC[pn]||COMP_SPEC['Vocal'],a=fx.compressor.amount;
-  const d=dynamics(ctx,{thr:sp.thr-(a-50)*.16,ratio:Math.min(20,sp.ratio*(.65+a/70)),knee:Math.max(2,sp.knee-(a*.06)),att:sp.att,rel:sp.rel,netDb:Math.min(6,1.5+a*.045)});
+  const d=dynamics(ctx,{thr:sp.thr-(a-50)*.08,ratio:Math.min(12,sp.ratio*(.75+a/200)),knee:Math.max(2,sp.knee-(a*.06)),att:sp.att,rel:sp.rel,netDb:sp.makeup??1.5});
   let cin=d.input,cout=d.output;
   if(pn==='Blasted'){/* soft saturation: tanh with unity small-signal gain, so only the peaks are rounded */const k=1.35,n=2048,curve=new Float32Array(n);for(let i=0;i<n;i++){const x=i*2/(n-1)-1;curve[i]=Math.tanh(k*x)/k}const sh=ctx.createWaveShaper();sh.curve=curve;sh.oversample=shaperOversample(ctx);d.output.connect(sh);cout=sh}
   if(pn==='Parallel Compression'||pn==='Parallel compression'){/* 30-40% compressed signal over the dry; dry is delayed by the compressor's ~6 ms look-ahead so the two stay phase-aligned (no comb filter) */
@@ -379,7 +389,7 @@ export function connectTrackEffects(ctx:BaseAudioContext,source:AudioNode,fxIn:R
   add('compressor',cin,cout,.006)}
  // ---- Saturation: analogue-style colour with level compensation and tone shaping per preset ----
  if(fx.saturation.enabled){
-  const p=fx.saturation.preset,drive=1+fx.saturation.amount*(p==='Vintage drive'?.14:p==='Tube colour'?.1:.08),n=4096,curve=new Float32Array(n),bias=p==='Tube colour'?.22:p==='Warm tape'?.08:0;   // Warm tape: slight asymmetry = mild 2nd (+3rd) harmonics
+  const p=fx.saturation.preset,drive=1+(Math.min(100,Math.max(0,fx.saturation.amount))/100)*(p==='Vintage drive'?2.2:1.4),n=4096,curve=new Float32Array(n),bias=p==='Tube colour'?.22:p==='Warm tape'?.08:0;   // Warm tape: slight asymmetry = mild 2nd (+3rd) harmonics
   const norm=Math.tanh(drive*(1+bias))-Math.tanh(drive*bias),ref=Math.max(1e-3,norm);
   for(let i=0;i<n;i++){const x=i*2/(n-1)-1;curve[i]=p==='Vintage drive'?Math.max(-1,Math.min(1,(1.5*x*drive/(1+Math.abs(x*drive)))/(1.5*drive/(1+drive)))):(Math.tanh(drive*(x+bias))-Math.tanh(drive*bias))/ref}
   const sh=ctx.createWaveShaper();sh.curve=curve;sh.oversample=shaperOversample(ctx);
@@ -394,9 +404,9 @@ export function connectTrackEffects(ctx:BaseAudioContext,source:AudioNode,fxIn:R
   const dry=ctx.createGain(),wet=ctx.createGain(),sum=ctx.createGain();dry.gain.value=1;wet.gain.value=clamp(fx.exciter.mix/100,0,1)*norm/k;
   last.connect(dry);dry.connect(sum);last.connect(hp);hp.connect(sh);sh.connect(wet);wet.connect(sum);last=sum}
  if(fx.transient?.enabled){const p=fx.transient.preset,a=clamp(fx.transient.amount/100,0,1),wA=(p==='Tight decay'?.48:p==='Soft attack'?-.4:.8)*a,wS=(p==='Tight decay'?-.16:p==='Soft attack'?.2:0)*a;
-  const src=last,rect=ctx.createWaveShaper(),fast=bq(ctx,'lowpass',1000,.707),slow=bq(ctx,'lowpass',20,.707),gA=ctx.createGain(),gB=ctx.createGain(),ctrl=ctx.createGain(),G=ctx.createGain();
-  rect.curve=new Float32Array([1,0,1]);rect.oversample='none';gA.gain.value=wA;gB.gain.value=wS-wA;
-  src.connect(rect);rect.connect(fast);rect.connect(slow);fast.connect(gA);slow.connect(gB);gA.connect(ctrl);gB.connect(ctrl);ctrl.connect(G.gain);
+  const src=last,rect=ctx.createWaveShaper(),fast=bq(ctx,'lowpass',65,.707),slow=bq(ctx,'lowpass',6,.707),ws=ctx.createWaveShaper(),gA=ctx.createGain(),gB=ctx.createGain(),ctrl=ctx.createGain(),G=ctx.createGain();
+  rect.curve=new Float32Array([1,0,1]);rect.oversample='none';const bound=new Float32Array(1025);for(let i=0;i<bound.length;i++){bound[i]=Math.min(1.55,Math.max(.45,1+(i*2/(bound.length-1)-1)))}ws.curve=bound;ws.oversample='none';G.gain.value=0;gA.gain.value=wA;gB.gain.value=wS-wA;
+  src.connect(rect);rect.connect(fast);rect.connect(slow);fast.connect(gA);slow.connect(gB);gA.connect(ctrl);gB.connect(ctrl);ctrl.connect(ws);ws.connect(G.gain);
   add('transient',G)}
  if(fx.autowah?.enabled){const p=fx.autowah.preset,a=clamp(fx.autowah.amount/100,0,1),quack=p==='Quack',swell=p==='Gentle swell',base=quack?500:swell?300:350,range=(quack?1200:swell?900:1800)*a,Q=quack?5:swell?1.4:3;
   const src=last,rect=ctx.createWaveShaper(),env=bq(ctx,'lowpass',quack?40:25,.707),gR=ctx.createGain(),F=bq(ctx,'bandpass',base,Q),M=ctx.createGain();
@@ -513,8 +523,8 @@ export function connectTrackEffects(ctx:BaseAudioContext,source:AudioNode,fxIn:R
    inp.connect(pre);pre.connect(dir.input);dir.output.connect(dg);dg.connect(out);dir.output.connect(room);room.connect(rg);rg.connect(out);add(vk,inp,out)}
   else{const ch=pr==='Baby voice'?series(ctx,[bq(ctx,'highpass',220,.7),bq(ctx,'peaking',3400,.9,4+a*6),bq(ctx,'highshelf',8000,.7,3+a*3)]):series(ctx,[bq(ctx,'highpass',180,.7),bq(ctx,'highshelf',6000,.7,2+a*6)]);add(vk,ch.input,ch.output)}}
  // ---- Limiter: drive into a fast ceiling, level-trimmed so the output sits just under full scale ----
- if(fx.limiter.enabled){const pr=fx.limiter.preset,a=fx.limiter.amount,driveDb=(pr==='Firm ceiling'?4:pr==='Loudness catch'?2:0)+a*.04,drive=ctx.createGain();drive.gain.value=dbToGain(driveDb);
-  const d=dynamics(ctx,{thr:pr==='Firm ceiling'?-4:pr==='Loudness catch'?-3:-2,ratio:20,knee:0,att:.001,rel:pr==='Transparent peak'?.14:.08,netDb:-.5});drive.connect(d.input);add('limiter',drive,d.output,.006)}
+ if(fx.limiter.enabled){const pr=fx.limiter.preset,a=fx.limiter.amount,driveDb=Math.min(2.5,Math.max(0,(pr==='Loudness catch'?1.5:0)+a*.01)),drive=ctx.createGain();drive.gain.value=dbToGain(driveDb);
+  const d=dynamics(ctx,{thr:-1.5,ratio:20,knee:0,att:.001,rel:pr==='Transparent peak'?.14:.08,netDb:-.5});drive.connect(d.input);add('limiter',drive,d.output,.006)}
  return last;
 }
 type Live={gain:GainNode;pan:StereoPannerNode;clipVolume:number;clipPan:number;trim:GainNode;revFader?:GainNode;springFader?:GainNode;sendRev?:GainNode;sendEcho?:GainNode}[];
