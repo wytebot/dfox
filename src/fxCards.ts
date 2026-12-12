@@ -14,6 +14,8 @@ export type FxCard={
  pos?:number;
  auto?:boolean;
  speed?:number;
+ /** tune: strong slider. A short slide is already heavy (about 45% on the slider is full, robotic tune). */
+ heavy?:boolean;
  /** shift: semitones at 100%. */
  base?:number;
  /** effect: wet/dry mix at 100% strength (reverb keeps the dry voice, so this is below 100). */
@@ -30,6 +32,9 @@ export const panRateHz=(speed:number)=>PAN_SPEEDS[Math.max(1,Math.min(PAN_SPEEDS
 // Merged layers carry their own pan, which would override the track's: clear it so the card controls the whole track.
 const unpinClips=(t:Track)=>t.clips?.map(c=>({...c,pan:undefined}));
 
+/** Tune strength actually applied. The strong Auto Tune slider runs 2.2x steeper, so a short slide gives a heavy effect. */
+export const tuneStrengthOf=(card:Pick<FxCard,'strength'|'heavy'>)=>Math.max(0,Math.min(100,Math.round(card.heavy?card.strength*2.2:card.strength)));
+
 export type CardChange={over:Partial<Track>;bake?:{strength:number;retune?:number}};
 
 const manual=(t:Track,keys:EffectKey[])=>[...new Set([...(t.manualFx??[]),...keys])];
@@ -42,9 +47,9 @@ const replaceCard=(list:FxCard[]|undefined,card:FxCard)=>{
 /** Adds a card, or changes its strength. Tune and shift cards re-bake the take; effect cards change the live chain only. */
 export function cardChange(t:Track,card:FxCard):CardChange{
  if(card.kind==='tune'){
-  const retune=retuneForStrength(card.strength);
-  const effects={...t.effects,pitch:{...t.effects.pitch,enabled:card.strength>0,strength:card.strength,retuneSpeedMs:retune}};
-  return {over:{effects,manualFx:manual(t,['pitch']),fxCards:replaceCard(t.fxCards,card)},bake:{strength:card.strength,retune}};
+  const eff=tuneStrengthOf(card),retune=retuneForStrength(eff);
+  const effects={...t.effects,pitch:{...t.effects.pitch,enabled:eff>0,strength:eff,retuneSpeedMs:retune}};
+  return {over:{effects,manualFx:manual(t,['pitch']),fxCards:replaceCard(t.fxCards,card)},bake:{strength:eff,retune}};
  }
  if(card.kind==='shift'){
   /* The slider is eased so even a low setting is clearly audible (50% gives about 60% of the full shift). */const semis=(card.base??0)*Math.pow(Math.max(0,Math.min(100,card.strength))/100,.75),p=t.effects.pitch;

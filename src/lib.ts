@@ -17,9 +17,17 @@ export const safeName=(s:string)=>s.replace(/[^a-z0-9-_]+/gi,'-').replace(/^-|-$
  *  its real name and handed to the Android share sheet ("Save to Files", XPlayer, Drive...). In a browser it downloads normally. */
 export async function downloadBlob(blob:Blob,name:string):Promise<void>{
  if(Capacitor.isNativePlatform()){
-  const b64=await new Promise<string>((res,rej)=>{const r=new FileReader();r.onload=()=>res(String(r.result).split(',')[1]||'');r.onerror=()=>rej(new Error('read failed'));r.readAsDataURL(blob)});
   const path=`exports/${name}`;
-  await Filesystem.writeFile({path,data:b64,directory:Directory.Cache,recursive:true});
+  // Written in 768 KB pieces (a multiple of 3 bytes, so every piece is valid Base64 on its own). One giant Base64 string of a whole
+  // mix is tens of MB and froze or crashed small phones; pieces also let the UI breathe between writes.
+  const STEP=3*256*1024;
+  const b64Of=(part:Blob)=>new Promise<string>((res,rej)=>{const r=new FileReader();r.onload=()=>res(String(r.result).split(',')[1]||'');r.onerror=()=>rej(new Error('read failed'));r.readAsDataURL(part)});
+  for(let off=0;off<blob.size||off===0;off+=STEP){
+   const data=await b64Of(blob.slice(off,off+STEP));
+   if(off===0)await Filesystem.writeFile({path,data,directory:Directory.Cache,recursive:true});
+   else await Filesystem.appendFile({path,data,directory:Directory.Cache});
+   if(blob.size===0)break;
+  }
   const {uri}=await Filesystem.getUri({path,directory:Directory.Cache});
   await Share.share({title:name,dialogTitle:`Save ${name}`,files:[uri]});
   return;

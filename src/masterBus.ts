@@ -7,6 +7,7 @@
  *  - offline: the chain is built up to the EQ output only; `limitOffline()` then runs the very same worklet over
  *             the rendered buffer (loudness targeting needs to iterate on that stage without re-rendering tracks).
  */
+import { perfTier } from './perf';
 
 export type MasterEq = {
   lowDb: number; midDb: number; highDb: number;
@@ -127,7 +128,10 @@ export class MasterBus {
     const high = ctx.createBiquadFilter(); high.type = 'highshelf';
     this.bands = { hp, low, low2, mid, high2, high };
     this.clipper = ctx.createWaveShaper();
-    this.clipper.oversample = '4x';
+    // Live master clipper: 4x oversampling costs a constant slice of CPU on every phone. Budget phones (e.g. 2 GB Android Go)
+    // get none, mid-range 2x; exports (OfflineAudioContext) always render at 4x.
+    this.clipper.oversample = (typeof OfflineAudioContext !== 'undefined' && ctx instanceof OfflineAudioContext) ? '4x'
+      : perfTier() === 'low' ? 'none' : perfTier() === 'mid' ? '2x' : '4x';
     this.applyClipper();
 
     this.input.connect(glue.input);
