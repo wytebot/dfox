@@ -1,0 +1,198 @@
+import { randomBytes } from 'node:crypto';
+
+/** Same table as src/billing.ts and BILLING-SERVER.md. Durations are fixed spans, not calendar months. */
+export const PLANS = {
+  daily: { usd: 0.5, days: 1 },
+  weekly: { usd: 1, days: 7 },
+  monthly: { usd: 3, days: 30 },
+  yearly: { usd: 34, days: 365 },
+};
+const DAY_MS = 86_400_000;
+export const REF_RE = /^dfox_[A-Za-z0-9-]{8,100}$/;
+export const TERMINAL_FAILURES = ['failed', 'cancelled', 'canceled', 'declined', 'expired', 'rejected', 'voided'];
+
+const OPEN_ORDER_MS = 10 * 60_000; // a still-pending checkout for the same plan is reused for this long
+const STARTING_MS = 60_000;        // an order still being created blocks a duplicate for this long
+const PENDING_WINDOW_MS = 30 * 60_000; // matches the app's 30-minute "waiting for payment" window; the hosted page itself closes after 25 minutes
+const RECONCILE_GAP_MS = 5_000;
+const APPLIED_REFS_KEPT = 50;
+const CHECKOUTS_PER_MINUTE = 6;
+
+export class BillingError extends Error {
+  constructor(status, message, code) { super(message); this.name = 'BillingError'; this.status = status; this.code = code; }
+}
+
+export const usdNgnRate = (env) => { const n = Number(env.USD_NGN_RATE); return Number.isFinite(n) && n > 0 ? n : 1500; };
+export const planAmountNgn = (plan, rate) => Math.round(PLANS[plan].usd * rate);
+export const CURRENCIES = ['NGN', 'USD'];
+/** The charge amount for a plan: dollar price as is, or the naira equivalent at the server's rate. */
+export const planAmount = (plan, currency, rate) => (currency === 'USD' ? PLANS[plan].usd : planAmountNgn(plan, rate));
+/** dfox_ + 8 base36 time chars + - + 24 hex = 38 chars: inside Flutterwave's 6-42 limit and WyBuild's dfox_ matcher. */
+const newReference = (t) => `dfox_${t.toString(36).padStart(8, '0').slice(-8)}-${randomBytes(12).toString('hex')}`;
+
+/**
+ * Billing rules. Pro is only ever written by settle(), which is reached from exactly two places:
+ * the WyBuild-forwarded webhook (authoritative charge fetched by WyBuild) and status-time reconciliation
+ * (authoritative charge fetched by DFox itself). Nothing the client sends can grant time.
+ */
+export function createBilling({ store, flw, env = process.env, now = Date.now }) {
+  const rate = () => usdNgnRate(env);
+
+  async function checkout({ uid, email, name, plan, currency }) {
+    if (typeof plan !== 'string' || !Object.hasOwn(PLANS, plan)) throw new BillingError(400, 'Choose a plan to continue.', 'BAD_PLAN');
+    const cur = String(currency || 'NGN').toUpperCase();
+    if (!CURRENCIES.includes(cur)) throw new BillingError(400, 'Choose dollars or naira to continue.', 'BAD_CURRENCY');
+    if (!email) throw new BillingError(400, 'Your Google account has no email address, which payments need.', 'NO_EMAIL');
+    const appUrl = String(env.APP_URL || '').replace(/\/$/, '');
+    if (!/^https:\/\//i.test(appUrl) || !flw.configured) throw new BillingError(503, 'Billing is not set up on the server yet.', 'NOT_CONFIGURED');
+
+    const t0 = now();
+    if (!(await store.hit(`checkout-${uid}`, CHECKOUTS_PER_MINUTE, 60_000, t0))) throw new BillingError(429, 'Too many attempts. Please wait a minute and try again.', 'RATE');
+
+    const amount = planAmount(plan, cur, rate());
+    const reference = newReference(t0);
+    const slot = `${uid}_${plan}_${cur}`;
+
+    // One open order per uid+plan+currency: reuse it while it is fresh, pending and at today's price.
+    const claim = await store.tx(async (t) => {
+      const open = await t.getOpen(slot);
+      if (open && t0 - open.createdAt < OPEN_ORDER_MS && open.amount === amount) {
+        if (open.checkoutUrl) {
+          const o = await t.getOrder(open.reference);
+          if (o && o.status === 'pending') return { reuse: { checkoutUrl: open.checkoutUrl, txRef: open.reference } };
+        } else if (t0 - open.createdAt < STARTING_MS) {
+          return { busy: true };
+        }
+      }
+      t.setOrder(reference, {
+        reference, uid, plan, usd: PLANS[plan].usd, rate: rate(), amount, currency: cur, email,
+        status: 'pending', providerChargeId: null, checkoutUrl: null, createdAt: t0, lastCheckedAt: 0,
+      });
+      t.setOpen(slot, { reference, createdAt: t0, amount, checkoutUrl: null });
+      return { fresh: true };
+    });
+    if (claim.reuse) return claim.reuse;
+    if (claim.busy) throw new BillingError(429, 'A checkout is already opening. Please wait a moment.', 'BUSY');
+
+    try {
+      const link = await flw.createCheckout({
+        reference, amount, currency: cur, email, name,
+        redirectUrl: `${appUrl}/?billing=return`, meta: { app: 'dfox', plan },
+      });
+      let ok = false;
+      try { ok = new URL(link).protocol === 'https:'; } catch { /* not a URL */ }
+      if (!ok) throw new Error('checkout came back without a usable payment page');
+
+      await store.patchOrder(reference, { checkoutUrl: link });
+      await store.patchOpen(slot, { checkoutUrl: link });
+      return { checkoutUrl: link, txRef: reference };
+    } catch (e) {
+      console.error('DFox checkout failed', reference, e?.message || e);
+      await store.patchOrder(reference, { status: 'failed_to_start', failedAt: now() }).catch(() => {});
+      await store.releaseOpen(slot, reference).catch(() => {});
+      throw new BillingError(502, 'Could not start the payment. Please try again in a moment.', 'PROVIDER');
+    }
+  }
+
+  /** Why a succeeded charge may NOT extend Pro for this order, or null when everything lines up. */
+  function mismatch(order, c) {
+    if (!Object.hasOwn(PLANS, order.plan)) return 'unknown_plan';
+    if (!CURRENCIES.includes(order.currency) || String(c.currency || '').toUpperCase() !== order.currency) return 'currency_mismatch';
+    const expected = Number(order.amount ?? order.amountNgn); // amountNgn: orders written before dollar cards were added
+    if (!Number.isFinite(Number(c.amount)) || !Number.isFinite(expected) || Math.abs(Number(c.amount) - expected) > 0.005) return 'amount_mismatch';
+    if (!c.id) return 'missing_charge_id';
+    if (order.providerChargeId && order.providerChargeId !== String(c.id)) return 'charge_id_mismatch';
+    const sent = String(c.customerEmail || '').trim().toLowerCase();
+    if (sent && order.email && sent !== String(order.email).trim().toLowerCase()) return 'customer_mismatch';
+    return null;
+  }
+
+  /** Apply one authoritative charge result. Atomic and idempotent: the same reference can never extend Pro twice. */
+  async function settle(input) {
+    const reference = String(input?.reference || '').trim();
+    if (!REF_RE.test(reference)) throw new BillingError(400, 'Invalid reference.', 'BAD_REFERENCE');
+    const raw = String(input.status || '').toLowerCase();
+    const st = raw === 'successful' ? 'succeeded' : raw; // v3 says "successful", v4 (WyBuild) says "succeeded"
+    const succeeded = st === 'succeeded';
+    if (!succeeded && !TERMINAL_FAILURES.includes(st)) return { ok: true, granted: false, ignored: true, reason: 'not_final' };
+
+    const t0 = now();
+    return store.tx(async (t) => {
+      const order = await t.getOrder(reference);
+      if (!order) {
+        console.error('DFox settle: unknown reference', reference, st);
+        return { ok: true, granted: false, reason: 'unknown_reference' };
+      }
+      if (order.status === 'paid') return { ok: true, granted: false, duplicate: true, expiresAt: order.grantedUntil || null };
+
+      if (!succeeded) {
+        // Only ever rejects an order; it never touches an entitlement.
+        if (order.status === 'pending') t.patchOrder(reference, { status: 'rejected', providerStatus: st, settledAt: t0 });
+        return { ok: true, granted: false, reason: `payment_${st}` };
+      }
+
+      const ent = await t.getEnt(order.uid);
+      const bad = mismatch(order, input);
+      if (bad) {
+        console.error('DFox settle: paid charge does not match its order, needs manual review', reference, bad);
+        t.patchOrder(reference, { status: 'needs_review', reviewReason: bad, providerStatus: st, reviewedAt: t0 });
+        return { ok: true, granted: false, reason: bad };
+      }
+      if (Array.isArray(ent?.appliedRefs) && ent.appliedRefs.includes(reference)) {
+        t.patchOrder(reference, { status: 'paid', providerChargeId: String(input.id), paidAt: t0 });
+        return { ok: true, granted: false, duplicate: true, expiresAt: Number(ent.expiresAt) || null };
+      }
+
+      const current = Number(ent?.expiresAt) || 0;
+      const expiresAt = Math.max(t0, current) + PLANS[order.plan].days * DAY_MS; // extending stacks on remaining time
+      t.setEnt(order.uid, {
+        plan: order.plan, expiresAt, updatedAt: t0, lastReference: reference,
+        appliedRefs: [...(Array.isArray(ent?.appliedRefs) ? ent.appliedRefs : []), reference].slice(-APPLIED_REFS_KEPT),
+      });
+      t.patchOrder(reference, { status: 'paid', providerChargeId: String(input.id), providerStatus: st, paidAt: t0, grantedUntil: expiresAt });
+      return { ok: true, granted: true, expiresAt };
+    });
+  }
+
+  async function lookup(reference) {
+    const ref = String(reference || '').trim();
+    if (!REF_RE.test(ref)) throw new BillingError(400, 'Invalid reference.', 'BAD_REFERENCE');
+    const order = await store.getOrder(ref);
+    return { providerChargeId: order?.providerChargeId || null };
+  }
+
+  /**
+   * The paid check. The payer returns from the hosted page (or a webhook is missed), so each recent pending order is
+   * re-read straight from Flutterwave by its reference. Only a successful result is applied here: a failed attempt can
+   * still be retried on the same payment page, so it must not close the order.
+   */
+  async function reconcile(uid) {
+    if (!flw.configured) return;
+    const t0 = now();
+    for (const o of await store.listPendingOrders(uid, 5)) {
+      if (!o.checkoutUrl || t0 - o.createdAt > PENDING_WINDOW_MS || t0 - (o.lastCheckedAt || 0) < RECONCILE_GAP_MS) continue;
+      await store.patchOrder(o.reference, { lastCheckedAt: t0 });
+      const c = await flw.verifyByReference(o.reference);
+      if (!c) continue;
+      if (c.reference !== o.reference) { console.error('DFox reconcile: transaction/reference mismatch', o.reference); continue; }
+      if (!['successful', 'succeeded'].includes(String(c.status).toLowerCase())) continue;
+      await settle({ id: c.id, reference: c.reference, status: c.status, amount: Number(c.amount), currency: c.currency, customerEmail: '' });
+    }
+  }
+
+  async function status(uid) {
+    await reconcile(uid).catch((e) => console.error('DFox reconcile failed', e?.message || e));
+    const ent = await store.getEnt(uid);
+    const t0 = now();
+    const expiresAt = Number(ent?.expiresAt) || 0;
+    return {
+      active: expiresAt > t0, // computed on every call, never a stored boolean
+      plan: ent?.plan || null,
+      expiresAt,
+      serverTime: t0,
+      usdNgnRate: rate(),
+    };
+  }
+
+  return { checkout, settle, lookup, status, reconcile };
+}
