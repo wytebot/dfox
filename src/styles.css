@@ -1087,3 +1087,9 @@ button,[role="button"],a,input,select,textarea{touch-action:manipulation}
 .paywall-plan strong{font-size:14px;color:var(--text);display:flex;align-items:center;gap:6px}
 .paywall-plan small{font-size:11.5px;color:var(--text-3)}
 .paywall-price{display:grid;text-align:right}
+
+/* Audio latency choice in Studio settings */
+.latency-modes{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin:8px 0 4px}
+.latency-modes button{padding:9px 6px;border-radius:10px;border:1px solid #293342;background:#15171d;color:#cfd6e2;font-size:12px;font-weight:600}
+.latency-modes button.on{border-color:var(--accent,#2f7bff);background:var(--accent-soft,rgba(47,123,255,.16));color:#fff}
+.latency-modes button:disabled{opacity:.45}

@@ -77,6 +77,20 @@ const voiceDefaults=(t:Track):Partial<Track>=>({
    {id:'reverb',name:'Large hall',desc:'Big hall, smooth and wide',kind:'effect',strength:100,mix:30,levels:{reverb:65},presets:{reverb:'Large hall'}},
  ]});
 
+/** Auto Clean chain: loud, bassy, punchy and tuned. `live` keeps monitoring light (no transient shaper, EQ or reverb). */
+const AUTO_CLEAN_STRENGTH=75;
+const autoCleanFx=(fx:Track['effects'],live=false):Track['effects']=>({...fx,
+ pitch:{...fx.pitch,enabled:true,strength:AUTO_CLEAN_STRENGTH,retuneSpeedMs:retuneForStrength(AUTO_CLEAN_STRENGTH)},
+ compressor:{...fx.compressor,enabled:true,preset:'Rap punch',amount:60,mix:100},
+ bass:{...fx.bass,enabled:true,preset:'Massive deep',amount:70,mix:100},
+ limiter:{...fx.limiter,enabled:true,amount:55,mix:100},
+ ...(live?{}:{
+  transient:{...fx.transient,enabled:true,preset:'Punchy attack',amount:65,mix:100},
+  eq:{...fx.eq,enabled:true,preset:'Vocal clarity',amount:50,mix:100}})});
+const AUTO_CLEAN_CARDS:FxCard[]=[
+ {id:'tune',name:'Auto Tune',desc:`Tune to the key at ${AUTO_CLEAN_STRENGTH}% strength`,kind:'tune',strength:AUTO_CLEAN_STRENGTH},
+ {id:'bass-punch',name:'Bass & Punch',desc:'Heavy low end and tight attack',kind:'effect',strength:100,levels:{bass:70,transient:65},presets:{bass:'Massive deep',transient:'Punchy attack'}}];
+
 const OPEN_KEY='dfox.open-project';
 export function useStudio(){
  const engine=getEngine();
@@ -116,6 +130,7 @@ export function useStudio(){
  // Tell the service-worker updater (main.tsx) not to reload the page while a take, render or export is in progress.
  useEffect(()=>{window.__dfoxBusy=recording||previewBusy||exportBusy;return()=>{window.__dfoxBusy=false}},[recording,previewBusy,exportBusy]);
  const [preparingCount,setPreparingCount]=useState(0);
+ const [beatBusy,setBeatBusy]=useState(false);
  const [previewTrackId,setPreviewTrackId]=useState<string|null>(null);
  const [monitorOn,setMonitorOn]=useState(false);
  const [liveDb,setLiveDbState]=useState(0);
@@ -227,8 +242,13 @@ export function useStudio(){
   return()=>window.clearTimeout(id);
  },[engine,project?.tracks]);
  useEffect(()=>{engine.updateLive(project?.tracks||[])},[engine,project?.tracks]);
+ // Auto Clean switch (off by default): declared before the monitor effect that depends on it.
+ const [autoCleanOn,setAutoCleanState]=useState(()=>{try{return localStorage.getItem('dfox.auto-clean')==='1'}catch{return false}});
+ const autoCleanRef=useRef(autoCleanOn);autoCleanRef.current=autoCleanOn;
+ const setAutoCleanOn=(v:boolean)=>{setAutoCleanState(v);autoCleanRef.current=v;try{localStorage.setItem('dfox.auto-clean',v?'1':'0')}catch{}notify(v?'Auto Clean on: live monitor and new recordings are cleaned, tuned and made loud':'Auto Clean off')};
+ const monitorFx=(e:Track['effects']|undefined)=>e&&autoCleanRef.current?autoCleanFx(e,true):e;
  const monitorTrack=currentTrack&&currentTrack.kind!=='beat'?currentTrack:project?.tracks.find(t=>t.id===armedTrackId&&t.kind!=='beat')||null;
- useEffect(()=>{if(monitorOn&&monitorTrack)void engine.setMonitor(true,monitorTrack.effects,{key:musicalKey.replace('♯','#'),scale:musicalScale,shift:monitorTrack.voiceShift}).catch(()=>{});},[engine,monitorOn,monitorTrack?.id,monitorTrack?.effects,monitorTrack?.voiceShift,musicalKey,musicalScale]);
+ useEffect(()=>{if(monitorOn&&monitorTrack)void engine.setMonitor(true,monitorFx(monitorTrack.effects),{key:musicalKey.replace('♯','#'),scale:musicalScale,shift:monitorTrack.voiceShift}).catch(()=>{});},[engine,monitorOn,autoCleanOn,monitorTrack?.id,monitorTrack?.effects,monitorTrack?.voiceShift,musicalKey,musicalScale]);
  // App went to the background (the engine already stopped playback/recording): sync the transport UI and save right away,
  // because the autosave timer may never fire once Android freezes the WebView.
  const projectRef=useRef<Project|null>(null);projectRef.current=project;
@@ -259,11 +279,8 @@ export function useStudio(){
  },[engine,screen]);
 
  // ---------- helpers ----------
- const run=(key:string,action:()=>void)=>{
-  const seen=readSeenTips();
-  if(seen.includes(key)||!tips[key]){action();return}
-  setModal({kind:'tip',title:'Quick guide',body:tips[key],confirmLabel:'Continue',onConfirm:()=>{try{localStorage.setItem('dfox-tips',JSON.stringify([...seen,key]))}catch{}action()}});
- };
+ // First-use "Quick guide" popups were removed: buttons act on the first tap.
+ const run=(_key:string,action:()=>void)=>{action()};
  const showLegal=(name:string)=>{const id=resolveLegal(name);if(id)setLegalDoc(id)};
  const closeLegal=()=>setLegalDoc(null);
  /** Wipes everything DFox stored on this device (projects, recordings, settings, cached Pro status). */
@@ -397,18 +414,9 @@ export function useStudio(){
    engine.onMonitorFallback=(m)=>notify(m);
    await engine.record(async rawBuffer=>{
     try{
-     // Loudness-first input stage: clean up the noise floor, bring the voice to a strong level, then soft-limit peaks.
-     // Device-proofing: rebuild clipped peaks, cut rumble, add bass body and tame harsh mic resonance BEFORE cleanup.
-     let repaired=rawBuffer;
-     try{const r=repairVoiceBuffer(engine.ctx,rawBuffer);repaired=r.buffer;if(r.clipped>.002)notify('Your mic was too hot (clipping) — distortion repaired. Hold it a little farther away for even cleaner takes.')}catch{}
-     // Gain-stage a buffer: loudness measured on voiced parts only, brought to a strong level, then look-ahead limited (never clipped).
-     const levelAndLimit=(buf:AudioBuffer)=>{
-      const out=new AudioBuffer({length:buf.length,numberOfChannels:buf.numberOfChannels,sampleRate:buf.sampleRate});
-      // Up to +32 dB for quiet mics. A take that is next to silent keeps the old +18 dB cap so its hiss is not blown up.
-      const rms=activeLevel(buf),gain=rms>0?Math.min(rms<.004?8:40,.25/rms):1;
-      for(let c=0;c<buf.numberOfChannels;c++){const src=buf.getChannelData(c),dst=out.getChannelData(c);for(let i=0;i<src.length;i++)dst[i]=src[i]*gain}
-      return limitBuffer(engine.ctx,out,.89);
-     };
+     // No automatic clean-up, levelling, limiting or tone shaping: the take lands exactly as recorded and the user adds effects by hand.
+     const repaired=rawBuffer;
+     const levelAndLimit=(buf:AudioBuffer)=>buf;
      // PHASE 1 (fast): the take lands on the timeline straight away from the repaired, levelled recording.
      // Timeline position from the capture clock: sample 0 of the mic arrived at lastCaptureStartCtx,
      // which is the sound's playback time plus the phone's round-trip delay. Falls back to the playhead if timing is unavailable.
@@ -426,31 +434,21 @@ export function useStudio(){
      if(target){
       trackId=target.id;
       const replacing=!isEmptyTrack(target);
-      updateTrack(target.id,t=>(replacing?{...t,buffer:safeQ,clips:[{id:clipId,buffer:safeQ,offsetMs:offMs,dry:safeQ}],offsetMs:offMs,pitchSemitones:t.pitchSemitones}:{...t,buffer:safeQ,clips:[{id:clipId,buffer:safeQ,offsetMs:offMs,dry:safeQ}],offsetMs:offMs,effects:{...t.effects,pitch:{...t.effects.pitch,strength:85,retuneSpeedMs:25}}}));
-      if(!replacing)updateTrack(target.id,t=>({...t,...voiceDefaults(t)}));
+      updateTrack(target.id,t=>({...t,buffer:safeQ,clips:[{id:clipId,buffer:safeQ,offsetMs:offMs,dry:safeQ}],offsetMs:offMs}));
       setSelected(target.id);
      }else{
       trackId=takeId;
       const n=tracksRef.current.filter(x=>x.kind==='vocal').length+1;
       const vocal=makeTrack(`Voice ${n}`,'vocal',safeQ,TRACK_COLORS[(n-1)%TRACK_COLORS.length],takeId);
       vocal.clips=[{id:clipId,buffer:safeQ,offsetMs:offMs,dry:safeQ}];vocal.offsetMs=offMs;
-      Object.assign(vocal,voiceDefaults(vocal));
       updateProject(p=>({...p,tracks:[vocal,...p.tracks]}));
       setSelected(takeId);
      }
      setArmedTrackId(null);
      engine.savingTake=false;setSavingTake(false);
-     notify('Voice added · polishing and tuning in the background…');
-     // PHASE 2: no polish, denoise or mic-match pass. The take gets Auto Tune at 60% on the same key, then swaps in.
-     void (async()=>{
-      try{
-       const voice=analyseVoiceBuffer(repaired);
-       const tuned=limitBuffer(engine.ctx,await autoTuneBuffer(engine.ctx,safeQ,musicalKey.replace('♯','#'),musicalScale,60,RECORDING_DEFAULTS.tuneRetuneMs),.89);
-       updateTrack(trackId,t=>({...t,buffer:t.buffer===safeQ?tuned:t.buffer,clips:t.clips?.map(c=>c.id===clipId?{...c,buffer:tuned,dry:safeQ,unpolished:undefined,polish:undefined}:c)}));
-       notify(`${describeTake(voice)}`);
-      }catch{notify('Voice recorded. Auto Tune could not finish, so the clean take was kept.')}
-     })();
-    }catch(e){engine.savingTake=false;setSavingTake(false);notify('Recording saved, but the subtle vocal polish could not be rendered')}
+     notify('Voice added');
+     if(autoCleanRef.current)void autoCleanTake(trackId);
+    }catch(e){engine.savingTake=false;setSavingTake(false);notify('The recording could not be added. Try again.')}
    },()=>{engine.savingTake=false;setSavingTake(false);setRecording(false);engine.stop();setPlaying(false);notify('Recording failed. Check microphone access and try again.')});
    if(recAbort.current){engine.stopRecord();engine.stop();setPlaying(false)}
   }catch(e){
@@ -563,10 +561,57 @@ export function useStudio(){
   }catch(e){notify(errorMessage(e,'Auto Balance could not process this session'))}
   finally{autoRun.current=false}
  };
+ // ---------- Auto Clean: on demand, or switched on for live monitoring and new recordings ----------
+ const levelAndLimitBuf=(buf:AudioBuffer)=>{
+  const out=new AudioBuffer({length:buf.length,numberOfChannels:buf.numberOfChannels,sampleRate:buf.sampleRate});
+  const rms=activeLevel(buf),gain=rms>0?Math.min(rms<.004?8:40,.25/rms):1;   // loud: voiced parts to a strong level, then look-ahead limited
+  for(let c=0;c<buf.numberOfChannels;c++){const src=buf.getChannelData(c),dst=out.getChannelData(c);for(let i=0;i<src.length;i++)dst[i]=src[i]*gain}
+  return limitBuffer(engine.ctx,out,.89);
+ };
+ /** Repair (declip, rumble, body) -> steady (no shaky pitch or level) -> loud -> Auto Tune -> bass, punch and limiter chain. */
+ const cleanTrack=async(t:Track):Promise<Partial<Track>>=>{
+  const key=musicalKey.replace('♯','#'),clips:AudioClip[]=[];
+  for(const c of trackClips(t)){
+   const original=c.dry||c.unpolished||c.buffer;
+   let b=c.cleaned?original:repairVoiceBuffer(engine.ctx,original).buffer;
+   await new Promise<void>(r=>window.setTimeout(r,0));
+   if(!c.cleaned){b=await steadyVoiceBuffer(engine.ctx,b,80);b=levelAndLimitBuf(b)}
+   const tuned=limitBuffer(engine.ctx,await autoTuneBuffer(engine.ctx,b,key,musicalScale,AUTO_CLEAN_STRENGTH,retuneForStrength(AUTO_CLEAN_STRENGTH)),.89);
+   clips.push({...c,buffer:tuned,dry:b,cleaned:true,polish:undefined,polishLevel:undefined,unpolished:undefined});
+  }
+  const keys=['pitch','compressor','bass','limiter','transient','eq'] as EffectKey[];
+  return{buffer:clips[0].buffer,clips,offsetMs:clips[0].offsetMs,effects:autoCleanFx(t.effects),manualFx:[...new Set([...(t.manualFx??[]),...keys])],
+   fxCards:[...(t.fxCards||[]).filter(c=>!AUTO_CLEAN_CARDS.some(a=>a.id===c.id)),...AUTO_CLEAN_CARDS]};
+ };
+ /** Auto Clean button: the selected vocal, or every vocal when none is selected. One Undo step. */
+ const autoClean=async()=>{
+  if(!project||autoRun.current)return;
+  if(engine.recording){notify('Stop recording first');return}
+  const targets=project.tracks.filter(t=>t.kind==='vocal'&&!isEmptyTrack(t)&&(currentTrack?.kind!=='vocal'||t.id===currentTrack.id));
+  if(!targets.length){notify('Record a vocal first');return}
+  autoRun.current=true;notify('Auto Clean…');
+  try{
+   const patches=new Map<string,Partial<Track>>();
+   for(const t of targets)patches.set(t.id,await cleanTrack(t));
+   updateProject(p=>({...p,tracks:p.tracks.map(t=>patches.has(t.id)?{...t,...patches.get(t.id)!}:t)}));
+   haptic.success();notify('Auto Clean done: loud, bassy, punchy, steady and tuned');
+  }catch(e){notify(errorMessage(e,'Auto Clean could not process this recording'))}
+  finally{autoRun.current=false}
+ };
+ /** Used right after a recording when Auto Clean is switched on. The take is already on the timeline; the cleaned version swaps in. */
+ const autoCleanTake=async(id:string)=>{
+  const t=tracksRef.current.find(x=>x.id===id);if(!t)return;
+  notify('Auto Clean on the new take…');
+  try{
+   const patch=await cleanTrack(t),first=t.clips?.[0]?.id;
+   updateTrack(id,x=>x.clips?.[0]?.id===first?{...x,...patch}:x);
+   notify('Take cleaned: loud, bassy, punchy, steady and tuned');
+  }catch{notify('Auto Clean could not finish, so the take was kept as recorded.')}
+ };
  const toggleMonitor=async()=>{
   const next=!monitorOn;setMonitorOn(next);
   const vt=next?ensureVoiceTrack():null;
-  try{await engine.setMonitor(next,vt?.effects??monitorTrack?.effects,{key:musicalKey.replace('♯','#'),scale:musicalScale,shift:(vt??monitorTrack)?.voiceShift});notify(next?'Input monitoring on. Use headphones to prevent feedback.':'Input monitoring off')}
+  try{await engine.setMonitor(next,monitorFx(vt?.effects??monitorTrack?.effects),{key:musicalKey.replace('♯','#'),scale:musicalScale,shift:(vt??monitorTrack)?.voiceShift});notify(next?'Input monitoring on. Use headphones to prevent feedback.':'Input monitoring off')}
   catch{setMonitorOn(!next);notify('Microphone permission is required for monitoring')}
  };
 
@@ -593,6 +638,7 @@ export function useStudio(){
  const importFile=async(file?:File)=>{
   if(!file)return;
   let target=project;
+  setBeatBusy(true);
   try{
    const buffer=await engine.importAudio(file);
    const t=makeTrack(file.name.replace(/\.[^.]+$/,'').slice(0,40)||'Beat','beat',buffer,TRACK_COLORS[2]);
@@ -603,7 +649,7 @@ export function useStudio(){
     setProject(p);
    }else updateProject(p=>({...p,tracks:[...p.tracks,t],musicalKey:det?.key??p.musicalKey,musicalScale:det?asScale(det.scale):p.musicalScale}));
    setSelected(t.id);setScreen('studio');notify(det?`Beat imported · key ${det.key} ${det.scale}`:'Beat imported');
-  }catch{notify('This audio file could not be opened. Try WAV, MP3 or M4A.')}
+  }catch{notify('This audio file could not be opened. Try WAV, MP3 or M4A.')}finally{setBeatBusy(false)}
  };
  const pickBeat=()=>beatRef.current?.click();
  const PREMIUM_EFFECTS:EffectKey[]=['pitch','chorus','saturation','stereo','limiter'];
@@ -614,6 +660,8 @@ export function useStudio(){
  ];
  /** Tracks that are audible in the mix (mute/solo respected); previews, WAV and stem exports all use this set. */
  const audibleTracks=()=>{const all=project?.tracks||[],solo=all.some(t=>t.solo);return all.filter(t=>!t.muted&&(!solo||t.solo))};
+ /** Server check before an export, but never a dead button: if the server is slow or unreachable, fall back to the cached Pro state after 4 s. */
+ const verifyProFast=()=>Promise.race([billing.verifyPro(),new Promise<boolean>(r=>window.setTimeout(()=>r(isPro),4000))]);
  const previewMix=async()=>{
   if(!project?.tracks.length){notify('Nothing to preview yet');return}
   const active=audibleTracks();if(!active.length){notify('All tracks are muted');return}
@@ -646,7 +694,7 @@ export function useStudio(){
  const canShareFiles=typeof navigator!=='undefined'&&typeof navigator.share==='function';
  const shareMix=async()=>{
   if(!previewBlob){notify('Create a preview before sharing');return}
-  if(premiumUsage.length&&!(await billing.verifyPro())){if(isPro)notify('Pro could not be verified. Reconnect or renew and try again.');else setPaywall(true);return}
+  if(premiumUsage.length&&!(await verifyProFast())){if(isPro)notify('Pro could not be verified. Reconnect or renew and try again.');else setPaywall(true);return}
   try{
    const file=new File([previewBlob],`${safeName(project?.name||'DFox mix')}.wav`,{type:'audio/wav'});
    if(typeof navigator.canShare==='function'&&!navigator.canShare({files:[file]})){notify('Sharing files is not supported here. Use Save instead.');return}
@@ -655,11 +703,11 @@ export function useStudio(){
  };
  const exportMix=async()=>{
   if(!previewBuffer){notify('Create a preview before saving');return}
-  if(premiumUsage.length&&!(await billing.verifyPro())){if(isPro)notify('Pro could not be verified. Reconnect or renew and try again.');else setPaywall(true);return}
   if(exportBusy)return;
   if(exportFormat==='m4a'&&!m4aOk){notify('M4A is not supported on this device. Choose MP3 or WAV.');return}
-  setExportBusy(true);
+  setExportBusy(true);notify('Preparing export…');   // instant feedback: the button shows busy before any check runs
   try{
+   if(premiumUsage.length&&!(await verifyProFast())){if(isPro)notify('Pro could not be verified. Reconnect or renew and try again.');else setPaywall(true);return}
    let buffer=previewBuffer;
    // The preview was rendered at the rate that was selected then; re-render when the selector has changed since.
    if(buffer.sampleRate!==exportSampleRate){
@@ -684,7 +732,7 @@ export function useStudio(){
   if(!project?.tracks.length){notify('Nothing to export yet');return}
   const active=audibleTracks();
   if(!active.length){notify('All tracks are muted');return}
-  if(premiumUsage.length&&!(await billing.verifyPro())){if(isPro)notify('Pro could not be verified. Reconnect or renew and try again.');else setPaywall(true);return}
+  if(premiumUsage.length&&!(await verifyProFast())){if(isPro)notify('Pro could not be verified. Reconnect or renew and try again.');else setPaywall(true);return}
   setStemBusy(true);
   try{
    const JSZip=await loadZip(),zip=new JSZip(),files:{file:string;track:string;kind:string;bitDepth:number;peakDb:number|null}[]=[],width=String(active.length).length;
@@ -1050,9 +1098,9 @@ export function useStudio(){
   ...Object.keys(LEGAL).map(n=>({type:'Page' as const,name:n,detail:n==='FAQs'?'Help':'Legal',run:()=>showLegal(n)})),
  ];
 
- return{legalDoc,showLegal,closeLegal,deleteLocalData,deleteAccountAndData,renderProgress,cancelRender,engine,savingTake,user,authReady,authBusy,isPro,billing,signInGoogle,signOutGoogle,previewUrl,previewBlob,previewBuffer,haptics,toggleHaptics,exportBitDepth,setExportBitDepth,exportSampleRate,setExportSampleRate,exportFormat,setExportFormat,exportKbps,setExportKbps,exportBusy,previewBusy,masteringProfile,masteringProfiles:MASTERING_PROFILES,selectMasteringProfile,m4aOk,stemBusy,exportStems,premiumUsage,previewMix,exportMix,shareMix,saveCurrentProject,polishTrack,undoPolish,polishBusy,canShareFiles,discardPreview,projects,project,screen,setScreen,menu,setMenu,selected,setSelected,armedTrackId,setArmedTrackId,recording,playing,preparingCount,monitorOn,modal,setModal,toast,query,setQuery,effectTab,setEffectTab,
+ return{beatBusy,legalDoc,showLegal,closeLegal,deleteLocalData,deleteAccountAndData,renderProgress,cancelRender,engine,savingTake,user,authReady,authBusy,isPro,billing,signInGoogle,signOutGoogle,previewUrl,previewBlob,previewBuffer,haptics,toggleHaptics,exportBitDepth,setExportBitDepth,exportSampleRate,setExportSampleRate,exportFormat,setExportFormat,exportKbps,setExportKbps,exportBusy,previewBusy,masteringProfile,masteringProfiles:MASTERING_PROFILES,selectMasteringProfile,m4aOk,stemBusy,exportStems,premiumUsage,previewMix,exportMix,shareMix,saveCurrentProject,polishTrack,undoPolish,polishBusy,canShareFiles,discardPreview,projects,project,screen,setScreen,menu,setMenu,selected,setSelected,armedTrackId,setArmedTrackId,recording,playing,preparingCount,monitorOn,modal,setModal,toast,query,setQuery,effectTab,setEffectTab,
   showEffects,setShowEffects,previewTrackId,showChoir,setShowChoir,showSearch,setShowSearch,showTuneSettings,setShowTuneSettings,musicalKey,musicalScale,setMusicalKey,setMusicalScale,loaded,fileRef,currentTrack,notify,run,autoKeyClip,paywall,setPaywall,
   saveFromStudio,newProject,openProject,goLibrary,renameProject,deleteProject,projectActions,saveTrackSettings,saveAllSettings,restoreTrackSettings,deleteSavedSettings,resetTrackSettings,resetAllTracks,
-  toggleRecord,addVoiceTrack,bakeTrack,addLayer,armTrack,togglePlay,playFromStart,autoBalance,toggleMonitor,ensureVoiceTrack,liveDb,setLiveDb,beginMixGesture,setTrackVolume,autoMixLevels,undo,redo,importFile,pickBeat,beatRef,exportProject,importProject,onFilePicked,setFx,updateTrack,updateProject,removeTrack,trackActions,previewTrack,mergeSelection,toggleMergeSelection,mergeSelectedTracks,trackClipboard,clipClipboard,copyClip,pasteClip,deleteClip,mergeClips,shiftClip,fadeClip,denoiseClip,autoCleanClip,pasteTrack,moveTrack,reorderTrack,applyPreset,addFxPreset,removeFxPreset,addEffect,removeEffects,setSubFx,addSubFx,removeSubFx,calibrateTiming,autoPolish,applyAudioEdit,splitTrack,moveClip,trimTrack,makeChoir,autoTune,searchItems};
+  toggleRecord,autoClean,autoCleanOn,setAutoCleanOn,addVoiceTrack,bakeTrack,addLayer,armTrack,togglePlay,playFromStart,autoBalance,toggleMonitor,ensureVoiceTrack,liveDb,setLiveDb,beginMixGesture,setTrackVolume,autoMixLevels,undo,redo,importFile,pickBeat,beatRef,exportProject,importProject,onFilePicked,setFx,updateTrack,updateProject,removeTrack,trackActions,previewTrack,mergeSelection,toggleMergeSelection,mergeSelectedTracks,trackClipboard,clipClipboard,copyClip,pasteClip,deleteClip,mergeClips,shiftClip,fadeClip,denoiseClip,autoCleanClip,pasteTrack,moveTrack,reorderTrack,applyPreset,addFxPreset,removeFxPreset,addEffect,removeEffects,setSubFx,addSubFx,removeSubFx,calibrateTiming,autoPolish,applyAudioEdit,splitTrack,moveClip,trimTrack,makeChoir,autoTune,searchItems};
 }
 export type Studio=ReturnType<typeof useStudio>;

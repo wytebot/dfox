@@ -1,9 +1,10 @@
 import {ArrowLeft,Crown} from 'lucide-react';
-import {useState} from 'react';
+import {useEffect,useRef,useState} from 'react';
 import {PanPopup} from '../components/PanCard';
 import type {Studio} from '../useStudio';
-import {IconButton} from '../components/ui';
+import {IconButton,Control,Toggle} from '../components/ui';
 import {cardChange,cardRemove,type FxCard} from '../fxCards';
+import type {Track} from '../audio';
 
 const GROUPS:{label:string;cards:FxCard[]}[]=[
  {label:'Bass & Punch',cards:[
@@ -69,6 +70,39 @@ const GROUPS:{label:string;cards:FxCard[]}[]=[
  ]},
 ];
 
+const STRONG_TUNE:FxCard={id:'tune',name:'Strong Auto Tune',desc:'Short slide, heavy tune',kind:'tune',strength:0,heavy:true};
+
+/** Strong Auto Tune slider: a short slide already gives a heavy, robotic tune (about 45% is full). Applies after a short pause. */
+function AutoTuneSlider({s}:{s:Studio}){
+ const track=s.currentTrack&&s.currentTrack.kind!=='beat'?s.currentTrack:null;
+ const saved=track?.fxCards?.find(c=>c.kind==='tune'&&c.heavy)?.strength??0;
+ const [v,setV]=useState(saved);
+ const timer=useRef<number|undefined>(undefined);
+ const latest=useRef<Track|null>(null);
+ const sRef=useRef(s);sRef.current=s;
+ useEffect(()=>{setV(saved)},[saved,track?.id]);
+ useEffect(()=>()=>window.clearTimeout(timer.current),[]);
+ const change=(n:number)=>{
+  setV(n);
+  const st=sRef.current,t=latest.current&&latest.current.id===st.currentTrack?.id?latest.current:st.ensureVoiceTrack();
+  if(!t){st.notify('Select a vocal track first');return}
+  st.setSelected(t.id);
+  const card={...STRONG_TUNE,strength:n};
+  const r=n>0?cardChange(t,card):cardRemove(t,card);
+  latest.current={...t,...r.over};
+  st.updateTrack(t.id,x=>({...x,...r.over}));
+  if(r.bake){
+   window.clearTimeout(timer.current);
+   timer.current=window.setTimeout(()=>{if(latest.current)void sRef.current.bakeTrack(latest.current,r.bake!.strength,r.bake!.retune)},350);
+  }
+ };
+ return <section className="vocal-pack-category">
+  <b>Strong Auto Tune</b>
+  <div className="card"><Control label="Auto Tune" value={v} min={0} max={100} format={n=>n===0?'Off':`${n}%`} onChange={change}/></div>
+  <p className="hint">A short slide is already heavy. Around halfway is full, robotic tune.</p>
+ </section>;
+}
+
 export function FxPage({s}:{s:Studio}){
  const [panTrack,setPanTrack]=useState<string|null>(null);
  const open=s.project?.tracks.find(t=>t.id===panTrack),openCard=open?.fxCards?.find(c=>c.kind==='pan');
@@ -92,6 +126,15 @@ export function FxPage({s}:{s:Studio}){
  };
  return <main className="page">
   <header className="topbar"><IconButton label="Back to Studio" onClick={()=>s.setScreen('studio')}><ArrowLeft/></IconButton><b className="bar-title">Effects</b><span/></header>
+  <section className="vocal-pack-category">
+   <b>Auto Clean</b>
+   <div className="card">
+    <p className="hint">Loud, bassy, punchy, steady (no shake) and auto tuned. Tap Apply on the selected vocal, or switch it on for live monitoring and every new recording.</p>
+    <button type="button" className="btn primary full" onClick={()=>void s.autoClean()}>Apply Auto Clean</button>
+    <Toggle on={s.autoCleanOn} label="Auto Clean on live monitor and new recordings" onChange={s.setAutoCleanOn}/>
+   </div>
+  </section>
+  <AutoTuneSlider s={s}/>
   {GROUPS.map(g=><section key={g.label} className="vocal-pack-category">
    <b>{g.label}</b>
    <div>{g.cards.map(c=><button type="button" key={c.name} className="vocal-chip" title={c.desc} onClick={()=>apply(c)}>{c.name}{c.pro&&!s.isPro&&<Crown size={11} className="chip-pro" aria-label="Pro: free to try, export needs Pro"/>}</button>)}</div>

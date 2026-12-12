@@ -33,10 +33,24 @@ export function perfTier():PerfTier{
  return cached=score>=4?'low':score>=2?'mid':'high';
 }
 
-/** AudioContext latency hint per tier: fast phones get the smallest buffer, slow ones the safest. */
+/** AudioContext latency hint per tier. 'interactive' underruns with heavy effect chains on many Android WebViews, so only slow phones go to 'playback' and everything else uses 'balanced'. */
+/** User choice in Studio settings: lowest latency, balanced (device-tier default) or most stable. */
+export type LatencyMode='lowest'|'balanced'|'stable';
+const LATENCY_KEY='dfox.latency-mode';
+export function getLatencyMode():LatencyMode{
+ try{const v=localStorage.getItem(LATENCY_KEY);return v==='lowest'||v==='stable'?v:'balanced'}catch{return 'balanced'}
+}
+export function setLatencyMode(mode:LatencyMode){
+ try{localStorage.setItem(LATENCY_KEY,mode)}catch{}
+}
 export function audioLatencyHint():AudioContextLatencyCategory{
+ // Audio Safe Mode always wins: it asks for the largest, most stable buffers.
+ if(isAudioSafeMode())return 'playback';
+ const mode=getLatencyMode();
+ if(mode==='lowest')return 'interactive';
+ if(mode==='stable')return 'playback';
  const t=perfTier();
- return t==='low'?'playback':t==='mid'?'balanced':'interactive';
+ return t==='low'?'playback':'balanced';
 }
 /** Polling interval (ms) for the native engine bridge: slower devices pay less for each bridge round-trip. */
 export function nativePollMs():number{const t=perfTier();return t==='low'?80:t==='mid'?55:40}
