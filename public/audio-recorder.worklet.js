@@ -5,8 +5,15 @@ class DfoxRecorderProcessor extends AudioWorkletProcessor {
     this.buffer = new Float32Array(this.capacity);
     this.offset = 0;
     this.startFrame = undefined;
+    // Capture is explicitly closed by Stop. Previously `flush` only sent the
+    // current chunk; process() kept recording until the main thread received
+    // the acknowledgement and disconnected the node, adding extra audio.
+    this.active = true;
+    this.stopped = false;
     this.port.onmessage = (event) => {
-      if (event.data && event.data.type === 'flush') {
+      if (event.data && (event.data.type === 'flush' || event.data.type === 'stop') && !this.stopped) {
+        this.stopped = true;
+        this.active = false;
         this.flushChunk();
         this.port.postMessage({ type: 'flushed', startFrame: this.startFrame });
       }
@@ -28,8 +35,8 @@ class DfoxRecorderProcessor extends AudioWorkletProcessor {
   }
   process(inputs, outputs) {
     const input = inputs[0] && inputs[0][0];
-    if (input && this.startFrame === undefined) this.startFrame = currentFrame;
-    if (input) {
+    if (this.active && input && this.startFrame === undefined) this.startFrame = currentFrame;
+    if (this.active && input) {
       let at = 0;
       while (at < input.length) {
         const count = Math.min(input.length - at, this.capacity - this.offset);
