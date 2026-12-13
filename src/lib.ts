@@ -45,7 +45,7 @@ export const tips:Record<string,string>={
  record:'Record from your microphone. If the project already has tracks they play along so you can sing over them. Wired headphones are the most reliable option.',
  beat:'Import an instrumental or backing track from your device.',
  polish:'Analyses the selected vocal take and applies a gentle starting chain for EQ, dynamics, gating and room. You can adjust or bypass every stage afterwards.',
- choir:'Render five pitch-shifted harmony voices into one duration-aligned composite track from the selected vocal take.',
+ choir:'Turn the selected vocal take into a double, triple or bigger stack. Every harmony voice becomes its own track, timed exactly with the original, so you can mix and edit each one.',
  export:'Render the full session, respecting mute and solo, to a WAV file on your device.',
  archive:'Package every original audio track and the project settings into a portable .dfox archive you can re-import later.',
  preset:'Apply a genre starting point to the selected track. You can still adjust every effect afterwards.',
@@ -63,7 +63,7 @@ export const EFFECT_TITLE:Record<EffectKey,string>={pitch:'Pitch shift (changes 
 export const EFFECT_ART:Record<EffectKey,string>={pitch:'vocal-mic',compressor:'mix-console',eq:'mastering-room',echo:'keyboard',reverb:'choir',bass:'african-percussion',chorus:'vocal-mic-purple',gate:'studio-mic',deesser:'studio-mic',saturation:'tape-machine',limiter:'mastering-room',stereo:'beat-production',highpass:'mix-console',flanger:'beat-production',phaser:'tape-machine',tremolo:'keyboard',bitcrusher:'percussion-close',autopan:'beat-production',lofitape:'tape-machine',vinyl:'acoustic',exciter:'mastering-room',transient:'percussion-close',autowah:'mix-console',spring:'acoustic',parallel:'mix-console',vocalDepth:'vocal-mic',voiceHigh:'vocal-mic',voiceBaby:'vocal-mic-purple',voiceBehind:'choir',ringRobot:'vocal-mic-purple',ringBell:'keyboard',ringTremor:'tape-machine',sweepLow:'mix-console',sweepBand:'beat-production',sweepTide:'acoustic'};
 export const EFFECT_PRESETS:Record<EffectKey,string[]>={
  pitch:['Natural','Down 5 semitones','Down 1 octave','Up 5 semitones','Up 1 octave'],
- compressor:['Gentle','Vocal','Rap punch','Heavy','Massive'],
+ compressor:['Vocal leveler','Gentle','Vocal','Rap punch','Heavy','Massive'],
  vocalDepth:['Vocal depth','Smooth lead','Forward and warm'],
  eq:['Vocal clarity','Brightness','Mid-range scoop','Low and high boost','Deep & clear','Telephone','Behind you'],
  echo:['Right to left','8th note bounce','Resonant buzz','Slinky','Coin drop','Slapback','Dotted quarter','Ping-pong','Triplet bounce'],
@@ -79,7 +79,7 @@ export const EFFECT_PRESETS:Record<EffectKey,string[]>={
  flanger:['Classic sweep','Jet plane','Subtle width'], phaser:['Warm phase','Deep sweep','Vintage swirl'], tremolo:['Soft pulse','Vintage tremolo','Hard chop'],
  bitcrusher:['Lo-fi grit','Arcade 8-bit','Crunch'], autopan:['Smooth sweep','Fast flutter','Hard ping'], ringRobot:['Robot voice'], ringBell:['Metallic bell'], ringTremor:['Slow tremor'], lofitape:['Warm cassette','Worn VHS','Warped cassette'], vinyl:['Dusty record','Heavy crackle','Old 78'], sweepLow:['Low-pass sweep'], sweepBand:['Band-pass sweep'], sweepTide:['Slow tide'], voiceHigh:['Super high'], voiceBaby:['Baby voice'], voiceBehind:['Behind you'], exciter:['Air lift','Presence boost','Crisp edge'], transient:['Punchy attack','Tight decay','Soft attack'], autowah:['Classic wah','Quack','Gentle swell'], spring:['Surf twang','Dub tank','Short spring'], parallel:['New York punch','Heavy parallel','Smooth glue'],
 };
-export const PRESET_AMOUNT:Record<string,number>={'New York punch':55,'Heavy parallel':75,'Smooth glue':35,'Surf twang':50,'Dub tank':65,'Short spring':30,'Classic wah':55,'Quack':70,'Gentle swell':35,'Punchy attack':60,'Tight decay':45,'Soft attack':35,'Air lift':40,'Presence boost':55,'Crisp edge':70,'Gentle':25,'Vocal':45,'Rap punch':68,'Heavy':82,'Right to left':60,'8th note bounce':55,'Resonant buzz':72,'Slinky':38,'Coin drop':48,'Stereo width':58,'Large hall':72,'Small club':30,'Long and narrow':55,'Cathedral':90,'Medium room':42,'Warmth':32,'Deep bass':78,'Bass lift':55,'Subtle double':25,'Wide chorus':72,'Thick vocal':55,'Room noise':45,'Strong gate':80,'Down 5 semitones':18,'Down 1 octave':0,'Up 5 semitones':82,'Up 1 octave':100,'Mid-range scoop':62,'Brightness':70,'Low and high boost':68,'Vocal clarity':58,'Telephone':75,'Parametric':50,'Soft S control':32,'Strong S control':72,'Air control':45,'Warm tape':28,'Tube colour':48,'Vintage drive':72,'Transparent peak':35,'Loudness catch':65,'Firm ceiling':85,'Natural width':35,'Wide vocal':72,'Narrow centre':12,'Vocal rumble cut':28,'Plosive cleanup':80,'Thin radio':100,'Natural':50,'Classic sweep':42,'Jet plane':78,'Subtle width':25,'Warm phase':35,'Deep sweep':80,'Vintage swirl':58,'Soft pulse':28,'Vintage tremolo':52,'Hard chop':88,'Slapback':30,'Dotted quarter':58,'Ping-pong':68,'Triplet bounce':74,'Lo-fi grit':35,'Arcade 8-bit':60,'Crunch':80,'Smooth sweep':40,'Fast flutter':55,'Hard ping':70,'Robot voice':55,'Metallic bell':45,'Slow tremor':35,'Warm cassette':30,'Worn VHS':55,'Warped cassette':75,'Dusty record':30,'Heavy crackle':70,'Old 78':55,'Low-pass sweep':50,'Band-pass sweep':55,'Slow tide':40,'Super high':60,'Baby voice':75,'Behind you':75};
+export const PRESET_AMOUNT:Record<string,number>={'New York punch':55,'Heavy parallel':75,'Smooth glue':35,'Surf twang':50,'Dub tank':65,'Short spring':30,'Classic wah':55,'Quack':70,'Gentle swell':35,'Punchy attack':60,'Tight decay':45,'Soft attack':35,'Air lift':40,'Presence boost':55,'Crisp edge':70,'Gentle':25,'Vocal':45,'Rap punch':68,'Vocal leveler':72,'Heavy':82,'Right to left':60,'8th note bounce':55,'Resonant buzz':72,'Slinky':38,'Coin drop':48,'Stereo width':58,'Large hall':72,'Small club':30,'Long and narrow':55,'Cathedral':90,'Medium room':42,'Warmth':32,'Deep bass':78,'Bass lift':55,'Subtle double':25,'Wide chorus':72,'Thick vocal':55,'Room noise':45,'Strong gate':80,'Down 5 semitones':18,'Down 1 octave':0,'Up 5 semitones':82,'Up 1 octave':100,'Mid-range scoop':62,'Brightness':70,'Low and high boost':68,'Vocal clarity':58,'Telephone':75,'Parametric':50,'Soft S control':32,'Strong S control':72,'Air control':45,'Warm tape':28,'Tube colour':48,'Vintage drive':72,'Transparent peak':35,'Loudness catch':65,'Firm ceiling':85,'Natural width':35,'Wide vocal':72,'Narrow centre':12,'Vocal rumble cut':28,'Plosive cleanup':80,'Thin radio':100,'Natural':50,'Classic sweep':42,'Jet plane':78,'Subtle width':25,'Warm phase':35,'Deep sweep':80,'Vintage swirl':58,'Soft pulse':28,'Vintage tremolo':52,'Hard chop':88,'Slapback':30,'Dotted quarter':58,'Ping-pong':68,'Triplet bounce':74,'Lo-fi grit':35,'Arcade 8-bit':60,'Crunch':80,'Smooth sweep':40,'Fast flutter':55,'Hard ping':70,'Robot voice':55,'Metallic bell':45,'Slow tremor':35,'Warm cassette':30,'Worn VHS':55,'Warped cassette':75,'Dusty record':30,'Heavy crackle':70,'Old 78':55,'Low-pass sweep':50,'Band-pass sweep':55,'Slow tide':40,'Super high':60,'Baby voice':75,'Behind you':75};
 /** Sub-effects: single-slider parts of a bigger control (the Vocal tone EQ stages and the two sends). Each one can be picked on its own,
  *  appears in the dock as its own icon and has its own slider. They are stored where they always were (`track.plugins` and
  *  `track.sendReverb/sendEcho`), so saved projects, Fine-tune sliders and the audio engine need no migration. A sub-effect is "on"
@@ -115,7 +115,24 @@ export const activeSubFx=(t:Pick<Track,'plugins'|'sendReverb'|'sendEcho'>):SubFx
 export const AMOUNT_LABEL:Record<EffectKey,string>={pitch:'Pitch amount',compressor:'Intensity',eq:'Tone intensity',echo:'Delay intensity',reverb:'Room / decay',bass:'Intensity',chorus:'Intensity',gate:'Threshold',deesser:'High-frequency reduction',saturation:'Drive',limiter:'Peak control',stereo:'Width',highpass:'Cutoff frequency',flanger:'Sweep intensity',phaser:'Phase depth',tremolo:'Pulse depth',bitcrusher:'Crush amount',autopan:'Pan width',lofitape:'Tape wear',vinyl:'Crackle level',exciter:'Harmonic drive',transient:'Shaping amount',autowah:'Wah depth',spring:'Tank size',parallel:'Squash depth',vocalDepth:'Depth & smoothness',voiceHigh:'Pitch lift',voiceBaby:'Pitch lift',voiceBehind:'Distance',ringRobot:'Carrier pitch',ringBell:'Carrier pitch',ringTremor:'Carrier pitch',sweepLow:'Sweep depth',sweepBand:'Sweep depth',sweepTide:'Sweep depth'};
 export const PRESET_ART=['african-percussion','keyboard','vocal-mic','vocal-mic-purple','choir','acoustic','mix-console','beat-production','studio-mic','tape-machine','mastering-room','percussion-close'];
 
-export const CHOIR_SPEC=[['Bass',-12,-.55,.45],['Tenor',-5,-.25,.55],['Alto',4,.15,.55],['Soprano',7,.4,.4],['Treble',12,.65,.28]] as const;
+/** The harmony voices Choir Studio can add, in the order they are used: asking for N voices takes the first N, so every count is a musical
+ *  stack (2 = high + low third, 3 adds the fifth, 4 adds the octave below ...). `degrees`/`octaves` drive the in-key mode (scale steps from the
+ *  note being sung), `semitones` the fixed-interval mode. `pan` -1..1 and `volume` are the track's starting fader values; voices alternate sides. */
+export type HarmonyVoice={id:string;name:string;semitones:number;degrees:number;octaves:number;pan:number;volume:number};
+export const HARMONY_VOICES:readonly HarmonyVoice[]=[
+ {id:'high3',name:'High 3rd',semitones:4,degrees:2,octaves:0,pan:-.35,volume:.8},
+ {id:'low3',name:'Low 3rd',semitones:-3,degrees:-2,octaves:0,pan:.35,volume:.8},
+ {id:'high5',name:'High 5th',semitones:7,degrees:4,octaves:0,pan:-.65,volume:.7},
+ {id:'oct-down',name:'Octave down',semitones:-12,degrees:0,octaves:-1,pan:.1,volume:.62},
+ {id:'oct-up',name:'Octave up',semitones:12,degrees:0,octaves:1,pan:-.1,volume:.55},
+ {id:'low5',name:'Low 5th',semitones:-7,degrees:-4,octaves:0,pan:.65,volume:.62},
+ {id:'high6',name:'High 6th',semitones:9,degrees:5,octaves:0,pan:-.9,volume:.55},
+ {id:'top3',name:'Top 3rd',semitones:16,degrees:2,octaves:1,pan:.9,volume:.48},
+];
+/** Most harmony voices one run can add (= HARMONY_VOICES.length). The picker counts voices ADDED to the original take. */
+export const MAX_HARMONY_VOICES=HARMONY_VOICES.length;
+/** "Double", "Triple" ... for the number of voices added; the original take counts as one of the stack. */
+export const harmonyStackName=(added:number)=>added<=1?'Double':added===2?'Triple':added===3?'Quad':`${added+1}-voice stack`;
 
 export type {EffectKey,EffectState};
 
