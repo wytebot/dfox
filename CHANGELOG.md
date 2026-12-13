@@ -1,5 +1,12 @@
 ## Payment flow and Pro unlock hardening (Dec 2026)
 
+## Auto-mix retune + stronger panning
+- Auto Mix: parametric vocal EQ (160/240/500/5k/8k/15k), 7.5 kHz de-esser (-26 dB, 4 dB max), +3 dB vocal gain, steady + leveler stage, two-stage "Vocal leveler" compressor.
+- **Auto-pan now actually renders.** It was removed from the audio graph by the light-effects filter, so the Panning card's Auto pan did nothing. It is now allowed through (`RENDER_FX_KEYS`).
+- FX page: new **Telephone** group (Telephone free; Light Phone, Old Phone, Tiny Handset Pro). Uses the EQ Telephone preset; the Strength slider in the dock fades it.
+- Auto-pan is stronger: sweeps at least 70% of full width (100% at full amount), shaped LFO that lingers near each side, Hard ping 95% wide. Ping-pong echo pans fully L/R; chorus voices pan wider.
+
+
 - Checkout moved into `billing.ts` (`beginCheckout`): 12 s timeout, one retry with a fresh ID token on 401, clear messages for 401/404/429/network errors, https-only checkout URLs, and a guard against double-opening.
 - A pending order is remembered. When the payer returns (redirect, app resume or focus) the app polls `/api/billing/status` until the server reports a later expiry, then unlocks Pro, closes the paywall and confirms with a message. "Confirming your payment" notice with Check now / I didn't pay on the Pro page and the paywall.
 - `/api/billing/status` calls are de-duplicated and retried once on 5xx. A definite "not active" answer is no longer treated as an outage.
@@ -150,3 +157,15 @@ Tests: `npm run test:effects` (mock-graph smoke test, `tests/test-new-effects.cj
 - Menu and Settings: collapsible "Legal & policies" group with seven full pages (Privacy, Terms, Subscriptions & Refunds, Data & Account Deletion, Permissions & Data Safety, Copyright & Content, Open-source Licenses). Text is a separate lazy chunk (`src/legal/legal.json`).
 - In-app deletion: "Delete data on this device" and "Delete my account and data" (server erase + Firebase user + local wipe, with re-sign-in when Firebase requires it).
 - `npm run legal:pages` writes public web copies (`public/legal/*.html`) for Play Console URLs; `npm run check:legal` blocks the strict build while placeholders remain. See PLAY-STORE-LEGAL-CHECKLIST.md.
+
+
+## Effect-card wiring audit
+
+- Keep effect-card edits and removals synchronized with the track's saved preset base so removing a preset cannot resurrect removed effects.
+- When a new effect card takes over a shared effect slot, retain the older card only for effects it still controls.
+- Count only rendered effects from Pro effect cards in export gating; unrendered chorus, saturation, and stereo toggles do not independently create a Pro export block.
+
+### FX strength response
+- Reworked effect-card strength mapping with a perceptual curve so short slider movements create a clearly audible increase instead of barely changing the sound.
+- Kept zero strength fully off and 100% at the card's authored maximum; reverb room-size character remains intact while its wet mix follows the stronger curve.
+- Added regression coverage for low, mid, full and zero strength, including Spring Reverb.
