@@ -12,6 +12,12 @@ const native = read('src/nativeAudio.ts');
 const studio = read('src/useStudio.ts');
 const cpp = read('native/android/cpp/dfox_engine.cpp');
 
+// Regression: all advertised effects must reach the DSP graph. Performance
+// bypass belongs to the live `lite()` policy, not a global whitelist.
+check('all supported FX remain in the rack catalogue', /'chorus'.*'gate'.*'saturation'.*'spring'.*'vocalDepth'/.test(audio));
+check('connectTrackEffects does not globally disable effects outside a short whitelist', !/for\s*\(const k of Object\.keys\(fx\)[\s\S]{0,180}enabled=false/.test(audio));
+check('voice character pitch cards alter playback rate', /voiceSemitones\('Super high',[\s\S]*voiceSemitones\('Baby voice'[\s\S]*Math\.pow\(2,semis\/12\)/.test(audio));
+
 // 1. Buffering and latency
 check('live AudioContext uses playback latency hint', audio.includes("new AudioContext({latencyHint:'playback'})"));
 check('AudioContext no longer forces 44.1 kHz', !/new AudioContext\(\{[^}]*sampleRate:\s*44100/.test(audio));
