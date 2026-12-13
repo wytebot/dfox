@@ -25,13 +25,24 @@ check('high-pass is 80 Hz (60 + 0.95 x amount)', Math.abs(60 + hpAmount * 0.95 -
   const b = {...base, compressor: manualState};
   const out = C.applyChain(b, chain, ['compressor']);
   check('manual compressor is not overwritten', out.compressor === manualState);
-  check('other chain steps still apply next to a manual change', out.reverb.amount === 22 && out.eq.amount === 62);
+  check('other chain steps still apply next to a manual change', out.reverb.amount === 22 && out.eq.amount === 50);
 }
 // Adjustments shift amounts; they do not exceed 0-100
 {
   const out = C.applyChain(base, chain, [], {eq: 40, deesser: -90});
-  check('brightness offset shifts EQ up', out.eq.amount === 100, out.eq.amount);
+  check('offset shifts EQ amount (50 + 40)', out.eq.amount === 90, out.eq.amount);
   check('offset is clamped at 0', out.deesser.amount === 0 && out.deesser.enabled === false, out.deesser.amount);
+}
+// Auto-mix vocal settings
+{
+  const out = C.applyChain(base, chain, []);
+  const d = out.deesser, b = out.eq.bands;
+  check('de-esser: 7500 Hz, -26 dB threshold, 4 dB reduction', d.freqHz === 7500 && d.thresholdDb === -26 && d.reductionDb === 4);
+  check('EQ is parametric with 160/240/500/5k/8k/15k bands', out.eq.preset === 'Parametric' && b.map(x => x.freq).join() === '160,240,500,5000,8000,15000');
+  check('500 Hz and 240 Hz are cuts, 5 kHz and 15 kHz are lifts', b[2].gain < 0 && b[1].gain < 0 && b[3].gain > 0 && b[5].gain > 0);
+  check('every chain uses the two-stage Vocal leveler compressor', C.AUTO_CHAINS.every(c => { const st = c.steps.find(x => x.key === 'compressor'); return st && st.preset === 'Vocal leveler' && st.amount >= 70 }));
+  check('every chain has a leveler amount', C.AUTO_CHAINS.every(c => c.levelAmount >= 70 && c.levelAmount <= 100));
+  check('every chain adds vocal gain', C.AUTO_CHAINS.every(c => c.vocalGainDb === 3));
 }
 // Wet effects get the same blend as the panel slider; dry ones stay at 100
 {
