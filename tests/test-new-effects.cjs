@@ -1,5 +1,5 @@
 // Smoke test: builds each new effect's node graph on a mock AudioContext and checks wiring, params and pitch maths.
-// Run: tsc --ignoreConfig src/audio.ts src/lib.ts --target es2020 --module commonjs --moduleResolution node --lib es2020,dom,dom.iterable --skipLibCheck --outDir /tmp/t ; echo '{"type":"commonjs"}' > /tmp/t/package.json ; sed -i 's/import\.meta\.env/({})/g; s/import\.meta\.url/"file:\/\/\/x"/g' /tmp/t/*.js ; node tests/test-new-effects.cjs
+// Run: tsc --ignoreConfig src/audio.ts src/lib.ts src/fxCards.ts --target es2020 --module commonjs --moduleResolution node --lib es2020,dom,dom.iterable --skipLibCheck --outDir /tmp/t ; echo '{"type":"commonjs"}' > /tmp/t/package.json ; sed -i 's/import\.meta\.env/({})/g; s/import\.meta\.url/"file:\/\/\/x"/g' /tmp/t/*.js ; node tests/test-new-effects.cjs
 const Module=require('module');const path=require('path');
 const orig=Module._resolveFilename;
 Module._resolveFilename=function(req,...a){if(req.startsWith('@capacitor/')||req==='meyda')return path.join(__dirname,'stub.cjs');return orig.call(this,req,...a)};
@@ -49,7 +49,37 @@ for(const k of NEW)for(const pr of EFFECT_PRESETS[k])for(const amt of [0,50,100]
 }
 // ---- specifics ----
 function build(k,over){const fx=defaultEffects();for(const e of Object.keys(fx))fx[e].enabled=false;fx[k]={...fx[k],enabled:true,...over};const stop=[];const src=ctx.createGain();const out=connectTrackEffects(ctx,src,fx,0,stop);return{src,out,stop}}
-{const{stop}=build('autopan',{});ok(stop.length===1&&stop[0].started===0,'autopan: one LFO, started');}
+{const{stop}=build('autopan',{rateHz:.45});ok(stop.length===1&&stop[0].started===0,'autopan: one LFO, started');}
+// ---- auto-pan strength: runs at all, depth floor, shaped LFO (dwells near the sides), hard ping stays square ----
+{const withNodes=(over)=>{const made={shapers:[],gains:[]},os=ctx.createWaveShaper,og=ctx.createGain;ctx.createWaveShaper=()=>{const n=os();made.shapers.push(n);return n};ctx.createGain=()=>{const n=og();made.gains.push(n);return n};
+  try{const r=build('autopan',{rateHz:.45,...over});made.stop=r.stop}finally{ctx.createWaveShaper=os;ctx.createGain=og}return made};
+ const smooth=withNodes({preset:'Smooth sweep',amount:40});
+ ok(smooth.stop.length===1,'autopan: renders (not switched off by the light-effects filter)');
+ const curve=(smooth.shapers.find(n=>n.curve&&n.curve.length===1025)||{}).curve;ok(!!curve,'autopan: Smooth sweep builds a shaping curve');
+ if(curve){let near=0,nearOld=0,total=2000;for(let i=0;i<total;i++){const x=Math.sin(2*Math.PI*i/total),y=curve[Math.round((x+1)/2*1024)];if(Math.abs(y)>.9)near++;if(Math.abs(x)>.9)nearOld++}
+  ok(Math.abs(curve[0]+1)<1e-6&&Math.abs(curve[1024]-1)<1e-6&&Math.abs(curve[512])<1e-6,'autopan: shaping curve is odd and reaches -1 / 0 / +1');
+  ok(near>nearOld*1.6,`autopan: voice spends ${(near/total*100).toFixed(0)}% of the sweep near the sides (a plain sine: ${(nearOld/total*100).toFixed(0)}%)`)}
+ for(const[amt,want]of[[0,.7],[40,.82],[100,1]]){const m=withNodes({preset:'Smooth sweep',amount:amt});ok(m.gains.some(n=>Math.abs(n.gain.value-want)<1e-6),`autopan: amount ${amt} sweeps ${Math.round(want*100)}% of full left/right`)}
+ const hard=withNodes({preset:'Hard ping',amount:100});ok(!hard.shapers.some(n=>n.curve&&n.curve.length===1025),'autopan: Hard ping keeps its square edge (no shaping curve)');
+ ok(hard.gains.some(n=>Math.abs(n.gain.value-.95)<1e-6),'autopan: Hard ping reaches 95% of full width');}
+// ---- Telephone cards on the FX page ----
+{const {TELEPHONE_CARDS,cardChange,cardRemove}=require('/tmp/t/fxCards.js');
+ ok(TELEPHONE_CARDS.length>=3&&TELEPHONE_CARDS.some(c=>!c.pro),'telephone: cards exist and at least one is free');
+ ok(TELEPHONE_CARDS.every(c=>c.kind==='effect'&&c.id==='eq'&&c.presets.eq==='Telephone'&&c.levels.eq>0&&c.levels.eq<=100),'telephone: every card uses the EQ Telephone preset');
+ const t={effects:defaultEffects(),fxCards:[{id:'eq',name:'Clarity EQ',kind:'effect',strength:100,levels:{eq:50},presets:{eq:'Vocal clarity'}}]};
+ const c=TELEPHONE_CARDS[0],r=cardChange(t,c);
+ ok(r.over.effects.eq.enabled&&r.over.effects.eq.preset==='Telephone'&&r.over.effects.eq.amount===45,'telephone: tapping the card switches the EQ to Telephone at the card level');
+ ok(r.over.fxCards.length===1&&r.over.fxCards[0].name==='Telephone','telephone: replaces the other EQ card');
+ ok(r.over.manualFx.includes('eq'),'telephone: EQ is marked as set by hand (Auto Balance will not overwrite it)');
+ ok(cardChange(t,{...c,strength:50}).over.effects.eq.amount===22.5,'telephone: strength slider scales how far the band closes');
+ const off=cardRemove({...t,...r.over},c);ok(off.over.effects.eq.enabled===false&&off.over.fxCards.length===0,'telephone: Remove switches it off');
+ // audio graph: 2 high-pass + 2 low-pass + 1 mid peak, band edges follow the level
+ for(const[lvl,hp,lp]of[[25,425,4500],[45,525,3940],[100,800,2400]]){
+  const f=defaultEffects();for(const e of Object.keys(f))f[e].enabled=false;f.eq={...f.eq,enabled:true,preset:'Telephone',amount:lvl,mix:100};
+  const made=[],ob=ctx.createBiquadFilter;ctx.createBiquadFilter=()=>{const n=ob();made.push(n);return n};connectTrackEffects(ctx,ctx.createGain(),f,0,[]);ctx.createBiquadFilter=ob;
+  const hps=made.filter(n=>n.type==='highpass'),lps=made.filter(n=>n.type==='lowpass'),pk=made.filter(n=>n.type==='peaking');
+  ok(hps.length===2&&lps.length===2&&pk.length===1,`telephone @${lvl}: 2 high-pass + 2 low-pass + 1 mid peak`);
+  ok(Math.abs(hps[0].frequency.value-hp)<1&&Math.abs(lps[0].frequency.value-lp)<1,`telephone @${lvl}: band ${hps[0].frequency.value.toFixed(0)} Hz to ${lps[0].frequency.value.toFixed(0)} Hz`)}}
 {const{stop}=build('lofitape',{});ok(stop.length===3&&stop.every(s=>s.started===0),'lofitape: wow + flutter LFOs + hiss all started and stoppable');ok(stop.some(s=>s.loop===true&&s.buffer&&s.buffer.length===96000),'lofitape: hiss bed loops (2 s)');}
 {const{stop,src,out}=build('vinyl',{});ok(stop.length===1&&stop[0].loop&&stop[0].buffer.length===192000,'vinyl: crackle bed loops (4 s)');const d=stop[0].buffer.getChannelData(0);let pk=0,nz=0;for(let i=0;i<d.length;i++){pk=Math.max(pk,Math.abs(d[i]));if(Math.abs(d[i])>.1)nz++}ok(pk<=1.0&&pk>.1&&nz>100,`vinyl: crackle has pops (peak ${pk.toFixed(2)}, ${nz} loud samples) and never exceeds 1.0`);ok(src.outs.length>=1&&reach(src,out),'vinyl: dry path untouched');}
 {const{stop}=build('lofitape',{});const h=stop.find(s=>s.loop).buffer.getChannelData(0);let pk=0;for(const v of h)pk=Math.max(pk,Math.abs(v));ok(pk<=1,'hiss bed within [-1,1]')}
