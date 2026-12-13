@@ -15,6 +15,8 @@ import {MeterTap} from './meterTap';
 import {watchAppState,isPickingFile} from './lifecycle';
 /** The only effects the app keeps: pitch, bass, punch and clean dynamics/tone. Everything else is removed from the graph. */
 export const LIGHT_FX_KEYS=['pitch','bass','transient','compressor','eq','deesser','highpass','limiter','reverb','echo'] as const;
+/** What the audio graph actually builds. Auto-pan (one oscillator + one panner, driven by the Panning card) is cheap, so it always renders; it stays out of LIGHT_FX_KEYS so the effect rack lists do not change. */
+export const RENDER_FX_KEYS:readonly EffectKey[]=[...LIGHT_FX_KEYS,'autopan'];
 export type EffectKey = 'pitch'|'compressor'|'eq'|'echo'|'reverb'|'bass'|'chorus'|'gate'|'deesser'|'saturation'|'limiter'|'stereo'|'highpass'|'flanger'|'phaser'|'tremolo'|'bitcrusher'|'autopan'|'ringRobot'|'ringBell'|'ringTremor'|'lofitape'|'vinyl'|'sweepLow'|'sweepBand'|'sweepTide'|'voiceHigh'|'voiceBaby'|'voiceBehind'|'exciter'|'transient'|'autowah'|'spring'|'parallel'|'vocalDepth';
 /** Effects whose presets used to share one slot are now separate effects, each with its own switch and slider and able to run together. */
 export const VOICE_KEYS=['voiceHigh','voiceBaby','voiceBehind'] as const;
@@ -36,7 +38,7 @@ export function migrateEffects<T extends Record<string,any>|undefined|null>(raw:
 export type EqBand={type:'lowshelf'|'peaking'|'highshelf';freq:number;q:number;gain:number};
 export const DEFAULT_EQ_BANDS:EqBand[]=[{type:'lowshelf',freq:100,q:.7,gain:0},{type:'peaking',freq:400,q:1,gain:0},{type:'peaking',freq:3000,q:1,gain:0},{type:'highshelf',freq:10000,q:.7,gain:0}];
 /** `bands` drives the parametric EQ; `decayS`/`preDelayMs`/`damping` (0..100) override the reverb room preset (unset = preset). */
-export type EffectState = {enabled:boolean; amount:number; mix:number; preset:string; timeMs?:number; feedback?:number; strength?:number;retuneSpeedMs?:number;bands?:EqBand[];/** Auto-pan speed in cycles per second (set by the Panning card). */rateHz?:number;decayS?:number;preDelayMs?:number;damping?:number};
+export type EffectState = {enabled:boolean; amount:number; mix:number; preset:string; timeMs?:number; feedback?:number; strength?:number;retuneSpeedMs?:number;bands?:EqBand[];/** De-esser: explicit listening frequency (Hz), threshold (dB) and maximum gain reduction (dB at amount 50; the amount slider scales it). When freqHz is set the de-esser uses these instead of its preset. */freqHz?:number;thresholdDb?:number;reductionDb?:number;/** Auto-pan speed in cycles per second (set by the Panning card). */rateHz?:number;decayS?:number;preDelayMs?:number;damping?:number};
 export type AudioClip = {id:string;buffer:AudioBuffer;offsetMs:number;effects?:Record<EffectKey,EffectState>;volume?:number;pan?:number;pitchSemitones?:number;dry?:AudioBuffer;/** Set by Auto Clean (session only): the take is already repaired, steadied and levelled. */cleaned?:boolean;/** Vocal polish: settings used (saved), level name (saved) and the pre-polish buffer for Undo (session only, like `dry`). */polish?:{clean:number;power:number;width:number};polishLevel?:'light'|'balanced'|'strong';unpolished?:AudioBuffer};
 export type Track = {id:string;name:string;kind:'vocal'|'beat'|'choir';color:string;buffer:AudioBuffer;clips?:AudioClip[];volume:number;pan:number;muted:boolean;solo:boolean;pitchSemitones?:number;voiceShift?:number;proTools?:string[];fxCards?:FxCard[];offsetMs?:number;effects:Record<EffectKey,EffectState>;/** Vocal tone plugins (Mud cut / Presence / Air), amounts 0..1, applied before the effects chain. */plugins?:PluginSettings;fxPresets?:string[];fxBase?:Record<EffectKey,EffectState>;manualFx?:EffectKey[];createdAt:number;/** Input trim in dB, applied before the effects chain (-24..+12). */trimDb?:number;/** Post-fader sends (0..100) to the shared reverb and echo buses. */sendReverb?:number;sendEcho?:number;/** Volume / pan lanes (time/value points). A lane with points replaces the static fader for that parameter. */automation?:TrackAutomation};
 export const hasSend=(t:Pick<Track,'sendReverb'|'sendEcho'>)=>(t.sendReverb||0)>0||(t.sendEcho||0)>0;
@@ -101,19 +103,19 @@ export const presets:PresetDef[] = [
  {name:'Amapiano Smooth',genre:'Amapiano',desc:'Soft top end, round low mids and space',values:{compressor:34,eq:42,reverb:32,echo:24,bass:36}},
  {name:'Rap Presence',genre:'Rap',desc:'Dry, present vocal with firm dynamics',values:{compressor:66,eq:65,reverb:8,echo:6,bass:18}},
  {name:'Trap Edge',genre:'Trap',desc:'Bright attack, tighter low end and rhythmic echo',values:{compressor:72,eq:72,reverb:15,echo:34,bass:22}},
- {name:'R&B Velvet',genre:'R&B',desc:'Smooth compression and lush stereo space',values:{compressor:42,eq:48,reverb:42,echo:26,bass:32}},
+ {name:'R&B Velvet',genre:'R&B',desc:'Smooth compression with spacious reverb and delay',values:{compressor:42,eq:48,reverb:42,echo:26,bass:32}},
  {name:'Gospel Lead',genre:'Gospel',desc:'Open, sustained vocal with hall ambience',values:{compressor:40,eq:52,reverb:48,echo:12,bass:24}},
  {name:'Acoustic Natural',genre:'Acoustic',desc:'Gentle control with minimal colour',values:{compressor:22,eq:40,reverb:14,echo:4,bass:18}},
  {name:'Bright Pop',genre:'Pop',desc:'Clear upper mids and polished dynamics',values:{compressor:52,eq:70,reverb:22,echo:12,bass:20}},
  {name:'Soft Spoken',genre:'Spoken',desc:'Intelligible, close and restrained',values:{compressor:58,eq:62,reverb:4,echo:0,bass:14}},
  {name:'Dancehall Bounce',genre:'Dancehall',desc:'Punchy vocal with rhythmic delay and warm low mids',values:{compressor:62,eq:58,reverb:14,echo:42,bass:38,saturation:22,deesser:32}},
  {name:'UK Drill Focus',genre:'Drill',desc:'Dry, tight and forward with controlled low end',values:{compressor:76,eq:68,reverb:5,echo:8,bass:12,saturation:18,limiter:58}},
- {name:'Lo-fi Intimate',genre:'Lo-fi',desc:'Softened top end, gentle tape colour and close space',values:{compressor:38,eq:32,reverb:22,echo:16,bass:42,saturation:48,stereo:18}},
- {name:'Indie Air',genre:'Indie',desc:'Open vocal with restrained width and room ambience',values:{compressor:28,eq:62,reverb:34,echo:10,bass:18,chorus:24,stereo:46}},
+ {name:'Lo-fi Intimate',genre:'Lo-fi',desc:'Softened top end, warm body and close ambience',values:{compressor:38,eq:32,reverb:22,echo:16,bass:42}},
+ {name:'Indie Air',genre:'Indie',desc:'Open vocal with restrained room ambience',values:{compressor:28,eq:62,reverb:34,echo:10,bass:18}},
  {name:'Soulful Lead',genre:'Soul',desc:'Smooth dynamics, warm body and expressive room',values:{compressor:44,eq:52,reverb:36,echo:22,bass:34,deesser:28}},
- {name:'Choir Bed',genre:'Choir',desc:'Soft layered-space starting point for harmony tracks',values:{compressor:32,eq:48,reverb:58,echo:12,bass:20,chorus:32,stereo:68}},
+ {name:'Choir Bed',genre:'Choir',desc:'Soft, spacious starting point for harmony tracks',values:{compressor:32,eq:48,reverb:58,echo:12,bass:20}},
  {name:'Bright Female Pop',genre:'Pop',desc:'Clear presence, smooth sibilance and controlled air',values:{compressor:48,eq:72,reverb:20,echo:14,bass:14,deesser:48,limiter:42}},
- {name:'Afro Soul',genre:'Afro Soul',desc:'Warm rounded vocal with organic ambience',values:{compressor:40,eq:54,reverb:30,echo:18,bass:38,saturation:24,stereo:38}}
+ {name:'Afro Soul',genre:'Afro Soul',desc:'Warm rounded vocal with organic room ambience',values:{compressor:40,eq:54,reverb:30,echo:18,bass:38}}
 ];
 /** latencySec: processing delay of the wet path (e.g. DynamicsCompressorNode's ~6 ms lookahead). The dry branch is delayed by the same
  *  amount when blended, so dry + wet stay phase-aligned and don't comb-filter. */
@@ -248,6 +250,7 @@ const COMP_SPEC:Record<string,{thr:number;ratio:number;knee:number;att:number;re
  'Gentle':{thr:-18,ratio:2.5,knee:18,att:.018,rel:.16,makeup:1.5},'Pop':{thr:-18,ratio:2.5,knee:18,att:.018,rel:.16,makeup:1.5},
  'Vocal':{thr:-20,ratio:3.5,knee:12,att:.012,rel:.11,makeup:2.5},'Moderate':{thr:-20,ratio:3.5,knee:12,att:.012,rel:.11,makeup:2.5},
  'Rap':{thr:-22,ratio:4.5,knee:6,att:.018,rel:.08,makeup:3},'Rap punch':{thr:-22,ratio:4.5,knee:6,att:.018,rel:.08,makeup:3},
+ 'Vocal leveler':{thr:-26,ratio:3.2,knee:14,att:.02,rel:.22,makeup:3},   // stage 1 of 2: slow leveler (the fast catcher is added in connectTrackEffects)
  'Parallel Compression':{thr:-30,ratio:8,knee:5,att:.004,rel:.12},
  'Blasted':{thr:-24,ratio:6,knee:4,att:.008,rel:.075,makeup:3.5},
  'Heavy':{thr:-24,ratio:6,knee:4,att:.008,rel:.075,makeup:3.5},'Massive':{thr:-24,ratio:6,knee:4,att:.008,rel:.075,makeup:3.5}
@@ -314,7 +317,7 @@ const mixTrim=(n:number)=>1/Math.sqrt(Math.max(1,(n+1)/2));
 export function connectTrackEffects(ctx:BaseAudioContext,source:AudioNode,fxIn:Record<EffectKey,EffectState>,when=0,stoppables:AudioScheduledSourceNode[]=[],plugins?:PluginSettings,onLiveReverb?:(tap:GainNode,rv:EffectState,kind?:'reverb'|'spring')=>void){
  // Heavy effects are switched off here, so live monitor, playback, previews and export all sound the same.
  const fx={...fxIn} as Record<EffectKey,EffectState>;
- for(const k of Object.keys(fx) as EffectKey[])if(!(LIGHT_FX_KEYS as readonly string[]).includes(k)&&fx[k])fx[k]={...fx[k],enabled:false};
+ for(const k of Object.keys(fx) as EffectKey[])if(!RENDER_FX_KEYS.includes(k)&&fx[k])fx[k]={...fx[k],enabled:false};
  // Vocal tone plugins sit first: clean the boxiness, then lift presence/air before dynamics and space.
  let last=plugins?applyVocalPlugins(ctx,source,plugins):source;
  const liveCtx=typeof OfflineAudioContext==='undefined'||!(ctx instanceof OfflineAudioContext),tier=perfTier();
@@ -369,7 +372,18 @@ if(fx.gate.enabled&&fx.gate.amount>0){
  }
  // ---- De-esser: dynamic band attenuation. Only the sibilant band (5.5-8.5 kHz) is compressed, and only when it spikes;
  // out = dry + (compressed band - band), with dry and band both delayed by the compressor's ~6 ms look-ahead, so there is no phase inversion or notch. ----
- if(fx.deesser.enabled){
+ if(fx.deesser.enabled&&fx.deesser.freqHz){
+  // Explicit de-esser: a band-pass at freqHz feeds an envelope follower; above thresholdDb the band is pulled down by a smooth curve that
+  // never exceeds the maximum reduction (reductionDb x amount/50). out = dry + band x (gain - 1), so only the sibilant band moves.
+  const ds=fx.deesser,redMax=clamp((ds.reductionDb??4)*clamp(ds.amount/50,0,2),0,18),thr=clamp(ds.thresholdDb??-26,-60,0),fc=clamp(ds.freqHz!,3000,16000);
+  const inp=ctx.createGain(),out=ctx.createGain(),band=bq(ctx,'bandpass',fc,2),rect=ctx.createWaveShaper(),env=bq(ctx,'lowpass',200,.707),ws=ctx.createWaveShaper(),G=ctx.createGain();
+  rect.curve=new Float32Array([1,0,1]);rect.oversample='none';
+  const N=4096,curve=new Float32Array(N);
+  for(let i=0;i<N;i++){const x=Math.abs(i*2/(N-1)-1),lvDb=20*Math.log10(Math.max(x*1.2,1e-5)),over=lvDb-thr,red=over>0&&redMax>0?redMax*Math.tanh(over*.75/redMax):0;curve[i]=dbToGain(-red)-1}
+  ws.curve=curve;ws.oversample='none';G.gain.value=0;
+  inp.connect(out);inp.connect(band);band.connect(G);G.connect(out);band.connect(rect);rect.connect(env);env.connect(ws);ws.connect(G.gain);
+  add('deesser',inp,out)}
+ else if(fx.deesser.enabled){
   const p=fx.deesser.preset,a=clamp(fx.deesser.amount,0,100),fc=p==='Air control'?9000:p==='Strong S control'?5800:6800,q=p==='Air control'?1:p==='Strong S control'?1.1:1.4;
   const inp=ctx.createGain(),out=ctx.createGain(),band=bq(ctx,'bandpass',fc,q);
   const dyn=dynamics(ctx,{thr:-12-a*.06,ratio:3+a/20+(p==='Strong S control'?3:0),knee:6,att:.001,rel:.06});
@@ -381,12 +395,14 @@ if(fx.gate.enabled&&fx.gate.amount>0){
  // ---- Compressor: per-preset threshold / ratio / knee / attack / release with make-up gain handled ----
  if(fx.compressor.enabled){const pn=fx.compressor.preset,sp=COMP_SPEC[pn]||COMP_SPEC['Vocal'],a=fx.compressor.amount;
   const d=dynamics(ctx,{thr:sp.thr-(a-50)*.08,ratio:Math.min(12,sp.ratio*(.75+a/200)),knee:Math.max(2,sp.knee-(a*.06)),att:sp.att,rel:sp.rel,netDb:sp.makeup??1.5});
-  let cin=d.input,cout=d.output;
+  let cin=d.input,cout=d.output,lat=.006;
+  if(pn==='Vocal leveler'){/* two stages in series: the slow leveler above evens out phrases, then a fast catcher (-16 dB, 5:1, 4 ms / 70 ms) grabs the words that still jump out */
+   const c2=dynamics(ctx,{thr:-16-(a-50)*.05,ratio:5,knee:6,att:.004,rel:.07,netDb:0});d.output.connect(c2.input);cout=c2.output;lat=.012}
   if(pn==='Blasted'){/* soft saturation: tanh with unity small-signal gain, so only the peaks are rounded */const k=1.35,n=2048,curve=new Float32Array(n);for(let i=0;i<n;i++){const x=i*2/(n-1)-1;curve[i]=Math.tanh(k*x)/k}const sh=ctx.createWaveShaper();sh.curve=curve;sh.oversample=shaperOversample(ctx);d.output.connect(sh);cout=sh}
   if(pn==='Parallel Compression'||pn==='Parallel compression'){/* 30-40% compressed signal over the dry; dry is delayed by the compressor's ~6 ms look-ahead so the two stay phase-aligned (no comb filter) */
    const inp=ctx.createGain(),out=ctx.createGain(),dry=ctx.createGain(),wet=ctx.createGain(),dly=ctx.createDelay(.05),w=.3+clamp(a,0,100)/100*.1;dry.gain.value=1-w;wet.gain.value=w;dly.delayTime.value=.006;
    inp.connect(dly);dly.connect(dry);dry.connect(out);inp.connect(cin);cout.connect(wet);wet.connect(out);cin=inp;cout=out}
-  add('compressor',cin,cout,.006)}
+  add('compressor',cin,cout,lat)}
  // ---- Saturation: analogue-style colour with level compensation and tone shaping per preset ----
  if(fx.saturation.enabled){
   const p=fx.saturation.preset,drive=1+(Math.min(100,Math.max(0,fx.saturation.amount))/100)*(p==='Vintage drive'?2.2:1.4),n=4096,curve=new Float32Array(n),bias=p==='Tube colour'?.22:p==='Warm tape'?.08:0;   // Warm tape: slight asymmetry = mild 2nd (+3rd) harmonics
@@ -424,7 +440,7 @@ if(fx.gate.enabled&&fx.gate.amount>0){
  // ---- Chorus / doubler ----
  if(fx.chorus.enabled&&!lite('chorus')){
   const sum=ctx.createGain();
-  for(let i=0;i<2;i++){const d=ctx.createDelay(.06),lfo=ctx.createOscillator(),depth=ctx.createGain(),pan=ctx.createStereoPanner();d.delayTime.value=i===0?.014:.022;lfo.frequency.value=(fx.chorus.preset==='Wide chorus'?.52:fx.chorus.preset==='Thick vocal'?.24:.31)*(i===0?1:1.37);depth.gain.value=.0007+fx.chorus.amount*.00009;lfo.connect(depth);depth.connect(d.delayTime);pan.pan.value=i===0?-.58:.58;last.connect(d);d.connect(pan);pan.connect(sum);lfo.start(when);stoppables.push(lfo)}
+  for(let i=0;i<2;i++){const d=ctx.createDelay(.06),lfo=ctx.createOscillator(),depth=ctx.createGain(),pan=ctx.createStereoPanner();d.delayTime.value=i===0?.014:.022;lfo.frequency.value=(fx.chorus.preset==='Wide chorus'?.52:fx.chorus.preset==='Thick vocal'?.24:.31)*(i===0?1:1.37);depth.gain.value=.0007+fx.chorus.amount*.00009;lfo.connect(depth);depth.connect(d.delayTime);pan.pan.value=i===0?-.78:.78;last.connect(d);d.connect(pan);pan.connect(sum);lfo.start(when);stoppables.push(lfo)}
   last=effectMix(ctx,last,sum,fx.chorus);
  }
  // ---- Echo: filtered feedback (repeats get darker and thinner like tape/analogue delays), true ping-pong for the stereo presets ----
@@ -435,7 +451,7 @@ if(fx.gate.enabled&&fx.gate.amount>0){
   if(!pp){const d=ctx.createDelay(1.5),fb=ctx.createGain(),f=loop();d.delayTime.value=t;fb.gain.value=fbv;last.connect(d);d.connect(f.input);f.output.connect(fb);fb.connect(d);const outG=ctx.createGain();outG.gain.value=1;f.output.connect(outG);last=effectMix(ctx,last,d,fx.echo,outG)}
   else{
    const dl=ctx.createDelay(1.5),dr=ctx.createDelay(1.5),fl=loop(),fr=loop(),g1=ctx.createGain(),g2=ctx.createGain(),pl=ctx.createStereoPanner(),prr=ctx.createStereoPanner(),out=ctx.createGain(),inp=ctx.createGain();
-   dl.delayTime.value=t;dr.delayTime.value=t;g1.gain.value=Math.max(.35,fbv);g2.gain.value=Math.max(.35,fbv);pl.pan.value=-.85;prr.pan.value=.85;
+   dl.delayTime.value=t;dr.delayTime.value=t;g1.gain.value=Math.max(.35,fbv);g2.gain.value=Math.max(.35,fbv);pl.pan.value=-1;prr.pan.value=1;
    inp.connect(dl);dl.connect(pl);pl.connect(out);dl.connect(fl.input);fl.output.connect(g1);g1.connect(dr);dr.connect(prr);prr.connect(out);dr.connect(fr.input);fr.output.connect(g2);g2.connect(dl);
    last=effectMix(ctx,last,inp,fx.echo,out)}
  }
@@ -492,10 +508,15 @@ if(fx.gate.enabled&&fx.gate.amount>0){
   const sh=ctx.createWaveShaper();sh.curve=curve;sh.oversample='none';
   const bw=clamp(pr==='Arcade 8-bit'?9000-a*4500:pr==='Crunch'?7000-a*3500:16000-a*9000,2500,16000);
   const ch=series(ctx,[bq(ctx,'lowpass',bw,.707),sh,bq(ctx,'lowpass',bw,.707)]);add('bitcrusher',ch.input,ch.output)}
- // ---- Auto-pan: LFO on a stereo panner; the LFO is low-passed so the hard square never clicks ----
- if(fx.autopan?.enabled&&!lite('autopan')){const pr=fx.autopan.preset,a=fx.autopan.amount/100,p=ctx.createStereoPanner(),lfo=ctx.createOscillator(),sm=bq(ctx,'lowpass',40,.707),depth=ctx.createGain();
-  lfo.type=pr==='Hard ping'?'square':pr==='Fast flutter'?'triangle':'sine';lfo.frequency.value=fx.autopan.rateHz??(pr==='Fast flutter'?5.5:pr==='Hard ping'?1.6:.45);depth.gain.value=clamp(.25+a*.75,.25,1)*(pr==='Hard ping'?.9:1);
-  lfo.connect(sm);sm.connect(depth);depth.connect(p.pan);lfo.start(when);stoppables.push(lfo);add('autopan',p)}
+ // ---- Auto-pan: LFO on a stereo panner. Strong by design: the sweep always reaches at least 70% of full left/right (100% at full amount), and the
+ // LFO is shaped (tanh) so the voice lingers near each side instead of rushing past it, which makes the movement much more obvious.
+ // The LFO is low-passed so the hard square never clicks. ----
+ if(fx.autopan?.enabled&&!lite('autopan')){const pr=fx.autopan.preset,a=clamp(fx.autopan.amount/100,0,1),p=ctx.createStereoPanner(),lfo=ctx.createOscillator(),sm=bq(ctx,'lowpass',40,.707),depth=ctx.createGain();
+  lfo.type=pr==='Hard ping'?'square':pr==='Fast flutter'?'triangle':'sine';lfo.frequency.value=fx.autopan.rateHz??(pr==='Fast flutter'?5.5:pr==='Hard ping'?1.6:.45);depth.gain.value=clamp(.7+a*.3,.7,1)*(pr==='Hard ping'?.95:1);
+  lfo.connect(sm);
+  if(pr==='Hard ping')sm.connect(depth);
+  else{const k=pr==='Fast flutter'?1.4:2,shape=ctx.createWaveShaper(),n=1025,curve=new Float32Array(n),norm=Math.tanh(k);for(let i=0;i<n;i++)curve[i]=Math.tanh(k*(i*2/(n-1)-1))/norm;shape.curve=curve;shape.oversample='none';sm.connect(shape);shape.connect(depth)}
+  depth.connect(p.pan);lfo.start(when);stoppables.push(lfo);add('autopan',p)}
  // ---- Ring modulator: input multiplied by a sine carrier (the carrier drives the gain of a zero-gain node) ----
  for(const vk of RING_KEYS){const st=fx[vk];if(!st?.enabled)continue;const pr=VARIANT_PRESET[vk],a=st.amount/100,f=pr==='Metallic bell'?300+a*900:pr==='Slow tremor'?5+a*20:40+a*110;
   const g=ctx.createGain(),osc=ctx.createOscillator(),makeup=ctx.createGain();g.gain.value=0;osc.type='sine';osc.frequency.value=f;makeup.gain.value=1.5;osc.connect(g.gain);g.connect(makeup);osc.start(when);stoppables.push(osc);add(vk,g,makeup)}
@@ -1228,13 +1249,28 @@ function dispatchAudioWorker(kind:WorkerKind,payload:Record<string,unknown>,tran
  }
  const id=slot.nextId++;return new Promise((resolve,reject)=>{slot.pending.set(id,{resolve,reject});try{slot.worker!.postMessage({...payload,jobId:id},transfer)}catch(e){slot.pending.delete(id);reject(e instanceof Error?e:new Error('Could not start background audio processing'))}});
 }
-function runVocalWorker(payload:{type:'harmony'|'autotune'|'shift'|'steady';semitones?:number;channels:Float32Array[];sampleRate:number;voices?:readonly (readonly [string,number,number,number])[];key?:string;scale?:string;strength?:number;retuneSpeedMs?:number}){
+function runVocalWorker(payload:{type:'harmony'|'harmonize'|'autotune'|'shift'|'steady'|'level';semitones?:number;degrees?:number;octaves?:number;align?:boolean;fixed?:boolean;channels:Float32Array[];sampleRate:number;voices?:readonly (readonly [string,number,number,number])[];key?:string;scale?:string;strength?:number;retuneSpeedMs?:number}){
  return dispatchAudioWorker('vocal',payload as unknown as Record<string,unknown>,payload.channels.map(c=>c.buffer as ArrayBuffer)).then(e=>(e.channels??[]).map(b=>new Float32Array(b)));
 }
 export async function renderHarmonyStackAsync(ctx:BaseAudioContext,source:AudioBuffer,voices:readonly (readonly [string,number,number,number])[]):Promise<AudioBuffer>{
  const channels=Array.from({length:source.numberOfChannels},(_,i)=>new Float32Array(source.getChannelData(i)));
  const rendered=await runVocalWorker({type:'harmony',channels,sampleRate:source.sampleRate,voices});
  const out=ctx.createBuffer(2,source.length,source.sampleRate);out.copyToChannel(rendered[0],0);out.copyToChannel(rendered[1]||rendered[0],1);return out;
+}
+/** How one harmony voice is built from the lead take. `key`: follow the melody inside the song's key (`degrees` scale steps, +2 = a third above,
+ *  plus `octaves`). `fixed`: move every note by the same `semitones`, whatever the key. */
+export type HarmonyVoiceSpec={mode:'key';key:string;scale:string;degrees:number;octaves:number;semitones:number}|{mode:'fixed';semitones:number};
+/** Renders ONE harmony voice of `source` as its own buffer. The result has exactly the source's length and sample rate and is time-locked to it
+ *  (syllables start and stop with the original), so placing it on a track at the source clip's offset keeps it on top of the original take.
+ *  It is mono on purpose: the voice's position in the stereo field is the track's pan, and mono halves the memory of a big stack. */
+export async function harmonyVoiceBuffer(ctx:BaseAudioContext,source:AudioBuffer,voice:HarmonyVoiceSpec):Promise<AudioBuffer>{
+ const n=source.length,mono=new Float32Array(n),chs=source.numberOfChannels;
+ for(let c=0;c<chs;c++){const d=source.getChannelData(c);for(let i=0;i<n;i++)mono[i]+=d[i]/chs}
+ const payload=voice.mode==='key'
+  ?{type:'harmonize' as const,channels:[mono],sampleRate:source.sampleRate,key:voice.key,scale:voice.scale,degrees:voice.degrees,octaves:voice.octaves,semitones:voice.semitones}
+  :{type:'harmonize' as const,channels:[mono],sampleRate:source.sampleRate,fixed:true,semitones:voice.semitones};
+ const rendered=await runVocalWorker(payload);
+ const out=ctx.createBuffer(1,n,source.sampleRate);out.copyToChannel(rendered[0]??mono,0);return out;
 }
 /** Constant pitch shift of a buffer (length and timing kept). Used by the Voice effects. */
 export async function pitchShiftBuffer(ctx:BaseAudioContext,source:AudioBuffer,semitones:number):Promise<AudioBuffer>{
@@ -1246,6 +1282,13 @@ export async function pitchShiftBuffer(ctx:BaseAudioContext,source:AudioBuffer,s
 export async function autoTuneBuffer(ctx:BaseAudioContext,source:AudioBuffer,key:string,scale:string,strength=72,retuneSpeedMs=55):Promise<AudioBuffer>{
  const channels=Array.from({length:source.numberOfChannels},(_,i)=>new Float32Array(source.getChannelData(i)));
  const rendered=await runVocalWorker({type:'autotune',channels,sampleRate:source.sampleRate,key,scale,strength,retuneSpeedMs});
+ const out=ctx.createBuffer(source.numberOfChannels,source.length,source.sampleRate);rendered.forEach((c,i)=>out.copyToChannel(c,i));return out;
+}
+
+/** Vocal leveler: turns loud words down and quiet words up toward one loudness (overall level kept, noise never lifted). Runs in the worker. `amount` 0-100. */
+export async function levelVoiceBuffer(ctx:BaseAudioContext,source:AudioBuffer,amount=80):Promise<AudioBuffer>{
+ const channels=Array.from({length:source.numberOfChannels},(_,i)=>new Float32Array(source.getChannelData(i)));
+ const rendered=await runVocalWorker({type:'level',channels,sampleRate:source.sampleRate,strength:amount});
  const out=ctx.createBuffer(source.numberOfChannels,source.length,source.sampleRate);rendered.forEach((c,i)=>out.copyToChannel(c,i));return out;
 }
 

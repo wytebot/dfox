@@ -10,27 +10,49 @@
  * - The notes' -1 dB limiter is already the output ceiling (0.89, about -1 dB) in the render path.
  * - Wet effects use the same Strength-to-blend mapping as the panel slider.
  */
-import type {EffectKey, EffectState} from './audio';
+import type {EffectKey, EffectState, EqBand} from './audio';
 
 export type ChainStage = 'clean' | 'tune' | 'compress' | 'sweeten' | 'space';
-export type ChainStep = {key: EffectKey; stage: ChainStage; amount: number; preset?: string};
+export type ChainStep = {key: EffectKey; stage: ChainStage; amount: number; preset?: string; /** Extra effect settings applied with the step (EQ bands, de-esser frequency / threshold / reduction). */ params?: Partial<EffectState>};
 /** Pitch correction is always 100% wet (blending in the untuned voice comb-filters). How natural it sounds is set by
  * strength (55-95 %) and retuneMs (2-60 ms): lower strength / slower retune = more natural, higher / faster = tighter. */
-export type AutoChain = {id: string; name: string; tuneMix: 1; strength: number; retuneMs: number; steps: ChainStep[]};
+export type AutoChain = {id: string; name: string; tuneMix: 1; strength: number; retuneMs: number; /** Extra vocal level (dB) Auto Balance adds on top of its normal vocal target. */ vocalGainDb: number; /** 0-100: how strongly Auto Balance's leveler pulls every word toward one loudness. */ levelAmount: number; steps: ChainStep[]};
 
 /** Stage order is the order the chain is described in. The audio render order is fixed in audio.ts. */
 export const STAGE_ORDER: ChainStage[] = ['clean', 'tune', 'compress', 'sweeten', 'space'];
 const WET: EffectKey[] = ['reverb', 'echo', 'chorus', 'stereo', 'saturation'];
 
+
+/** Extra vocal level added by Auto Balance, in dB (about 1.41x). The -1 dB limiter still catches peaks. */
+export const VOCAL_GAIN_DB = 3;
+
+/**
+ * Auto-mix vocal EQ (parametric, amount 50 = the gains below exactly):
+ * low shelf 160 Hz warmth, 240 Hz boominess cut, 500 Hz mid cut, 5 kHz presence, 8 kHz sibilance trim, 15 kHz air shelf.
+ */
+const AUTO_EQ_BANDS: EqBand[] = [
+  {type: 'lowshelf', freq: 160, q: 0.7, gain: 1.5},
+  {type: 'peaking', freq: 240, q: 1.2, gain: -2.5},
+  {type: 'peaking', freq: 500, q: 1.0, gain: -4},
+  {type: 'peaking', freq: 5000, q: 0.9, gain: 2.5},
+  {type: 'peaking', freq: 8000, q: 2.0, gain: -1.5},
+  {type: 'highshelf', freq: 15000, q: 0.7, gain: 3},
+];
+const AUTO_EQ: ChainStep = {key: 'eq', stage: 'sweeten', amount: 50, preset: 'Parametric', params: {bands: AUTO_EQ_BANDS}};
+/** Auto-mix compressor: slow leveler then a fast catcher in series, so phrases are balanced and no single word jumps out. */
+const LEVELER: ChainStep = {key: 'compressor', stage: 'compress', amount: 72, preset: 'Vocal leveler'};
+/** Auto-mix de-esser: listens at 7.5 kHz, starts working at -26 dB, takes at most 4 dB off. */
+const AUTO_DEESS: ChainStep = {key: 'deesser', stage: 'sweeten', amount: 50, params: {freqHz: 7500, thresholdDb: -26, reductionDb: 4}};
+
 export const AUTO_CHAINS: AutoChain[] = [
   {
-    id: 'smooth-afrobeats', name: 'Smooth Afrobeats', tuneMix: 1, strength: 75, retuneMs: 40,
+    id: 'smooth-afrobeats', name: 'Smooth Afrobeats', tuneMix: 1, strength: 75, retuneMs: 40, vocalGainDb: VOCAL_GAIN_DB, levelAmount: 85,
     steps: [
       {key: 'highpass', stage: 'clean', amount: 21},
       {key: 'gate', stage: 'clean', amount: 30},
-      {key: 'compressor', stage: 'compress', amount: 65},
-      {key: 'eq', stage: 'sweeten', amount: 62},
-      {key: 'deesser', stage: 'sweeten', amount: 50},
+      LEVELER,
+      AUTO_EQ,
+      AUTO_DEESS,
       {key: 'saturation', stage: 'sweeten', amount: 20},
       {key: 'reverb', stage: 'space', amount: 22},
       {key: 'echo', stage: 'space', amount: 8},
@@ -38,38 +60,38 @@ export const AUTO_CHAINS: AutoChain[] = [
     ],
   },
   {
-    id: 'smooth-rnb-gospel', name: 'Smooth R&B / Gospel', tuneMix: 1, strength: 70, retuneMs: 40,
+    id: 'smooth-rnb-gospel', name: 'Smooth R&B / Gospel', tuneMix: 1, strength: 70, retuneMs: 40, vocalGainDb: VOCAL_GAIN_DB, levelAmount: 85,
     steps: [
       {key: 'highpass', stage: 'clean', amount: 21},
-      {key: 'compressor', stage: 'compress', amount: 55},
-      {key: 'eq', stage: 'sweeten', amount: 66},
-      {key: 'deesser', stage: 'sweeten', amount: 60},
+      LEVELER,
+      AUTO_EQ,
+      AUTO_DEESS,
       {key: 'saturation', stage: 'sweeten', amount: 10},
       {key: 'reverb', stage: 'space', amount: 32},
       {key: 'echo', stage: 'space', amount: 12},
     ],
   },
   {
-    id: 'smooth-rap-drill', name: 'Smooth Rap / Drill', tuneMix: 1, strength: 55, retuneMs: 20,
+    id: 'smooth-rap-drill', name: 'Smooth Rap / Drill', tuneMix: 1, strength: 55, retuneMs: 20, vocalGainDb: VOCAL_GAIN_DB, levelAmount: 85,
     steps: [
       {key: 'highpass', stage: 'clean', amount: 21},
-      {key: 'compressor', stage: 'compress', amount: 75},
-      {key: 'eq', stage: 'sweeten', amount: 60},
-      {key: 'deesser', stage: 'sweeten', amount: 40},
+      LEVELER,
+      AUTO_EQ,
+      AUTO_DEESS,
       {key: 'reverb', stage: 'space', amount: 8},
       {key: 'echo', stage: 'space', amount: 0},
     ],
   },
   {
-    id: 'punchy-bass-vocal', name: 'Punchy Bass Vocal', tuneMix: 1, strength: 80, retuneMs: 25,
+    id: 'punchy-bass-vocal', name: 'Punchy Bass Vocal', tuneMix: 1, strength: 80, retuneMs: 25, vocalGainDb: VOCAL_GAIN_DB, levelAmount: 85,
     steps: [
       {key: 'highpass', stage: 'clean', amount: 21},
       {key: 'gate', stage: 'clean', amount: 28},
-      {key: 'compressor', stage: 'compress', amount: 70, preset: 'Rap'},
+      LEVELER,
       {key: 'bass', stage: 'sweeten', amount: 58, preset: 'Bass lift'},
       {key: 'transient', stage: 'sweeten', amount: 42, preset: 'Punchy attack'},
-      {key: 'eq', stage: 'sweeten', amount: 60},
-      {key: 'deesser', stage: 'sweeten', amount: 45},
+      AUTO_EQ,
+      AUTO_DEESS,
       {key: 'saturation', stage: 'sweeten', amount: 24},
       {key: 'reverb', stage: 'space', amount: 10},
     ],
@@ -103,6 +125,7 @@ export function applyChain(
       amount,
       mix: WET.includes(step.key) ? wetMix(amount) : 100,
       preset: step.preset ?? cur.preset,
+      ...(step.params ?? {}),
     };
   }
   return out;
