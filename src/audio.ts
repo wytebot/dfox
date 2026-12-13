@@ -354,7 +354,7 @@ if(fx.gate.enabled&&fx.gate.amount>0){
   gin.connect(G);gin.connect(rect);rect.connect(env);env.connect(ws);ws.connect(G.gain);
   add('gate',gin,G)}
  // ---- EQ: multi-band curves per preset, scaled by the amount control ----
- if(fx.eq.enabled){const p=fx.eq.preset,k=clamp(fx.eq.amount/50,.2,2);let ch;
+ if(fx.eq.enabled){const p=fx.eq.preset,k=clamp(fx.eq.amount/34,.2,3);let ch;
   if(p==='Parametric')ch=series(ctx,(fx.eq.bands?.length?fx.eq.bands:DEFAULT_EQ_BANDS).map(b=>bq(ctx,b.type,clamp(b.freq,20,20000),clamp(b.q,.1,18),clamp(b.gain*k,-18,18))));
   else if(p==='Telephone'){/* The slider closes the band: 0 is a lightly thinned phone, 100 is a tiny, honky handset (about 800 Hz-2.4 kHz). Two stages each side = 24 dB/oct. */const ta=clamp(fx.eq.amount/100,0,1),hp=300+ta*500,lp=5200-ta*2800;ch=series(ctx,[bq(ctx,'highpass',hp,.8),bq(ctx,'highpass',hp,.8),bq(ctx,'lowpass',lp,.8),bq(ctx,'lowpass',lp,.8),bq(ctx,'peaking',1700,1.4,3+ta*9)])}
   else if(p==='Behind you')ch=series(ctx,(EQ_SPEC['Behind you']).map(([t,f,q,g])=>bq(ctx,t,f,q,clamp(g*clamp(fx.eq.amount/60,.3,1.6),-18,18))));
@@ -364,14 +364,14 @@ if(fx.gate.enabled&&fx.gate.amount>0){
  if(fx.bass.enabled){
   const p=fx.bass.preset,a=clamp(fx.bass.amount/100,0,1);
   // Vocal bass is chest body, not sub-bass hype: avoid plosive pumping before compression.
-  const body=series(ctx,[bq(ctx,'peaking',130,.75,1.5+2*a),bq(ctx,'peaking',300,1.1,-(2+1.5*a))]);
+  const body=series(ctx,[bq(ctx,'lowshelf',125,.72,2+5.5*a),bq(ctx,'peaking',190,.82,1+3.5*a),bq(ctx,'peaking',320,1.05,-(2+2.2*a))]);
   const inp=ctx.createGain(),out=ctx.createGain(),rumble=bq(ctx,'highpass',75,.707);inp.connect(rumble);rumble.connect(body.input);body.output.connect(out);
   // Parallel low-harmonic synthesis makes bass perceptible on small speakers without a huge sub boost.
   const hv=a*(p==='Massive deep'?1:p==='Deep bass'?.9:p==='Bass lift'?.7:.5);
   if(hv>.02){
    const lo=bq(ctx,'lowpass',160,.707),pre=ctx.createGain(),sh=ctx.createWaveShaper(),hp=bq(ctx,'highpass',140,.707),lp=bq(ctx,'lowpass',350,.707),hg=ctx.createGain();
    const curve=new Float32Array(2048);for(let i=0;i<curve.length;i++){const x=i/(curve.length-1)*2-1;curve[i]=(Math.tanh(2.4*(x+.08))-Math.tanh(2.4*.08))/Math.tanh(2.4)}
-   pre.gain.value=1.6;sh.curve=curve;sh.oversample=shaperOversample(ctx);hg.gain.value=.04+.08*hv;
+   pre.gain.value=2.0+1.2*hv;sh.curve=curve;sh.oversample=shaperOversample(ctx);hg.gain.value=.07+.15*hv;
    inp.connect(lo);lo.connect(pre);pre.connect(sh);sh.connect(hp);hp.connect(lp);lp.connect(hg);hg.connect(out);
   }
   add('bass',inp,out)
@@ -425,7 +425,7 @@ if(fx.gate.enabled&&fx.gate.amount>0){
   const hp=bq(ctx,'highpass',hz,.707),sh=ctx.createWaveShaper();sh.curve=curve;sh.oversample=shaperOversample(ctx);
   const dry=ctx.createGain(),wet=ctx.createGain(),sum=ctx.createGain();dry.gain.value=1;wet.gain.value=clamp(fx.exciter.mix/100,0,1)*norm/k;
   last.connect(dry);dry.connect(sum);last.connect(hp);hp.connect(sh);sh.connect(wet);wet.connect(sum);last=sum}
- if(fx.transient?.enabled){const p=fx.transient.preset,a=clamp(fx.transient.amount/100,0,1),wA=(p==='Tight decay'?.48:p==='Soft attack'?-.4:.8)*a,wS=(p==='Tight decay'?-.16:p==='Soft attack'?.2:0)*a;
+ if(fx.transient?.enabled){const p=fx.transient.preset,a=clamp(fx.transient.amount/100,0,1),wA=(p==='Tight decay'?.62:p==='Soft attack'?-.4:1.25)*a,wS=(p==='Tight decay'?-.22:p==='Soft attack'?.2:0)*a;
   const src=last,rect=ctx.createWaveShaper(),fast=bq(ctx,'lowpass',65,.707),slow=bq(ctx,'lowpass',6,.707),ws=ctx.createWaveShaper(),gA=ctx.createGain(),gB=ctx.createGain(),ctrl=ctx.createGain(),G=ctx.createGain();
   rect.curve=new Float32Array([1,0,1]);rect.oversample='none';const bound=new Float32Array(1025);for(let i=0;i<bound.length;i++){bound[i]=Math.min(1.55,Math.max(.45,1+(i*2/(bound.length-1)-1)))}ws.curve=bound;ws.oversample='none';G.gain.value=0;gA.gain.value=wA;gB.gain.value=wS-wA;
   src.connect(rect);rect.connect(fast);rect.connect(slow);fast.connect(gA);slow.connect(gB);gA.connect(ctrl);gB.connect(ctrl);ctrl.connect(ws);ws.connect(G.gain);
@@ -443,10 +443,35 @@ if(fx.gate.enabled&&fx.gate.amount>0){
   dry.gain.value=1-mix;wetTap.gain.value=mix;
   last.connect(dry);dry.connect(sum);last.connect(wetTap);onLiveReverb(wetTap,fx.spring,'spring');last=sum;
  }else if(fx.spring?.enabled&&(!liveCtx||reverbLeft-->0)){const sc=ctx.createConvolver();sc.buffer=springImpulse(ctx,fx.spring.amount,fx.spring.preset);const dark=fx.spring.preset==='Dub tank';const boost=ctx.createGain();boost.gain.value=1.4;const ch=series(ctx,[sc,bq(ctx,'highpass',300,.7),bq(ctx,'lowpass',dark?3800:6000,.7),boost]);add('spring',ch.input,ch.output)}
- // ---- Chorus / doubler ----
- if(fx.chorus.enabled&&!lite('chorus')){
-  const sum=ctx.createGain();
-  for(let i=0;i<2;i++){const d=ctx.createDelay(.06),lfo=ctx.createOscillator(),depth=ctx.createGain(),pan=ctx.createStereoPanner();d.delayTime.value=i===0?.014:.022;lfo.frequency.value=(fx.chorus.preset==='Wide chorus'?.52:fx.chorus.preset==='Thick vocal'?.24:.31)*(i===0?1:1.37);depth.gain.value=.0007+fx.chorus.amount*.00009;lfo.connect(depth);depth.connect(d.delayTime);pan.pan.value=i===0?-.78:.78;last.connect(d);d.connect(pan);pan.connect(sum);lfo.start(when);stoppables.push(lfo)}
+ // ---- Chorus / vocal doubler. Doubler presets keep the dry lead untouched and add a processed second-voice layer on the SAME track. ----
+ if(fx.chorus.enabled&&(!lite('chorus')||fx.chorus.preset.startsWith('Doubler:'))){
+  const pr=fx.chorus.preset,a=clamp(fx.chorus.amount/100,0,1),sum=ctx.createGain();
+  if(pr.startsWith('Doubler:')){
+   // A doubler is additive: keep the original lead at unity and blend only the
+   // generated second-voice layer. The normal chorus wet/dry crossfade would
+   // turn the original down as the doubled voice is raised.
+   last.connect(sum);
+   const wetLevel=ctx.createGain();wetLevel.gain.value=clamp(fx.chorus.mix/100,0,1);
+   const kind=pr.slice('Doubler: '.length),mono=kind==='Telephone'||kind==='Distant Voice';
+   const delayed=ctx.createDelay(.09),lfo=ctx.createOscillator(),depth=ctx.createGain(),voice=ctx.createGain();
+   // Small independent timing/pitch drift makes the copy read as another performance, not a loud slap echo.
+   const base=kind==='Natural'?.019:kind==='Telephone'?.026:kind==='Distant Voice'?.034:.023;
+   delayed.delayTime.value=base;lfo.type='sine';lfo.frequency.value=kind==='Wide Chorus'?.37:kind==='Natural'?.23:kind==='Telephone'?.18:.29;
+   depth.gain.value=(kind==='Super High'||kind==='Baby Voice'||kind==='Deep Voice'?.0022:.00055)+a*(kind==='Super High'||kind==='Baby Voice'||kind==='Deep Voice'?.0048:.0012);
+   lfo.connect(depth);depth.connect(delayed.delayTime);last.connect(delayed);lfo.start(when);stoppables.push(lfo);
+   let branchIn:AudioNode=delayed,branchOut:AudioNode=delayed;
+   if(kind==='Telephone'){const ch=series(ctx,[bq(ctx,'highpass',430,.8),bq(ctx,'peaking',1700,1.2,5),bq(ctx,'lowpass',3600,.8)]);branchIn=ch.input;branchOut=ch.output}
+   else if(kind==='Super High'){const ch=series(ctx,[bq(ctx,'highpass',220,.7),bq(ctx,'peaking',3200,.9,3+a*4),bq(ctx,'highshelf',7600,.7,4+a*3)]);branchIn=ch.input;branchOut=ch.output}
+   else if(kind==='Baby Voice'){const ch=series(ctx,[bq(ctx,'highpass',280,.7),bq(ctx,'peaking',3800,.9,5+a*5),bq(ctx,'highshelf',8500,.7,5+a*3)]);branchIn=ch.input;branchOut=ch.output}
+   else if(kind==='Deep Voice'){const ch=series(ctx,[bq(ctx,'lowpass',5200,.7),bq(ctx,'peaking',220,.9,3+a*3),bq(ctx,'highshelf',4200,.7,-4)]);branchIn=ch.input;branchOut=ch.output}
+   else if(kind==='Distant Voice'){const ch=series(ctx,[bq(ctx,'lowpass',3900,.7),bq(ctx,'peaking',2600,.9,-4),bq(ctx,'highshelf',6000,.7,-5)]);branchIn=ch.input;branchOut=ch.output}
+   delayed.connect(branchIn);
+   if(mono){voice.gain.value=kind==='Distant Voice'?.72:.82;branchOut.connect(voice);voice.connect(wetLevel);wetLevel.connect(sum)}
+   else{const pan=ctx.createStereoPanner();pan.pan.value=kind==='Wide Chorus'?.82:kind==='Natural'?.48:0;voice.gain.value=kind==='Wide Chorus'?.9:.82;branchOut.connect(voice);voice.connect(wetLevel);wetLevel.connect(pan);pan.connect(sum)}
+   last=sum;
+  }else{
+   for(let i=0;i<2;i++){const d=ctx.createDelay(.06),lfo=ctx.createOscillator(),depth=ctx.createGain(),pan=ctx.createStereoPanner();d.delayTime.value=i===0?.014:.022;lfo.frequency.value=(pr==='Wide chorus'?.52:pr==='Thick vocal'?.24:.31)*(i===0?1:1.37);depth.gain.value=.0007+fx.chorus.amount*.00009;lfo.connect(depth);depth.connect(d.delayTime);pan.pan.value=i===0?-.78:.78;last.connect(d);d.connect(pan);pan.connect(sum);lfo.start(when);stoppables.push(lfo)}
+  }
   last=effectMix(ctx,last,sum,fx.chorus);
  }
  // ---- Echo: filtered feedback (repeats get darker and thinner like tape/analogue delays), true ping-pong for the stereo presets ----
@@ -973,16 +998,16 @@ export class AudioStudio{
  }
  /** One shared reverb per room setting for the whole session (created on first use). Many clips with the same room share one convolver, which keeps the CPU load low. */
  private revBusFor(rv:EffectState):GainNode{
-  const preset=rv.preset||'Large hall',amount=rv.amount??55,key=`${preset}|${amount}`;
+  const key='shared-live-reverb';
   let bus=this.liveRevBuses.get(key);
-  if(!bus){bus=buildLiveReverbBus(this.ctx,this.bus!,preset,amount);this.liveRevBuses.set(key,bus)}
+  if(!bus){bus=buildLiveReverbBus(this.ctx,this.bus!,'Large hall',62);this.liveRevBuses.set(key,bus)}
   return bus;
  }
  /** One shared spring tank per setting for the session, like the shared reverb: a spring on each track no longer adds its own convolver. */
  private springBusFor(sp:EffectState):GainNode{
-  const preset=sp.preset||'Surf twang',amount=sp.amount??50,key=`${preset}|${amount}`;
+  const key='shared-live-spring';
   let bus=this.liveSpringBuses.get(key);
-  if(!bus){bus=buildLiveSpringBus(this.ctx,this.bus!,preset,amount);this.liveSpringBuses.set(key,bus)}
+  if(!bus){bus=buildLiveSpringBus(this.ctx,this.bus!,'Surf twang',62);this.liveSpringBuses.set(key,bus)}
   return bus;
  }
  private addTrack(track:Track,when:number,seek:number,audible:boolean){
@@ -1415,7 +1440,7 @@ export async function denoiseBuffer(ctx:BaseAudioContext,src:AudioBuffer,strengt
 export function autoDenoiseStrength(noiseDb:number):number|null{
  if(!Number.isFinite(noiseDb))return .32;
  if(noiseDb<-52)return null;
- return clamp(.22+((noiseDb+52)/22)*.2,.22,.42);
+ return clamp(.28+((noiseDb+52)/22)*.3,.28,.58);
 }
 /** Measures the take first, then denoises only as much as it needs (or not at all). */
 export async function autoDenoiseBuffer(ctx:BaseAudioContext,src:AudioBuffer):Promise<AudioBuffer>{
