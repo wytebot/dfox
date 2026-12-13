@@ -1039,7 +1039,10 @@ export class AudioStudio{
     return true;
    }
    const prep=nm.prepare(tracks,join);
-   if(await this.startNative(tracks,onEnded,from)){
+   // A voice must never start silent: wait (briefly) for the vocal stems, and if they cannot be prepared play through Web Audio instead.
+   let vocalsOk=nm.vocalsReady(tracks);
+   if(!vocalsOk){await Promise.race([prep.catch(()=>false),new Promise<void>(r=>setTimeout(r,3000))]);vocalsOk=nm.vocalsReady(tracks)}
+   if(vocalsOk&&await this.startNative(tracks,onEnded,from)){
     // Safety net: if rendering failed outright (nothing is rendering and layers are still missing), continue on Web Audio from here.
     void prep.then(ok=>{
      if(ok||!this.nativeActive||nm.busy||nm.isWarm(this.nativeTracks))return;
