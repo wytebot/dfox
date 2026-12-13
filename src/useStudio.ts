@@ -800,7 +800,7 @@ export function useStudio(){
  const onFilePicked=(f?:File)=>{if(!f)return;if(f.name.toLowerCase().endsWith('.dfox'))void importProject(f);else void importFile(f)};
 
  // ---------- editing ----------
- const setFx=(key:EffectKey,patch:Partial<EffectState>)=>{if(currentTrack)updateTrack(currentTrack.id,t=>{const value={...t.effects[key],...patch};return{...t,effects:{...t.effects,[key]:value},fxBase:t.fxBase?{...t.fxBase,[key]:value}:undefined,manualFx:addManual(t.manualFx,[key])}})};
+ const setFx=(key:EffectKey,patch:Partial<EffectState>)=>{if(currentTrack)updateTrack(currentTrack.id,t=>{const value={...t.effects[key],...patch};return{...t,effects:{...t.effects,[key]:value},clips:t.clips?.map(c=>c.effects?{...c,effects:{...c.effects,[key]:value}}:c),fxBase:t.fxBase?{...t.fxBase,[key]:value}:undefined,manualFx:addManual(t.manualFx,[key])}})};
  const removeTrack=(t:Track)=>setModal({kind:'confirm',title:'Remove track?',body:`“${t.name}” will be removed from this project.`,confirmLabel:'Remove',danger:true,onConfirm:()=>{
   updateProject(p=>({...p,tracks:p.tracks.filter(x=>x.id!==t.id),savedSettings:(p.savedSettings||[]).filter(x=>x.trackId!==t.id)}));
   if(selected===t.id)setSelected(null);

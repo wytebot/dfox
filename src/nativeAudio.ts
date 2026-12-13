@@ -100,6 +100,8 @@ export class NativeMixer{
  private liveClips(t:Track){return this.o.clipsOf(t).filter(c=>c.buffer.length>1)}
  /** True when every layer already has a native stem, i.e. playing natively would be instant. */
  isWarm(tracks:Track[]){for(const t of tracks)for(const c of this.liveClips(t))if(!this.stems.has(this.keyOf(t,c).key))return false;return this.started}
+ /** True when every clip of every vocal/choir layer already has a native stem. Playback must not start natively without it, or the voice would be silent. */
+ vocalsReady(tracks:Track[]){if(!this.started)return false;for(const t of tracks)if(t.kind!=='beat')for(const c of this.liveClips(t))if(!this.stems.has(this.keyOf(t,c).key)&&!this.clipLast.has(c.id))return false;return true}
  /** Waits for any stem rendering already in progress (used so a record tap right after an edit still gets the native path). */
  settle(maxMs:number){return Promise.race([this.chain.catch(()=>{}),new Promise(r=>setTimeout(r,maxMs))])}
 
