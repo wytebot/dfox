@@ -20,7 +20,9 @@
     "test:livetune": "tsc src/audio.worker.ts --target es2020 --module commonjs --lib es2020,dom --strict --outDir /tmp/t && node tests/test-live-tune.cjs",
     "test:steady": "tsc --ignoreConfig src/audio.worker.ts --target es2020 --module commonjs --lib es2020,dom --strict --outDir /tmp/t && node tests/test-steady-voice.cjs",
     "test:automation": "tsc src/automation.ts --target es2020 --module commonjs --lib es2020,dom --strict --outDir /tmp/t && node tests/test-automation.cjs && tsc src/autoChain.ts --noCheck --target es2020 --module commonjs --outDir /tmp/t && node tests/test-autochain-tune.cjs",
-    "test:billing": "node --test tests/test-billing-server.mjs && DFOX_TEST_STORE=firestore node --test tests/test-billing-server.mjs"
+    "test:billing": "node --test tests/test-billing-server.mjs && DFOX_TEST_STORE=firestore node --test tests/test-billing-server.mjs",
+    "test:harmony": "tsc --ignoreConfig src/audio.worker.ts --target es2020 --module commonjs --lib es2020,dom --strict --outDir /tmp/t && echo '{\"type\":\"commonjs\"}' > /tmp/t/package.json && node tests/test-harmony.cjs /tmp/t/audio.worker.js",
+    "test:fxcards": "rm -rf /tmp/dfox-fx-test && tsc --noCheck src/fxCards.ts --target es2020 --module commonjs --moduleResolution node --lib es2020,dom --skipLibCheck --outDir /tmp/dfox-fx-test && node tests/test-fx-cards-base.cjs"
   },
   "dependencies": {
     "@breezystack/lamejs": "^1.2.7",
