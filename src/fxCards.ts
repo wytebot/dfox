@@ -69,7 +69,7 @@ const replaceCard=(list:FxCard[]|undefined,card:FxCard)=>{
 };
 
 /** Adds a card, or changes its strength. Tune and shift cards re-bake the take; effect cards change the live chain only. */
-export function cardChange(t:Track,card:FxCard):CardChange{
+function cardChangeRaw(t:Track,card:FxCard):CardChange{
  if(card.kind==='tune'){
   const eff=tuneStrengthOf(card),retune=retuneForStrength(eff);
   const effects={...t.effects,pitch:{...t.effects.pitch,enabled:eff>0,strength:eff,retuneSpeedMs:retune}};
@@ -100,7 +100,7 @@ export function cardChange(t:Track,card:FxCard):CardChange{
 }
 
 /** Removes a card and switches its sound off. */
-export function cardRemove(t:Track,card:FxCard):CardChange{
+function cardRemoveRaw(t:Track,card:FxCard):CardChange{
  const cards=(t.fxCards||[]).filter(c=>!(c.id===card.id||(card.kind!=='effect'&&c.kind===card.kind)));
  if(card.kind==='tune'){
   const p=t.effects.pitch;
@@ -121,3 +121,12 @@ export function cardRemove(t:Track,card:FxCard):CardChange{
  if(base)for(const k of Object.keys(card.levels||{}) as EffectKey[])base[k]={...base[k],enabled:false};
  return {over:{effects:eff,fxBase:base,manualFx:manual(t,Object.keys(card.levels||{}) as EffectKey[]),fxCards:cards}};
 }
+
+/** Merged/pasted clips keep their own effects, and a clip's effects win over the track's, so a card change would never be heard on them. Push the new track effects into those clips. */
+function syncClipFx(t:Track,r:CardChange):CardChange{
+ const fx=r.over.effects;if(!fx)return r;
+ const src=r.over.clips??t.clips;if(!src?.some(c=>c.effects))return r;
+ return{...r,over:{...r.over,clips:src.map(c=>c.effects?{...c,effects:fx}:c)}};
+}
+export function cardChange(t:Track,card:FxCard):CardChange{return syncClipFx(t,cardChangeRaw(t,card))}
+export function cardRemove(t:Track,card:FxCard):CardChange{return syncClipFx(t,cardRemoveRaw(t,card))}
