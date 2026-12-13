@@ -13,10 +13,10 @@ import {MasterBus,DEFAULT_MASTER_EQ,DEFAULT_LIMITER,limitOffline,type MasterEq,t
 import {masterToTarget,type MasterResult} from './masterRender';
 import {MeterTap} from './meterTap';
 import {watchAppState,isPickingFile} from './lifecycle';
-/** The only effects the app keeps: pitch, bass, punch and clean dynamics/tone. Everything else is removed from the graph. */
-export const LIGHT_FX_KEYS=['pitch','bass','transient','compressor','eq','deesser','highpass','limiter','reverb','echo'] as const;
-/** What the audio graph actually builds. Auto-pan (one oscillator + one panner, driven by the Panning card) is cheap, so it always renders; it stays out of LIGHT_FX_KEYS so the effect rack lists do not change. */
-export const RENDER_FX_KEYS:readonly EffectKey[]=[...LIGHT_FX_KEYS,'autopan'];
+/** Effect rack catalogue. Device-specific live bypass is handled by `lite()` below; it must not hide or disable effects globally. */
+export const LIGHT_FX_KEYS=['pitch','compressor','eq','echo','reverb','bass','chorus','gate','deesser','saturation','limiter','stereo','highpass','flanger','phaser','tremolo','bitcrusher','autopan','ringRobot','ringBell','ringTremor','lofitape','vinyl','sweepLow','sweepBand','sweepTide','voiceHigh','voiceBaby','voiceBehind','exciter','transient','autowah','spring','parallel','vocalDepth'] as const;
+/** Every supported effect is renderable. On low-tier devices, `lite()` selectively bypasses costly live-only extras while offline export retains the full chain. */
+export const RENDER_FX_KEYS:readonly EffectKey[]=[...LIGHT_FX_KEYS];
 export type EffectKey = 'pitch'|'compressor'|'eq'|'echo'|'reverb'|'bass'|'chorus'|'gate'|'deesser'|'saturation'|'limiter'|'stereo'|'highpass'|'flanger'|'phaser'|'tremolo'|'bitcrusher'|'autopan'|'ringRobot'|'ringBell'|'ringTremor'|'lofitape'|'vinyl'|'sweepLow'|'sweepBand'|'sweepTide'|'voiceHigh'|'voiceBaby'|'voiceBehind'|'exciter'|'transient'|'autowah'|'spring'|'parallel'|'vocalDepth';
 /** Effects whose presets used to share one slot are now separate effects, each with its own switch and slider and able to run together. */
 export const VOICE_KEYS=['voiceHigh','voiceBaby','voiceBehind'] as const;
@@ -93,9 +93,14 @@ export const NUDGE_MIN=-1000,NUDGE_MAX=2000;
 export function retuneForStrength(strength:number){return Math.round(Math.max(4,40-Math.max(0,Math.min(100,strength))*.36))}
 export function pitchSemitones(amount:number,strength=70){const d=Math.max(-1,Math.min(1,(amount-50)/50));return Math.sign(d)*d*d*12*(strength/100)}
 /** Voice character pitch offset: 'Super high' (+5..+19 st) and 'Baby voice' (+3..+10 st) raise pitch by playback rate, like the Pitch effect. 'Behind you' does not change pitch. */
-export function voiceSemitones(preset:string,amount:number){const a=Math.max(0,Math.min(100,Number.isFinite(amount)?amount:0))/100;return preset==='Super high'?8+16*a:preset==='Baby voice'?5+10*a:0}
-/** Playback speed is always 1. Pitch changes (Pitch, Voice cards, shifts) are done on the audio itself, so timing never changes. */
-export function trackRate(_t:Pick<Track,'pitchSemitones'|'effects'>){return 1}
+export function voiceSemitones(preset:string,amount:number){const a=Math.max(0,Math.min(100,Number.isFinite(amount)?amount:0))/100;return preset==='Super high'?5+14*a:preset==='Baby voice'?3+7*a:0}
+/** Voice-character cards deliberately use playback-rate pitch: they must affect both the browser renderer and native stems. Other pitch correction/shift tools bake pitch into the buffer and therefore leave duration unchanged. */
+export function trackRate(t:Pick<Track,'pitchSemitones'|'effects'>){
+ const fx=t.effects;
+ const semis=(fx?.voiceHigh?.enabled?voiceSemitones('Super high',fx.voiceHigh.amount):0)
+  +(fx?.voiceBaby?.enabled?voiceSemitones('Baby voice',fx.voiceBaby.amount):0);
+ return Math.pow(2,semis/12);
+}
 export function trackSpan(t:Track){const clips=trackClips(t);const rates=clips.map(c=>trackRate({...t,pitchSemitones:c.pitchSemitones??t.pitchSemitones,effects:c.effects||t.effects}));const offset=Math.min(...clips.map(c=>c.offsetMs/1000));const end=Math.max(0,...clips.map((c,i)=>c.offsetMs/1000+c.buffer.duration/rates[i]));return{rate:rates[0]||1,offset,end}}
 export type PresetDef={name:string;genre:string;desc:string;values:Record<string,number>};
 export const presets:PresetDef[] = [
@@ -315,9 +320,10 @@ function tapSends(ctx:BaseAudioContext,from:AudioNode,t:Pick<Track,'sendReverb'|
 const MASTER_FADER=1;
 const mixTrim=(n:number)=>1/Math.sqrt(Math.max(1,(n+1)/2));
 export function connectTrackEffects(ctx:BaseAudioContext,source:AudioNode,fxIn:Record<EffectKey,EffectState>,when=0,stoppables:AudioScheduledSourceNode[]=[],plugins?:PluginSettings,onLiveReverb?:(tap:GainNode,rv:EffectState,kind?:'reverb'|'spring')=>void){
- // Heavy effects are switched off here, so live monitor, playback, previews and export all sound the same.
+ // Keep every enabled effect in the chain. Performance-tier bypass is applied
+ // only by `lite()` to selected expensive live-only effects; never erase user FX
+ // globally, especially in OfflineAudioContext where full-quality export is built.
  const fx={...fxIn} as Record<EffectKey,EffectState>;
- for(const k of Object.keys(fx) as EffectKey[])if(!RENDER_FX_KEYS.includes(k)&&fx[k])fx[k]={...fx[k],enabled:false};
  // Vocal tone plugins sit first: clean the boxiness, then lift presence/air before dynamics and space.
  let last=plugins?applyVocalPlugins(ctx,source,plugins):source;
  const liveCtx=typeof OfflineAudioContext==='undefined'||!(ctx instanceof OfflineAudioContext),tier=perfTier();
