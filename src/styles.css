@@ -1096,3 +1096,20 @@ button,[role="button"],a,input,select,textarea{touch-action:manipulation}
 .latency-modes button:disabled{opacity:.45}
 
 .pro-pending{margin:0 16px 12px;padding:14px 16px;border-radius:18px;border:1px solid rgba(245,185,66,.55);background:rgba(245,185,66,.1);display:flex;flex-direction:column;gap:8px}.pro-pending b{display:flex;align-items:center;gap:8px}.pro-pending p{margin:0;color:var(--muted,#aaa);font-size:13px;line-height:1.45}
+
+/* FX page: larger, easier-to-tap effect buttons */
+.vocal-pack-category .vocal-chip{
+  min-height:44px;
+  padding:11px 16px;
+  border-radius:13px;
+  font-size:13px;
+  line-height:1.2;
+  font-weight:700;
+  letter-spacing:.01em;
+  border-width:1px;
+}
+.vocal-pack-category>div{gap:9px}
+@media(max-width:380px){
+  .vocal-pack-category .vocal-chip{min-height:46px;padding:12px 14px;font-size:12.5px}
+  .vocal-pack-category>div{gap:8px}
+}

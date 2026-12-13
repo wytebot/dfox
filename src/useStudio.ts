@@ -12,13 +12,13 @@ const changedFx=(a:Record<EffectKey,EffectState>,b:Record<EffectKey,EffectState>
 import {normalizeAutomation,hasAutomation} from './automation';
 import {encodeCompressed,m4aAvailable,CompressedFormat,CompressedKbps} from './compressedExport';
 import type {FxCard} from './fxCards';
-import {steadyVoiceBuffer,RenderCancelled,analyseVoiceBuffer,autoDenoiseBuffer,matchedMicBuffer,RECORDING_DEFAULTS,blendBuffers,migrateEffects,AudioStudio,Track,AudioClip,defaultEffects,beatEffects,pitchShiftBuffer,retuneForStrength,isEmptyTrack,presets,audioBufferToWavAsync,EffectKey,EffectState,renderHarmonyStackAsync,autoTuneBuffer,limitBuffer,voiceOnsetSeconds,sliceFrom,trackSpan,fadeBuffer,denoiseBuffer,deEssBuffer,cleanVoiceBuffer,trackRate,trackClips,repairVoiceBuffer,activeLevel,spectralBrightness,detectKey,proPolishBuffer} from './audio';
+import {steadyVoiceBuffer,levelVoiceBuffer,RenderCancelled,analyseVoiceBuffer,autoDenoiseBuffer,matchedMicBuffer,RECORDING_DEFAULTS,blendBuffers,migrateEffects,AudioStudio,Track,AudioClip,defaultEffects,beatEffects,pitchShiftBuffer,retuneForStrength,RENDER_FX_KEYS,isEmptyTrack,presets,audioBufferToWavAsync,EffectKey,EffectState,harmonyVoiceBuffer,type HarmonyVoiceSpec,autoTuneBuffer,limitBuffer,voiceOnsetSeconds,sliceFrom,trackSpan,fadeBuffer,denoiseBuffer,deEssBuffer,cleanVoiceBuffer,trackRate,trackClips,repairVoiceBuffer,activeLevel,spectralBrightness,detectKey,proPolishBuffer} from './audio';
 import {saveProjectLocal,loadProjectsLocal,deleteProjectLocal,openStoredProject,clearAllLocalData} from './storage';
 import {trimHistory} from './history';
 import {MASTERING_PROFILES,type MasteringProfileId} from './masterBus';
 import {LEGAL_INDEX,resolveLegal} from './legal/legalIndex';
 import {haptic,setHapticsEnabled,hapticsEnabled} from './haptics';
-import {asScale,errorMessage,errorName,finiteNumber,Project,Screen,TrackSettings,TRACK_COLORS,tips,uid,safeName,downloadBlob,EFFECT_NAMES,CHOIR_SPEC,GENRE_EQ,GENRE_REVERB,GENRE_ECHO,GENRE_COMP,GENRE_SAT,GENRE_LIMIT,withSubFx,subFxDef,type SubFxKey} from './lib';
+import {asScale,errorMessage,errorName,finiteNumber,Project,Screen,TrackSettings,TRACK_COLORS,tips,uid,safeName,downloadBlob,EFFECT_NAMES,HARMONY_VOICES,MAX_HARMONY_VOICES,harmonyStackName,GENRE_EQ,GENRE_REVERB,GENRE_ECHO,GENRE_COMP,GENRE_SAT,GENRE_LIMIT,withSubFx,subFxDef,type SubFxKey} from './lib';
 
 export type ModalState={
  kind:'info'|'tip'|'confirm'|'prompt'|'actions';title:string;body?:string;confirmLabel?:string;danger?:boolean;
@@ -26,6 +26,8 @@ export type ModalState={
 };
 export type SearchItem={type:'Preset'|'Effect'|'Page';name:string;detail:string;run:()=>void};
 type PresetDef=import('./audio').PresetDef;
+/** Memory a harmony run may use for its rendered voices (mono 32-bit samples). Long takes get fewer voices instead of crashing a phone. */
+const HARMONY_MEMORY_BYTES=200e6;
 
 function makeTrack(name:string,kind:Track['kind'],buffer:AudioBuffer,color:string,id=uid()):Track{
  const effects=kind==='beat'?beatEffects():defaultEffects();
@@ -145,6 +147,10 @@ export function useStudio(){
  const [showTuneSettings,setShowTuneSettings]=useState(false);
  const [showEffects,setShowEffects]=useState(false);
  const [showChoir,setShowChoir]=useState(false);
+ const [harmonyCount,setHarmonyCount]=useState(2);                          // harmony voices to ADD to the original take (1 = double, 2 = triple ...)
+ const [harmonyMode,setHarmonyMode]=useState<'key'|'fixed'>('key');          // follow the song's key, or move every note by a fixed interval
+ const [harmonyBusy,setHarmonyBusy]=useState<{done:number;total:number}|null>(null);
+ const harmonyRun=useRef(false);
  const [showSearch,setShowSearch]=useState(false);
  const [loaded,setLoaded]=useState(false);
  const fileRef=useRef<HTMLInputElement>(null);
@@ -533,27 +539,30 @@ export function useStudio(){
    let key=musicalKey,scale=musicalScale as string;
    if(beats.length){try{const k=detectKey(beats.reduce((a,b)=>b.buffer.length>a.buffer.length?b:a).buffer);key=k.key;scale=k.scale}catch{}}
    const TARGET=.13,patches=new Map<string,Partial<Track>>();
-   const chain=chainFor(DEFAULT_CHAIN_ID);
+   const chain=chainFor(DEFAULT_CHAIN_ID),VOX_TARGET=TARGET*Math.pow(10,chain.vocalGainDb/20);   // vocals get the chain's extra gain; beats and choirs keep TARGET
    for(const t of vox){
     const clips:AudioClip[]=[];let lv=0,bright=0,n=0;
     for(const c of trackClips(t)){
      let original=c.dry;
      if(!original){try{original=fadeBuffer(engine.ctx,cleanVoiceBuffer(engine.ctx,await autoDenoiseBuffer(engine.ctx,c.buffer)),.008,.04)}catch{original=c.buffer}}
-     const tuneWet=await autoTuneBuffer(engine.ctx,original,key.replace('♯','#'),scale,chain.strength,chain.retuneMs);
+     // Shake out first (pitch + fast loudness wobble; clips Auto Clean already steadied are skipped), then tune the steadied take.
+     let toTune=original;if(!c.cleaned){try{toTune=await steadyVoiceBuffer(engine.ctx,original,80)}catch{toTune=original}}
+     const tuneWet=await autoTuneBuffer(engine.ctx,toTune,key.replace('♯','#'),scale,chain.strength,chain.retuneMs);
      // Non-destructive like recording: tune + blend + peak-safe only. proPolishBuffer stays behind the Vocal Polish button (which keeps its Undo).
-     const tuned=limitBuffer(engine.ctx,blendBuffers(engine.ctx,original,tuneWet,chain.tuneMix),.89);
+     // Leveler: every word and phrase is brought toward one loudness (before the compressor and limiter see it).
+     let leveled=blendBuffers(engine.ctx,original,tuneWet,chain.tuneMix);try{leveled=await levelVoiceBuffer(engine.ctx,leveled,chain.levelAmount)}catch{}
+     const tuned=limitBuffer(engine.ctx,leveled,.89);
      clips.push({...c,buffer:tuned,dry:original,polish:undefined,polishLevel:undefined,unpolished:undefined});lv+=activeLevel(tuned);bright+=spectralBrightness(tuned);n++;
     }
     lv/=Math.max(1,n);bright/=Math.max(1,n);
-    const eqAmt=Math.round(Math.max(44,Math.min(74,58+(.08-bright)*140))),deAmt=bright>.14?58:bright<.05?32:45;
     const fx=clone(t.effects);
     const manual=t.manualFx??[],auto=(k:EffectKey)=>!manual.includes(k);
     if(auto('gate'))fx.gate={...fx.gate,enabled:true};
     if(auto('limiter'))fx.limiter={...fx.limiter,enabled:true};
     if(auto('pitch'))fx.pitch={...fx.pitch,strength:chain.strength,retuneSpeedMs:chain.retuneMs};
-    // The chain fills in every effect the user has not changed by hand. Brightness nudges EQ and de-essing around the chain values.
-    const fxFinal=applyChain(fx,chain,manual,{eq:eqAmt-58,deesser:deAmt-45});
-    patches.set(t.id,{buffer:clips[0].buffer,clips,offsetMs:clips[0].offsetMs,fxPresets:undefined,fxBase:undefined,effects:fxFinal,volume:lv>0?Math.max(.6,Math.min(32,TARGET/lv)):t.volume,pan:0,muted:false});
+    // The chain fills in every effect the user has not changed by hand. EQ bands and de-esser settings are fixed values, so no brightness nudge.
+    const fxFinal=applyChain(fx,chain,manual);
+    patches.set(t.id,{buffer:clips[0].buffer,clips,offsetMs:clips[0].offsetMs,fxPresets:undefined,fxBase:undefined,effects:fxFinal,volume:lv>0?Math.max(.6,Math.min(32,VOX_TARGET/lv)):t.volume,pan:0,muted:false});
    }
    for(const [i,t] of choirs.entries()){
     const lc=trackClips(t).reduce((a,c)=>a+activeLevel(c.buffer),0)/Math.max(1,trackClips(t).length);
@@ -657,10 +666,11 @@ export function useStudio(){
   }catch{notify('This audio file could not be opened. Try WAV, MP3 or M4A.')}finally{setBeatBusy(false)}
  };
  const pickBeat=()=>beatRef.current?.click();
- const PREMIUM_EFFECTS:EffectKey[]=['pitch','chorus','saturation','stereo','limiter'];
+ const PREMIUM_EFFECTS:EffectKey[]=['pitch','limiter'];
+ const renderedFx=new Set<EffectKey>(RENDER_FX_KEYS);
  const proTracks=project?.tracks.filter(t=>!isEmptyTrack(t))||[],beatCount=proTracks.filter(t=>t.kind==='beat').length,voiceCount=proTracks.filter(t=>t.kind!=='beat').length;
  const premiumUsage:{track:string;effect:string}[]=[
-  ...(project?.tracks.flatMap(t=>[...PREMIUM_EFFECTS.filter(k=>t.effects[k]?.enabled).map(k=>({track:t.name,effect:EFFECT_NAMES[k]||k})),...(t.fxCards||[]).filter(c=>c.pro).map(c=>({track:t.name,effect:c.name})),...(t.proTools||[]).map(x=>({track:t.name,effect:x}))])||[]),
+  ...(project?.tracks.flatMap(t=>[...PREMIUM_EFFECTS.filter(k=>t.effects[k]?.enabled).map(k=>({track:t.name,effect:EFFECT_NAMES[k]||k})),...(t.fxCards||[]).filter(c=>c.pro&&(c.kind!=='effect'||Object.keys(c.levels||{}).some(k=>renderedFx.has(k as EffectKey)))).map(c=>({track:t.name,effect:c.name})),...(t.proTools||[]).map(x=>({track:t.name,effect:x}))])||[]),
   ...(beatCount>1||voiceCount>1?[{track:'Layers',effect:`${beatCount} beat${beatCount===1?'':'s'} + ${voiceCount} voice layer${voiceCount===1?'':'s'} (free: 1 + 1)`}]:[]),
  ];
  /** Tracks that are audible in the mix (mute/solo respected); previews, WAV and stem exports all use this set. */
@@ -790,7 +800,7 @@ export function useStudio(){
  const onFilePicked=(f?:File)=>{if(!f)return;if(f.name.toLowerCase().endsWith('.dfox'))void importProject(f);else void importFile(f)};
 
  // ---------- editing ----------
- const setFx=(key:EffectKey,patch:Partial<EffectState>)=>{if(currentTrack)updateTrack(currentTrack.id,t=>({...t,effects:{...t.effects,[key]:{...t.effects[key],...patch}},manualFx:addManual(t.manualFx,[key])}))};
+ const setFx=(key:EffectKey,patch:Partial<EffectState>)=>{if(currentTrack)updateTrack(currentTrack.id,t=>{const value={...t.effects[key],...patch};return{...t,effects:{...t.effects,[key]:value},fxBase:t.fxBase?{...t.fxBase,[key]:value}:undefined,manualFx:addManual(t.manualFx,[key])}})};
  const removeTrack=(t:Track)=>setModal({kind:'confirm',title:'Remove track?',body:`“${t.name}” will be removed from this project.`,confirmLabel:'Remove',danger:true,onConfirm:()=>{
   updateProject(p=>({...p,tracks:p.tracks.filter(x=>x.id!==t.id),savedSettings:(p.savedSettings||[]).filter(x=>x.trackId!==t.id)}));
   if(selected===t.id)setSelected(null);
@@ -991,7 +1001,6 @@ export function useStudio(){
    gate:{...t.effects.gate,enabled:rms<.025,amount:28,mix:100,preset:'Gentle'},
    highpass:{...t.effects.highpass,enabled:true,amount:32,mix:100,preset:'Vocal rumble cut'},
    deesser:{...t.effects.deesser,enabled:true,amount:48,mix:100,preset:'Soft S control'},
-   saturation:{...t.effects.saturation,enabled:true,amount:24,mix:30,preset:'Warm tape'},
    limiter:{...t.effects.limiter,enabled:true,amount:42,mix:100,preset:'Transparent peak'},
    reverb:{...t.effects.reverb,enabled:true,amount:30,mix:16,preset:'Medium room'}}}));
   notify(`Polish applied · peak ${Math.round(peak*100)}% · level ${Math.round(rms*100)}%`);
@@ -1051,19 +1060,39 @@ export function useStudio(){
   if(!currentTrack||currentTrack.kind==='beat'){notify('Select a vocal track before using Auto Tune');return}
   await bakeTrack(currentTrack,strength,retuneMs);
  };
+ /** Choir Studio. Every harmony voice becomes its OWN track so each can be mixed, edited, muted or deleted on its own. A voice is rendered from
+  *  the source clip with exactly the source's length and is time-locked to it (see harmonyVoiceBuffer), and it is placed at the source clip's
+  *  own offset, so it starts and ends on the same sample as the original take. Several clips (a comped take) keep every clip's position. */
  const makeChoir=async()=>{
-  if(!currentTrack||currentTrack.kind==='beat'){notify('Select a vocal take first');setShowChoir(false);return}
-  const src=currentTrack;setShowChoir(false);notify('Generating aligned harmony stack…');
+  if(harmonyRun.current)return;
+  const src=currentTrack;
+  if(!src||src.kind==='beat'||isEmptyTrack(src)){notify('Select a vocal take first');setShowChoir(false);return}
+  const sourceClips=trackClips(src),projectId=project?.id,samples=sourceClips.reduce((a,c)=>a+c.buffer.length,0);
+  const fits=Math.max(1,Math.floor(HARMONY_MEMORY_BYTES/(Math.max(1,samples)*4)));      // voices that fit in memory for this take length
+  const count=Math.max(1,Math.min(harmonyCount,MAX_HARMONY_VOICES,fits)),voices=HARMONY_VOICES.slice(0,count);
+  const key=musicalKey.replace('♯','#');
+  harmonyRun.current=true;setHarmonyBusy({done:0,total:count});
   try{
-   // Each pitch-shifted voice is duration-preserving and starts at sample zero.
-   // The user receives one editable composite clip, not five independently drifting tracks.
-   const sourceClips=trackClips(src),harmonyClips:AudioClip[]=[];
-   for(const c of sourceClips){const buffer=await renderHarmonyStackAsync(engine.ctx,c.buffer,CHOIR_SPEC);harmonyClips.push({id:uid(),buffer,offsetMs:c.offsetMs})}
-   const harmony=makeTrack(`${src.name} · Harmony Stack`,'choir',harmonyClips[0].buffer,TRACK_COLORS[5]);
-   harmony.offsetMs=harmonyClips[0].offsetMs;harmony.clips=sourceClips.length>1?harmonyClips:undefined;harmony.volume=.9;
-   harmony.effects={...defaultEffects(),reverb:{enabled:true,amount:34,mix:24,preset:'Large hall'},compressor:{enabled:true,amount:32,mix:100,preset:'Vocal'},highpass:{enabled:true,amount:24,mix:100,preset:'Vocal rumble cut'}};
-   updateProject(p=>({...p,tracks:[harmony,...p.tracks]}));setSelected(harmony.id);notify('Aligned harmony stack added as one track');
-  }catch(e){notify('Harmony generation failed on this device. Try a shorter vocal take.')}
+   const rendered:AudioClip[][]=voices.map(()=>[]);
+   for(let vi=0;vi<voices.length;vi++){
+    const v=voices[vi],spec:HarmonyVoiceSpec=harmonyMode==='key'?{mode:'key',key,scale:musicalScale,degrees:v.degrees,octaves:v.octaves,semitones:v.semitones}:{mode:'fixed',semitones:v.semitones};
+    for(const c of sourceClips)rendered[vi].push({id:uid(),buffer:await harmonyVoiceBuffer(engine.ctx,c.buffer,spec),offsetMs:c.offsetMs});
+    setHarmonyBusy({done:vi+1,total:count});
+   }
+   if(projectRef.current?.id!==projectId)return;                      // the project was closed or switched while rendering
+   const added=voices.map((v,vi)=>{
+    const clips=rendered[vi],t=makeTrack(`${src.name} · ${v.name}`,'choir',clips[0].buffer,TRACK_COLORS[(vi+1)%TRACK_COLORS.length]);
+    t.offsetMs=clips[0].offsetMs;t.clips=clips.length>1?clips:undefined;t.volume=v.volume;t.pan=v.pan;
+    // Light per-track polish; the room comes from the shared reverb send so a big stack costs one reverb, not one per voice.
+    t.effects={...defaultEffects(),compressor:{enabled:true,amount:32,mix:100,preset:'Vocal'},highpass:{enabled:true,amount:24,mix:100,preset:'Vocal rumble cut'}};t.sendReverb=30;
+    return t;
+   });
+   // Voices go directly under the take they came from, in stack order.
+   updateProject(p=>{const at=p.tracks.findIndex(t=>t.id===src.id),list=[...p.tracks];list.splice(at<0?0:at+1,0,...added);return{...p,tracks:list}});
+   setSelected(added[0].id);
+   notify(`${harmonyStackName(count)} ready: ${count} harmony track${count>1?'s':''} added${count<harmonyCount?` (limited to ${count} for this take length)`:''}`);
+  }catch(e){notify('Harmony generation failed on this device. Try a shorter vocal take or fewer voices.')}
+  finally{harmonyRun.current=false;setHarmonyBusy(null);setShowChoir(false)}
  };
 
   // Library tabs: a successful export files the project under Finished, the studio Save button under Unfinished.
@@ -1105,7 +1134,7 @@ export function useStudio(){
  ];
 
  return{beatBusy,legalDoc,showLegal,closeLegal,deleteLocalData,deleteAccountAndData,renderProgress,cancelRender,engine,savingTake,user,authReady,authBusy,isPro,billing,signInGoogle,signOutGoogle,previewUrl,previewBlob,previewBuffer,haptics,toggleHaptics,exportBitDepth,setExportBitDepth,exportSampleRate,setExportSampleRate,exportFormat,setExportFormat,exportKbps,setExportKbps,exportBusy,previewBusy,masteringProfile,masteringProfiles:MASTERING_PROFILES,selectMasteringProfile,m4aOk,stemBusy,exportStems,premiumUsage,previewMix,exportMix,shareMix,saveCurrentProject,polishTrack,undoPolish,polishBusy,canShareFiles,discardPreview,projects,project,screen,setScreen,menu,setMenu,selected,setSelected,armedTrackId,setArmedTrackId,recording,playing,preparingCount,monitorOn,modal,setModal,toast,query,setQuery,effectTab,setEffectTab,
-  showEffects,setShowEffects,previewTrackId,showChoir,setShowChoir,showSearch,setShowSearch,showTuneSettings,setShowTuneSettings,musicalKey,musicalScale,setMusicalKey,setMusicalScale,loaded,fileRef,currentTrack,notify,run,autoKeyClip,paywall,setPaywall,
+  showEffects,setShowEffects,previewTrackId,showChoir,setShowChoir,harmonyCount,setHarmonyCount,harmonyMode,setHarmonyMode,harmonyBusy,showSearch,setShowSearch,showTuneSettings,setShowTuneSettings,musicalKey,musicalScale,setMusicalKey,setMusicalScale,loaded,fileRef,currentTrack,notify,run,autoKeyClip,paywall,setPaywall,
   saveFromStudio,newProject,openProject,goLibrary,renameProject,deleteProject,projectActions,saveTrackSettings,saveAllSettings,restoreTrackSettings,deleteSavedSettings,resetTrackSettings,resetAllTracks,
   toggleRecord,autoClean,autoCleanOn,setAutoCleanOn,addVoiceTrack,bakeTrack,addLayer,armTrack,togglePlay,playFromStart,autoBalance,toggleMonitor,ensureVoiceTrack,liveDb,setLiveDb,beginMixGesture,setTrackVolume,autoMixLevels,undo,redo,importFile,pickBeat,beatRef,exportProject,importProject,onFilePicked,setFx,updateTrack,updateProject,removeTrack,trackActions,previewTrack,mergeSelection,toggleMergeSelection,mergeSelectedTracks,trackClipboard,clipClipboard,copyClip,pasteClip,deleteClip,mergeClips,shiftClip,fadeClip,denoiseClip,deEssClip,pasteTrack,moveTrack,reorderTrack,applyPreset,addFxPreset,removeFxPreset,addEffect,removeEffects,setSubFx,addSubFx,removeSubFx,calibrateTiming,autoPolish,applyAudioEdit,splitTrack,moveClip,trimTrack,makeChoir,autoTune,searchItems};
 }

@@ -3,7 +3,7 @@ import {useEffect,useRef,useState} from 'react';
 import {PanPopup} from '../components/PanCard';
 import type {Studio} from '../useStudio';
 import {IconButton,Control,Toggle} from '../components/ui';
-import {cardChange,cardRemove,type FxCard} from '../fxCards';
+import {cardChange,cardRemove,TELEPHONE_CARDS,type FxCard} from '../fxCards';
 import type {Track} from '../audio';
 
 const GROUPS:{label:string;cards:FxCard[]}[]=[
@@ -48,6 +48,7 @@ const GROUPS:{label:string;cards:FxCard[]}[]=[
    {id:'reverb',name:'Long and narrow',desc:'Smooth fade, far',kind:'effect',strength:100,mix:24,levels:{reverb:55},presets:{reverb:'Long and narrow'}},
    {id:'reverb',name:'Large hall',desc:'Same smooth fade, farther',kind:'effect',strength:100,mix:30,levels:{reverb:65},presets:{reverb:'Large hall'}},
    {id:'reverb',name:'Cathedral',desc:'Same smooth fade, farthest',kind:'effect',strength:100,mix:32,levels:{reverb:75},presets:{reverb:'Cathedral'}},
+   {id:'spring',name:'Spring Reverb',desc:'Classic spring-tank boing, shimmer and flutter',kind:'effect',strength:100,mix:24,levels:{spring:55},presets:{spring:'Surf twang'}},
    {id:'reverb',name:'Subtle Air',pro:true,desc:'Just a touch of space',kind:'effect',strength:100,mix:12,levels:{reverb:35},presets:{reverb:'Small club'}},
    {id:'reverb',name:'Stereo Width',pro:true,desc:'Wide, open space around the voice',kind:'effect',strength:100,mix:28,levels:{reverb:55},presets:{reverb:'Stereo width'}},
    {id:'reverb',name:'Big Stage',pro:true,desc:'Large, lively hall sound',kind:'effect',strength:100,mix:24,levels:{reverb:55},presets:{reverb:'Large hall'}},
@@ -71,6 +72,7 @@ const GROUPS:{label:string;cards:FxCard[]}[]=[
    {id:'pan',name:'Slow Sweep',pro:true,desc:'Slow automatic left–right movement',kind:'pan',strength:100,pos:0,auto:true,speed:2},
    {id:'pan',name:'Fast Flutter',pro:true,desc:'Quick automatic left–right movement',kind:'pan',strength:100,pos:0,auto:true,speed:8},
  ]},
+ {label:'Telephone',cards:TELEPHONE_CARDS},
  {label:'Dynamics & Tone',cards:[
    {id:'comp',name:'Moderate Compression',desc:'Even, controlled level',kind:'effect',strength:100,levels:{compressor:50},presets:{compressor:'Moderate'}},
    {id:'eq',name:'Clarity EQ',desc:'Clear vocal tone',kind:'effect',strength:100,levels:{eq:50},presets:{eq:'Vocal clarity'}},

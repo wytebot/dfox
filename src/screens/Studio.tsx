@@ -12,7 +12,7 @@ import AutomationEditor from '../components/Automation';
 import {EffectKey,EffectState,Track,presets,pitchSemitones,defaultEffects,retuneForStrength,trackSpan,trackClips,trackRate,isEmptyTrack,NUDGE_MIN,NUDGE_MAX,type EqBand} from '../audio';
 import {VOCAL_PLUGINS} from '../plugins';
 import {laneOf} from '../automation';
-import {EFFECT_ART,EFFECT_ORDER,EFFECT_TAB,EFFECT_PRESETS,EFFECT_TITLE,AMOUNT_LABEL,PRESET_AMOUNT,CHOIR_SPEC,TRACK_COLORS,fmtTime,FX_GROUP,FX_CATEGORIES,categoryOf,presetImage,asScale,SUB_FX,subFxDef,subFxValue,activeSubFx,isSubFx,type SubFxKey} from '../lib';
+import {EFFECT_ART,EFFECT_ORDER,EFFECT_TAB,EFFECT_PRESETS,EFFECT_TITLE,AMOUNT_LABEL,PRESET_AMOUNT,HARMONY_VOICES,MAX_HARMONY_VOICES,harmonyStackName,TRACK_COLORS,fmtTime,FX_GROUP,FX_CATEGORIES,categoryOf,presetImage,asScale,SUB_FX,subFxDef,subFxValue,activeSubFx,isSubFx,type SubFxKey} from '../lib';
 
 const panFmt=(v:number)=>v===0?'Center':v<0?`L ${-v}`:`R ${v}`;
 const nudgeFmt=(v:number)=>`${v>0?'+':''}${v} ms`;
@@ -328,11 +328,19 @@ export default function Studio({s}:{s:StudioState}){
   {s.beatBusy&&<div className="processing-overlay" role="status" aria-live="polite"><div className="processing-card"><LoaderCircle className="processing-spin" size={32}/><b>Getting your beat ready…</b><span>Decoding the beat and finding its key</span></div></div>}
   {addOpen&&s.currentTrack&&<AddEffectSheet s={s} track={s.currentTrack} onClose={()=>setAddOpen(false)}/>}
   {clipTool&&<ClipToolSheet s={s} tool={clipTool} onClose={()=>setClipTool(null)}/>}
-  {s.showChoir&&<Sheet title="Choir Studio" eyebrow="Harmony generator" subtitle="Create one aligned composite harmony clip from one vocal take." onClose={()=>s.setShowChoir(false)}>
-   <div className="choir-grid">{CHOIR_SPEC.map(([n,st],i)=><div key={n}><span style={{background:TRACK_COLORS[(i+1)%TRACK_COLORS.length]}}/><b>{n}</b><small>{st>0?'+':''}{st} st</small></div>)}</div>
-   <p className="hint">Five pitch-shifted voices are rendered into one clip with matched start and duration. Edit the resulting stack as a single track. Source: {cur&&cur.kind!=='beat'?cur.name:'select a vocal track first'}.</p>
-   <button type="button" className="btn primary lg full" onClick={s.makeChoir}><Sparkles size={17}/> Generate one harmony track</button>
-  </Sheet>}
+  {s.showChoir&&(()=>{
+   const busy=s.harmonyBusy,usable=!!cur&&cur.kind!=='beat',n=s.harmonyCount,inKey=s.harmonyMode==='key';
+   const countLabel=(k:number)=>k===1?'Double':k===2?'Triple':k===3?'Quad':`+${k}`;
+   return <Sheet title="Choir Studio" eyebrow="Harmony generator" subtitle="Turn one vocal take into a double, triple or bigger stack." onClose={()=>{if(!busy)s.setShowChoir(false)}}>
+   <div className="chips" role="radiogroup" aria-label="Harmony voices to add">{Array.from({length:MAX_HARMONY_VOICES},(_,i)=>i+1).map(k=><button key={k} type="button" role="radio" aria-checked={n===k} className={n===k?'selected':''} disabled={!!busy} onClick={()=>s.setHarmonyCount(k)}>{countLabel(k)}</button>)}</div>
+   <div className="chips" role="radiogroup" aria-label="Harmony style">
+    <button type="button" role="radio" aria-checked={inKey} className={inKey?'selected':''} disabled={!!busy} onClick={()=>s.setHarmonyMode('key')}>In key (follows the melody)</button>
+    <button type="button" role="radio" aria-checked={!inKey} className={!inKey?'selected':''} disabled={!!busy} onClick={()=>s.setHarmonyMode('fixed')}>Fixed intervals</button>
+   </div>
+   <div className="choir-grid" style={{gridTemplateColumns:'repeat(auto-fill,minmax(92px,1fr))'}}>{HARMONY_VOICES.slice(0,n).map((v,i)=><div key={v.id}><span style={{background:TRACK_COLORS[(i+1)%TRACK_COLORS.length]}}/><b>{v.name}</b><small>{inKey?'in key':`${v.semitones>0?'+':''}${v.semitones} st`}</small></div>)}</div>
+   <p className="hint">{harmonyStackName(n)}: your original take plus {n} harmony {n===1?'voice':'voices'}. {inKey?`Each voice follows your melody note by note inside ${s.musicalKey} ${s.musicalScale}; change the key in the project if it is wrong.`:'Every note moves by the same fixed interval, whatever the key.'} Each voice becomes its own track under the original, placed on exactly the same spot and the same length, so you can mix, move or delete each one. Source: {cur&&cur.kind!=='beat'?cur.name:'select a vocal track first'}.</p>
+   <button type="button" className="btn primary lg full" disabled={!usable||!!busy} onClick={s.makeChoir}>{busy?<><LoaderCircle className="processing-spin" size={17}/> Rendering voice {Math.min(busy.done+1,busy.total)} of {busy.total}…</>:<><Sparkles size={17}/> Create {n} harmony {n===1?'track':'tracks'}</>}</button>
+  </Sheet>})()}
  </main>;
 }
 
