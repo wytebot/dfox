@@ -80,18 +80,19 @@ const voiceDefaults=(t:Track):Partial<Track>=>({
  ]});
 
 /** Auto Clean chain: loud, bassy, punchy and tuned. `live` keeps monitoring light (no transient shaper, EQ or reverb). */
-const AUTO_CLEAN_STRENGTH=75;
+const AUTO_CLEAN_STRENGTH=88;
 const autoCleanFx=(fx:Track['effects'],live=false):Track['effects']=>({...fx,
  pitch:{...fx.pitch,enabled:true,strength:AUTO_CLEAN_STRENGTH,retuneSpeedMs:retuneForStrength(AUTO_CLEAN_STRENGTH)},
- compressor:{...fx.compressor,enabled:true,preset:'Rap punch',amount:50,mix:100},
- highpass:{...fx.highpass,enabled:true,amount:30,mix:100},
- bass:{...fx.bass,enabled:true,preset:'Warmth',amount:32,mix:100},
- deesser:{...fx.deesser,enabled:true,preset:'Soft S control',amount:40,mix:100},
- saturation:{...fx.saturation,enabled:true,preset:'Warm tape',amount:20,mix:18},
- limiter:{...fx.limiter,enabled:true,preset:'Transparent peak',amount:30,mix:100},
+ compressor:{...fx.compressor,enabled:true,preset:'Heavy',amount:72,mix:100},
+ highpass:{...fx.highpass,enabled:true,amount:38,mix:100},
+ gate:{...fx.gate,enabled:true,preset:'Room noise',amount:22,mix:100},
+ bass:{...fx.bass,enabled:true,preset:'Deep bass',amount:76,mix:100},
+ deesser:{...fx.deesser,enabled:true,preset:'Strong S control',amount:72,mix:100},
+ saturation:{...fx.saturation,enabled:true,preset:'Warm tape',amount:28,mix:24},
+ limiter:{...fx.limiter,enabled:true,preset:'Transparent peak',amount:58,mix:100},
  ...(live?{}:{
-  transient:{...fx.transient,enabled:true,preset:'Punchy attack',amount:35,mix:100},
-  eq:{...fx.eq,enabled:true,preset:'Vocal clarity',amount:42,mix:100}})});
+  transient:{...fx.transient,enabled:true,preset:'Punchy attack',amount:72,mix:100},
+  eq:{...fx.eq,enabled:true,preset:'Vocal clarity',amount:78,mix:100}})});
 const AUTO_CLEAN_CARDS:FxCard[]=[
  {id:'tune',name:'Auto Tune',desc:`Tune to the key at ${AUTO_CLEAN_STRENGTH}% strength`,kind:'tune',strength:AUTO_CLEAN_STRENGTH},
  {id:'bass-punch',name:'Bass & Punch',desc:'Heavy low end and tight attack',kind:'effect',strength:100,levels:{bass:70,transient:65},presets:{bass:'Massive deep',transient:'Punchy attack'}}];
@@ -587,9 +588,16 @@ export function useStudio(){
   const key=musicalKey.replace('♯','#'),clips:AudioClip[]=[];
   for(const c of trackClips(t)){
    const original=c.dry||c.unpolished||c.buffer;
-   let b=c.cleaned?original:repairVoiceBuffer(engine.ctx,original).buffer;
+   // Adaptive spectral denoise is learned from each take, then the expander lowers residual room tone.
+   // Do not denoise already-cleaned clips twice: repeated suppression creates watery consonants.
+   let b=original;
    await new Promise<void>(r=>window.setTimeout(r,0));
-   if(!c.cleaned){b=await steadyVoiceBuffer(engine.ctx,b,80);b=levelAndLimitBuf(b)}
+   if(!c.cleaned){
+    try{b=await autoDenoiseBuffer(engine.ctx,b)}catch{}
+    b=cleanVoiceBuffer(engine.ctx,repairVoiceBuffer(engine.ctx,b).buffer);
+    b=await steadyVoiceBuffer(engine.ctx,b,88);
+    b=levelAndLimitBuf(b);
+   }
    const tuned=limitBuffer(engine.ctx,await autoTuneBuffer(engine.ctx,b,key,musicalScale,AUTO_CLEAN_STRENGTH,retuneForStrength(AUTO_CLEAN_STRENGTH)),.89);
    clips.push({...c,buffer:tuned,dry:b,cleaned:true,polish:undefined,polishLevel:undefined,unpolished:undefined});
   }
@@ -829,6 +837,33 @@ export function useStudio(){
   const b=engine.ctx.createBuffer(src.numberOfChannels,to-from,src.sampleRate);for(let c=0;c<src.numberOfChannels;c++)b.getChannelData(c).set(src.getChannelData(c).subarray(from,to));
   const next=clips.map(c=>c.id===target.id?{...c,buffer:b,offsetMs:c.offsetMs+(from/src.sampleRate/rate)*1000}:c);
   updateTrack(trackId,x=>({...x,buffer:next[0].buffer,clips:next.length>1||x.clips?next:undefined,offsetMs:next[0].offsetMs}));
+ };
+ const cropProjectRange=(startSeconds:number,endSeconds:number)=>{
+  if(!project||engine.recording||engine.playing){notify('Stop recording and playback before cropping');return}
+  const start=Math.max(0,Math.min(startSeconds,endSeconds)),end=Math.max(startSeconds,endSeconds);
+  if(!Number.isFinite(start)||!Number.isFinite(end)||end-start<.03){notify('Select a longer crop range on the timeline');return}
+  const nextTracks:Track[]=[];
+  for(const t of project.tracks){
+   if(isEmptyTrack(t)){nextTracks.push(t);continue}
+   const kept:AudioClip[]=[];
+   for(const clip of trackClips(t)){
+    const rate=trackRate({...t,pitchSemitones:clip.pitchSemitones??t.pitchSemitones,effects:clip.effects||t.effects});
+    const clipStart=clip.offsetMs/1000,clipEnd=clipStart+clip.buffer.duration/rate;
+    const cutStart=Math.max(start,clipStart),cutEnd=Math.min(end,clipEnd);
+    if(cutEnd-cutStart<.003)continue;
+    const from=Math.max(0,Math.min(clip.buffer.length-1,Math.floor((cutStart-clipStart)*rate*clip.buffer.sampleRate)));
+    const to=Math.max(from+1,Math.min(clip.buffer.length,Math.ceil((cutEnd-clipStart)*rate*clip.buffer.sampleRate)));
+    if(to-from<128)continue;
+    const b=engine.ctx.createBuffer(clip.buffer.numberOfChannels,to-from,clip.buffer.sampleRate);
+    for(let ch=0;ch<clip.buffer.numberOfChannels;ch++)b.getChannelData(ch).set(clip.buffer.getChannelData(ch).subarray(from,to));
+    kept.push({...clip,buffer:b,offsetMs:Math.max(0,(cutStart-start)*1000)});
+   }
+   if(kept.length){kept.sort((a,b)=>a.offsetMs-b.offsetMs);nextTracks.push({...t,buffer:kept[0].buffer,clips:kept,offsetMs:kept[0].offsetMs})}
+  }
+  const removed=project.tracks.length-nextTracks.length;
+  updateProject(p=>({...p,tracks:nextTracks,mix:undefined,finished:false}));
+  if(selected&&!nextTracks.some(t=>t.id===selected))setSelected(null);
+  engine.headSec=0;notify(`Cropped all tracks to ${Math.max(0,end-start).toFixed(2)} seconds${removed?` · ${removed} empty tracks removed`:''}. Audio outside the selection will not export.`);
  };
  const splitTrack=(t:Track,atSeconds?:number,clipId?:string)=>{
   const clips=trackClips(t),target=clips.find(c=>c.id===clipId)||clips[0];if(!target)return;
@@ -1136,6 +1171,6 @@ export function useStudio(){
  return{beatBusy,legalDoc,showLegal,closeLegal,deleteLocalData,deleteAccountAndData,renderProgress,cancelRender,engine,savingTake,user,authReady,authBusy,isPro,billing,signInGoogle,signOutGoogle,previewUrl,previewBlob,previewBuffer,haptics,toggleHaptics,exportBitDepth,setExportBitDepth,exportSampleRate,setExportSampleRate,exportFormat,setExportFormat,exportKbps,setExportKbps,exportBusy,previewBusy,masteringProfile,masteringProfiles:MASTERING_PROFILES,selectMasteringProfile,m4aOk,stemBusy,exportStems,premiumUsage,previewMix,exportMix,shareMix,saveCurrentProject,polishTrack,undoPolish,polishBusy,canShareFiles,discardPreview,projects,project,screen,setScreen,menu,setMenu,selected,setSelected,armedTrackId,setArmedTrackId,recording,playing,preparingCount,monitorOn,modal,setModal,toast,query,setQuery,effectTab,setEffectTab,
   showEffects,setShowEffects,previewTrackId,showChoir,setShowChoir,harmonyCount,setHarmonyCount,harmonyMode,setHarmonyMode,harmonyBusy,showSearch,setShowSearch,showTuneSettings,setShowTuneSettings,musicalKey,musicalScale,setMusicalKey,setMusicalScale,loaded,fileRef,currentTrack,notify,run,autoKeyClip,paywall,setPaywall,
   saveFromStudio,newProject,openProject,goLibrary,renameProject,deleteProject,projectActions,saveTrackSettings,saveAllSettings,restoreTrackSettings,deleteSavedSettings,resetTrackSettings,resetAllTracks,
-  toggleRecord,autoClean,autoCleanOn,setAutoCleanOn,addVoiceTrack,bakeTrack,addLayer,armTrack,togglePlay,playFromStart,autoBalance,toggleMonitor,ensureVoiceTrack,liveDb,setLiveDb,beginMixGesture,setTrackVolume,autoMixLevels,undo,redo,importFile,pickBeat,beatRef,exportProject,importProject,onFilePicked,setFx,updateTrack,updateProject,removeTrack,trackActions,previewTrack,mergeSelection,toggleMergeSelection,mergeSelectedTracks,trackClipboard,clipClipboard,copyClip,pasteClip,deleteClip,mergeClips,shiftClip,fadeClip,denoiseClip,deEssClip,pasteTrack,moveTrack,reorderTrack,applyPreset,addFxPreset,removeFxPreset,addEffect,removeEffects,setSubFx,addSubFx,removeSubFx,calibrateTiming,autoPolish,applyAudioEdit,splitTrack,moveClip,trimTrack,makeChoir,autoTune,searchItems};
+  toggleRecord,autoClean,autoCleanOn,setAutoCleanOn,addVoiceTrack,bakeTrack,addLayer,armTrack,togglePlay,playFromStart,autoBalance,toggleMonitor,ensureVoiceTrack,liveDb,setLiveDb,beginMixGesture,setTrackVolume,autoMixLevels,undo,redo,importFile,pickBeat,beatRef,exportProject,importProject,onFilePicked,setFx,updateTrack,updateProject,removeTrack,trackActions,previewTrack,mergeSelection,toggleMergeSelection,mergeSelectedTracks,trackClipboard,clipClipboard,copyClip,pasteClip,deleteClip,mergeClips,shiftClip,fadeClip,denoiseClip,deEssClip,pasteTrack,moveTrack,reorderTrack,applyPreset,addFxPreset,removeFxPreset,addEffect,removeEffects,setSubFx,addSubFx,removeSubFx,calibrateTiming,autoPolish,applyAudioEdit,splitTrack,moveClip,trimTrack,cropProjectRange,makeChoir,autoTune,searchItems};
 }
 export type Studio=ReturnType<typeof useStudio>;

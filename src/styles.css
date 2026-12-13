@@ -1113,3 +1113,14 @@ button,[role="button"],a,input,select,textarea{touch-action:manipulation}
   .vocal-pack-category .vocal-chip{min-height:46px;padding:12px 14px;font-size:12.5px}
   .vocal-pack-category>div{gap:8px}
 }
+
+/* Timeline crop selection and one-tap track deletion. */
+.ruler-scale{position:relative;touch-action:pan-x}
+.ruler-scale.crop-selecting{cursor:crosshair;touch-action:none}
+.crop-range-overlay{position:absolute;top:0;bottom:0;background:rgba(80,170,255,.22);border-left:2px solid #58a6ff;border-right:2px solid #58a6ff;pointer-events:none;z-index:4}
+.lane-crop-range{top:0;bottom:0;z-index:1}
+.track-delete{width:24px;height:24px;border-radius:7px;display:grid;place-items:center;color:var(--text-3);background:transparent;touch-action:manipulation}
+.track-delete:hover,.track-delete:focus-visible{background:rgba(255,59,48,.14);color:#ff453a}
+.crop-mode-active{color:#58a6ff!important;background:rgba(88,166,255,.14)!important}
+.track-info{grid-template-columns:20px minmax(0,1fr) 24px 24px}
+@media(max-width:520px){.track-info{grid-template-columns:18px minmax(0,1fr) 22px 22px}.track-delete,.track-more{width:22px;height:22px}}

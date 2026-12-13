@@ -72,6 +72,15 @@ const GROUPS:{label:string;cards:FxCard[]}[]=[
    {id:'pan',name:'Slow Sweep',pro:true,desc:'Slow automatic left–right movement',kind:'pan',strength:100,pos:0,auto:true,speed:2},
    {id:'pan',name:'Fast Flutter',pro:true,desc:'Quick automatic left–right movement',kind:'pan',strength:100,pos:0,auto:true,speed:8},
  ]},
+ {label:'Vocal Doubler',cards:[
+   {id:'chorus',name:'Original + Original',desc:'Natural double: a second, slightly time-shifted and detuned copy thickens the lead. Both stay on this track.',kind:'effect',strength:100,mix:48,levels:{chorus:38},presets:{chorus:'Doubler: Natural'}},
+   {id:'chorus',name:'Original + Telephone',desc:'A second narrow-band telephone-style vocal sits behind the clean original.',kind:'effect',strength:100,mix:52,levels:{chorus:52},presets:{chorus:'Doubler: Telephone'}},
+   {id:'chorus',name:'Original + Super High',desc:'A bright, higher, lightly detuned second voice layered under the original.',kind:'effect',strength:100,mix:48,levels:{chorus:58},presets:{chorus:'Doubler: Super High'}},
+   {id:'chorus',name:'Original + Baby Voice',pro:true,desc:'A playful, higher and brighter second vocal layer.',kind:'effect',strength:100,mix:48,levels:{chorus:60},presets:{chorus:'Doubler: Baby Voice'}},
+   {id:'chorus',name:'Original + Deep Voice',pro:true,desc:'A darker, lower-sounding second vocal layer.',kind:'effect',strength:100,mix:48,levels:{chorus:58},presets:{chorus:'Doubler: Deep Voice'}},
+   {id:'chorus',name:'Original + Distant Voice',pro:true,desc:'A softened, distant second singer behind the dry lead.',kind:'effect',strength:100,mix:55,levels:{chorus:54},presets:{chorus:'Doubler: Distant Voice'}},
+   {id:'chorus',name:'Original + Wide Chorus',pro:true,desc:'A stereo-spread, gently detuned second vocal for a wider doubled sound.',kind:'effect',strength:100,mix:58,levels:{chorus:64},presets:{chorus:'Doubler: Wide Chorus'}},
+ ]},
  {label:'Telephone',cards:TELEPHONE_CARDS},
  {label:'Dynamics & Tone',cards:[
    {id:'comp',name:'Moderate Compression',desc:'Even, controlled level',kind:'effect',strength:100,levels:{compressor:50},presets:{compressor:'Moderate'}},
@@ -150,7 +159,15 @@ export function FxPage({s}:{s:Studio}){
   <AutoTuneSlider s={s}/>
   {GROUPS.map(g=><section key={g.label} className="vocal-pack-category">
    <b>{g.label}</b>
-   <div>{g.cards.map(c=><button type="button" key={c.name} className="vocal-chip" title={c.desc} onClick={()=>apply(c)}>{c.name}{c.pro&&!s.isPro&&<Crown size={11} className="chip-pro" aria-label="Pro: free to try, export needs Pro"/>}</button>)}</div>
+   <div>{g.cards.map(c=><button type="button" key={c.name} className="vocal-chip" title={c.desc} onClick={()=>apply(c)}>{c.name}{c.pro&&!s.isPro&&<Crown size={11} className="chip-pro" aria-label="Pro effect: export requires Pro"/>}</button>)}</div>
+   {g.label==='Vocal Doubler'&&s.currentTrack?.fxCards?.filter(c=>g.cards.some(option=>option.name===c.name)).map(card=><div className="card" key={`doubler-strength-${card.name}`}>
+    <Control label={`${card.name} strength`} value={card.strength} min={0} max={100} format={v=>v===0?'Off':`${v}%`} onChange={v=>{
+     const t=s.currentTrack;if(!t)return;
+     const r=cardChange(t,{...card,strength:v});
+     s.updateTrack(t.id,x=>({...x,...r.over}));
+    }}/>
+    <p className="hint">Adjusts the second voice only. Your original vocal stays at its original level.</p>
+   </div>)}
   </section>)}
   {open&&openCard&&<PanPopup s={s} track={open} card={openCard} onClose={()=>setPanTrack(null)}/>}
  </main>;
