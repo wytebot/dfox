@@ -1,4 +1,5 @@
-type Payload={jobId?:number;type:'harmony'|'harmonize'|'autotune'|'wav'|'shift'|'steady'|'level';semitones?:number;degrees?:number;octaves?:number;align?:boolean;fixed?:boolean;channels:ArrayBuffer[];sampleRate:number;voices?:Array<[string,number,number,number]>;key?:string;scale?:string;strength?:number;retuneSpeedMs?:number;bitDepth?:16|24|32};
+import {polishVocal} from './vocalPro';
+type Payload={jobId?:number;type:'harmony'|'harmonize'|'autotune'|'wav'|'shift'|'steady'|'level'|'polish';clean?:number;power?:number;width?:number;semitones?:number;degrees?:number;octaves?:number;align?:boolean;fixed?:boolean;channels:ArrayBuffer[];sampleRate:number;voices?:Array<[string,number,number,number]>;key?:string;scale?:string;strength?:number;retuneSpeedMs?:number;bitDepth?:16|24|32};
 const semitones:Record<string,number>={C:0,'C#':1,Db:1,D:2,'D#':3,Eb:3,E:4,F:5,'F#':6,Gb:6,G:7,'G#':8,Ab:8,A:9,'A#':10,Bb:10,B:11};
 const scaleSteps:Record<string,number[]>={Major:[0,2,4,5,7,9,11],Minor:[0,2,3,5,7,8,10],'Harmonic Minor':[0,2,3,5,7,8,11],'Pentatonic Major':[0,2,4,7,9],'Pentatonic Minor':[0,3,5,7,10]};
 function pitchShift(input:Float32Array,semitones:number){
@@ -348,7 +349,8 @@ self.onmessage=(event:MessageEvent<Payload>)=>{try{const p=event.data,channels=p
  else if(p.type==='harmony'){
   const n=channels[0].length,left=new Float32Array(n),right=new Float32Array(n);for(const v of p.voices||[]){const shifted=channels.map(c=>pitchShift(c,v[1])),l=shifted[0],r=shifted[1]||l,angle=(v[2]+1)*Math.PI/4,lg=Math.cos(angle)*v[3],rg=Math.sin(angle)*v[3];for(let i=0;i<n;i++){left[i]+=l[i]*lg;right[i]+=r[i]*rg}}
   let peak=0;for(let i=0;i<n;i++)peak=Math.max(peak,Math.abs(left[i]),Math.abs(right[i]));if(peak>.92){const g=.92/peak;for(let i=0;i<n;i++){left[i]*=g;right[i]*=g}}out=[left,right];
- }else if(p.type==='steady'){out=steadyVoice(channels,p.sampleRate,p.strength??80)}
+ }else if(p.type==='polish'){out=polishVocal(channels,{sampleRate:p.sampleRate,clean:p.clean,power:p.power,width:p.width})}
+ else if(p.type==='steady'){out=steadyVoice(channels,p.sampleRate,p.strength??80)}
  else if(p.type==='level'){out=levelVoice(channels,p.sampleRate,p.strength??80)}
  else out=autoTune(channels,p.sampleRate,p.key||'C',p.scale||'Major',p.strength??72,p.retuneSpeedMs??55);
  const buffers=out.map(x=>x.buffer);post({jobId:p.jobId,channels:buffers},buffers);

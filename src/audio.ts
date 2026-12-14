@@ -5,7 +5,6 @@ import {NativeMixer,nativeSupported} from './nativeAudio';
 import {scheduleLane,laneOf,hasAutomation,valueAt,type TrackAutomation} from './automation';
 import {analyseVoice,summarizeTake,type TakeReport} from './voiceFeatures';
 import {meydaSource} from './meydaAdapter';
-import {polishVocal} from './vocalPro';
 import {estimateRoundTrip,loadRoundTrip,saveRoundTrip} from './latency';
 import {matchMic} from './micMatch';
 import {perfTier,audioLatencyHint,nativePollMs} from './perf';
@@ -1164,8 +1163,18 @@ export class AudioStudio{
   try{if(typeof hold==='function')hold.call(p,at);else p.cancelScheduledValues(at)}catch{p.cancelScheduledValues(at)}
  }
  /** Apply volume / pan / mute / solo changes to a running session without restarting it. */
+ /** Native mix pushes are coalesced: a volume or pan drag sends one update per 40 ms with the latest state, not one per move. */
+ private nativeMixTimer?:ReturnType<typeof setTimeout>;
+ private scheduleNativeMix(){
+  if(this.nativeMixTimer!==undefined)return;
+  this.nativeMixTimer=setTimeout(()=>{
+   this.nativeMixTimer=undefined;
+   if(!this.nativeActive)return;
+   void this.native?.applyMix(this.nativeTracks,this.duration+reverbTail(this.nativeTracks)).catch(()=>{});
+  },40);
+ }
  updateLive(tracks:Track[]){
-  if(this.nativeActive){this.nativeTracks=tracks;void this.native?.applyMix(tracks,this.duration+reverbTail(tracks)).catch(()=>{});return}
+  if(this.nativeActive){this.nativeTracks=tracks;this.scheduleNativeMix();return}
   if(!this.playing)return;
   const soloing=tracks.some(t=>t.solo);
   for(const t of tracks){
@@ -1297,7 +1306,7 @@ function dispatchAudioWorker(kind:WorkerKind,payload:Record<string,unknown>,tran
  }
  const id=slot.nextId++;return new Promise((resolve,reject)=>{slot.pending.set(id,{resolve,reject});try{slot.worker!.postMessage({...payload,jobId:id},transfer)}catch(e){slot.pending.delete(id);reject(e instanceof Error?e:new Error('Could not start background audio processing'))}});
 }
-function runVocalWorker(payload:{type:'harmony'|'harmonize'|'autotune'|'shift'|'steady'|'level';semitones?:number;degrees?:number;octaves?:number;align?:boolean;fixed?:boolean;channels:Float32Array[];sampleRate:number;voices?:readonly (readonly [string,number,number,number])[];key?:string;scale?:string;strength?:number;retuneSpeedMs?:number}){
+function runVocalWorker(payload:{type:'harmony'|'harmonize'|'autotune'|'shift'|'steady'|'level'|'polish';clean?:number;power?:number;width?:number;semitones?:number;degrees?:number;octaves?:number;align?:boolean;fixed?:boolean;channels:Float32Array[];sampleRate:number;voices?:readonly (readonly [string,number,number,number])[];key?:string;scale?:string;strength?:number;retuneSpeedMs?:number}){
  return dispatchAudioWorker('vocal',payload as unknown as Record<string,unknown>,payload.channels.map(c=>c.buffer as ArrayBuffer)).then(e=>(e.channels??[]).map(b=>new Float32Array(b)));
 }
 export async function renderHarmonyStackAsync(ctx:BaseAudioContext,source:AudioBuffer,voices:readonly (readonly [string,number,number,number])[]):Promise<AudioBuffer>{
@@ -1620,12 +1629,11 @@ export function repairVoiceBuffer(ctx:BaseAudioContext,src:AudioBuffer):{buffer:
 
 /** Vocal polish for a finished take: cleanup between phrases, power (parallel compression + level) and stereo width.
  * Runs after pitch correction. Pure DSP lives in vocalPro.ts; this only converts AudioBuffers. */
-export function proPolishBuffer(ctx:BaseAudioContext,src:AudioBuffer,opts:{clean?:number;power?:number;width?:number}={}):AudioBuffer{
- const chans:Float32Array[]=[];for(let c=0;c<src.numberOfChannels;c++)chans.push(new Float32Array(src.getChannelData(c)));
- const out=polishVocal(chans,{sampleRate:src.sampleRate,clean:opts.clean??.7,power:opts.power??.6,width:opts.width??.6});
- const buf=ctx.createBuffer(out.length,out[0].length,src.sampleRate);
- for(let c=0;c<out.length;c++)buf.copyToChannel(out[c] as Float32Array<ArrayBuffer>,c);
- return buf;
+/** Vocal polish (clean, power, width) on the audio worker, so a long take never freezes the UI. Input is copied, as for the other worker jobs. */
+export async function polishVocalBuffer(ctx:BaseAudioContext,src:AudioBuffer,opts:{clean?:number;power?:number;width?:number}={}):Promise<AudioBuffer>{
+ const channels=Array.from({length:src.numberOfChannels},(_,i)=>new Float32Array(src.getChannelData(i)));
+ const rendered=await runVocalWorker({type:'polish',channels,sampleRate:src.sampleRate,clean:opts.clean??.7,power:opts.power??.6,width:opts.width??.6});
+ const out=ctx.createBuffer(rendered.length,rendered[0].length,src.sampleRate);rendered.forEach((c,i)=>out.copyToChannel(c as Float32Array<ArrayBuffer>,i));return out;
 }
 
 /** Matches a take's spectral balance toward the reference balance (see micMatch.ts). */
