@@ -838,32 +838,43 @@ export function useStudio(){
   const next=clips.map(c=>c.id===target.id?{...c,buffer:b,offsetMs:c.offsetMs+(from/src.sampleRate/rate)*1000}:c);
   updateTrack(trackId,x=>({...x,buffer:next[0].buffer,clips:next.length>1||x.clips?next:undefined,offsetMs:next[0].offsetMs}));
  };
+ /** Crop: removes the section between two points from EVERY track at once and closes the gap (everything after it moves earlier).
+  *  The points can be given in either order, so a crop can be made from the spot back to the start, forward to the end, or anywhere between. Undo restores it. */
  const cropProjectRange=(startSeconds:number,endSeconds:number)=>{
   if(!project||engine.recording||engine.playing){notify('Stop recording and playback before cropping');return}
   const start=Math.max(0,Math.min(startSeconds,endSeconds)),end=Math.max(startSeconds,endSeconds);
-  if(!Number.isFinite(start)||!Number.isFinite(end)||end-start<.03){notify('Select a longer crop range on the timeline');return}
-  const nextTracks:Track[]=[];
+  if(!Number.isFinite(start)||!Number.isFinite(end)||end-start<.03){notify('Move the white line away from the crop start first');return}
+  const gap=end-start,nextTracks:Track[]=[];
+  const shiftPts=(pts?:{t:number;v:number}[])=>pts?pts.filter(q=>q.t<=start||q.t>=end).map(q=>q.t>=end?{...q,t:q.t-gap}:q):pts;
   for(const t of project.tracks){
    if(isEmptyTrack(t)){nextTracks.push(t);continue}
    const kept:AudioClip[]=[];
    for(const clip of trackClips(t)){
     const rate=trackRate({...t,pitchSemitones:clip.pitchSemitones??t.pitchSemitones,effects:clip.effects||t.effects});
     const clipStart=clip.offsetMs/1000,clipEnd=clipStart+clip.buffer.duration/rate;
-    const cutStart=Math.max(start,clipStart),cutEnd=Math.min(end,clipEnd);
-    if(cutEnd-cutStart<.003)continue;
-    const from=Math.max(0,Math.min(clip.buffer.length-1,Math.floor((cutStart-clipStart)*rate*clip.buffer.sampleRate)));
-    const to=Math.max(from+1,Math.min(clip.buffer.length,Math.ceil((cutEnd-clipStart)*rate*clip.buffer.sampleRate)));
-    if(to-from<128)continue;
-    const b=engine.ctx.createBuffer(clip.buffer.numberOfChannels,to-from,clip.buffer.sampleRate);
-    for(let ch=0;ch<clip.buffer.numberOfChannels;ch++)b.getChannelData(ch).set(clip.buffer.getChannelData(ch).subarray(from,to));
-    kept.push({...clip,buffer:b,offsetMs:Math.max(0,(cutStart-start)*1000)});
+    // The part before the cut stays where it is; the part after it moves earlier by the length of the cut.
+    const piece=(s0:number,s1:number,newStart:number,second:boolean)=>{
+     if(s1-s0<.003)return;
+     const from=Math.max(0,Math.min(clip.buffer.length-1,Math.floor((s0-clipStart)*rate*clip.buffer.sampleRate)));
+     const to=Math.max(from+1,Math.min(clip.buffer.length,Math.ceil((s1-clipStart)*rate*clip.buffer.sampleRate)));
+     if(to-from<128)return;
+     const b=engine.ctx.createBuffer(clip.buffer.numberOfChannels,to-from,clip.buffer.sampleRate);
+     for(let ch=0;ch<clip.buffer.numberOfChannels;ch++)b.getChannelData(ch).set(clip.buffer.getChannelData(ch).subarray(from,to));
+     kept.push({...clip,id:second?uid():clip.id,buffer:b,offsetMs:Math.max(0,newStart*1000)});
+    };
+    piece(clipStart,Math.min(clipEnd,start),clipStart,false);
+    piece(Math.max(clipStart,end),clipEnd,Math.max(clipStart,end)-gap,true);
    }
-   if(kept.length){kept.sort((a,b)=>a.offsetMs-b.offsetMs);nextTracks.push({...t,buffer:kept[0].buffer,clips:kept,offsetMs:kept[0].offsetMs})}
+   if(kept.length){
+    kept.sort((x,y)=>x.offsetMs-y.offsetMs);
+    const au=t.automation?{...t.automation,volume:shiftPts(t.automation.volume),pan:shiftPts(t.automation.pan)}:t.automation;
+    nextTracks.push({...t,buffer:kept[0].buffer,clips:kept,offsetMs:kept[0].offsetMs,automation:au});
+   }
   }
   const removed=project.tracks.length-nextTracks.length;
   updateProject(p=>({...p,tracks:nextTracks,mix:undefined,finished:false}));
   if(selected&&!nextTracks.some(t=>t.id===selected))setSelected(null);
-  engine.headSec=0;notify(`Cropped all tracks to ${Math.max(0,end-start).toFixed(2)} seconds${removed?` · ${removed} empty tracks removed`:''}. Audio outside the selection will not export.`);
+  engine.headSec=start;notify(`Cropped ${gap.toFixed(2)} s out of every track${removed?` · ${removed} empty tracks removed`:''}. Undo brings it back.`);
  };
  const splitTrack=(t:Track,atSeconds?:number,clipId?:string)=>{
   const clips=trackClips(t),target=clips.find(c=>c.id===clipId)||clips[0];if(!target)return;

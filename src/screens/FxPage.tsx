@@ -36,11 +36,11 @@ const GROUPS:{label:string;cards:FxCard[]}[]=[
  ]},
  {label:'Punch & Bass',cards:[
    {id:'bass',name:'Bass',desc:'Low-end weight only',kind:'effect',strength:100,levels:{bass:70},presets:{bass:'Massive deep'}},
-   {id:'punch',name:'Punch',desc:'Tight, punchy attack only',kind:'effect',strength:100,levels:{transient:65},presets:{transient:'Punchy attack'}},
+   {id:'punch',name:'Punch',desc:'Punchy attack with full chest body',kind:'effect',strength:100,levels:{transient:65,bass:60,saturation:35},presets:{transient:'Punchy attack',bass:'Bass lift',saturation:'Warm tape'}},
    {id:'bass',name:'Sub Bass',pro:true,desc:'Deep low end, extra weight',kind:'effect',strength:100,levels:{bass:80},presets:{bass:'Deep bass'}},
    {id:'bass',name:'Warm Bass',pro:true,desc:'Soft, rounded low end',kind:'effect',strength:100,levels:{bass:55},presets:{bass:'Warmth'}},
-   {id:'punch',name:'Tight Punch',pro:true,desc:'Short, snappy hit',kind:'effect',strength:100,levels:{transient:60},presets:{transient:'Tight decay'}},
-   {id:'punch',name:'Soft Punch',pro:true,desc:'Smoother, rounder attack',kind:'effect',strength:100,levels:{transient:50},presets:{transient:'Soft attack'}},
+   {id:'punch',name:'Tight Punch',pro:true,desc:'Short, snappy hit with warm body',kind:'effect',strength:100,levels:{transient:60,bass:45,saturation:30},presets:{transient:'Tight decay',bass:'Warmth',saturation:'Warm tape'}},
+   {id:'punch',name:'Soft Punch',pro:true,desc:'Smoother, rounder attack with full body',kind:'effect',strength:100,levels:{transient:50,bass:50,saturation:30},presets:{transient:'Soft attack',bass:'Warmth',saturation:'Warm tape'}},
  ]},
  {label:'Reverb',cards:[
    {id:'reverb',name:'Small club',desc:'Tight room, close and clear',kind:'effect',strength:100,mix:22,levels:{reverb:45},presets:{reverb:'Small club'}},

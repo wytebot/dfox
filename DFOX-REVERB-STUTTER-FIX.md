@@ -1,0 +1,20 @@
+# DFox reverb stutter fix
+
+Native engine (native/android/cpp/dfox_engine.cpp)
+- A re-rendered stem (effect added/changed) used to replace its predecessor with a hard cut while the new stem faded in over ~5 ms. The replaced stem now fades out over the same ~16 ms (cross-fade), so adding reverb no longer clicks or dips during playback.
+
+Web audio (src/audio.ts)
+- Seamless graph rebuilds keep the running shared reverb/spring convolver and re-point it at the new session bus, instead of building and loading a new convolver (and cutting the tail) on every effect change.
+- Live shared reverb: low tier = Medium room, mid = Medium room (longer), high = Large hall; live impulse length hard-capped (1.2 s low, 1.8 s mid, 3.2 s high).
+- Stem renders for the native engine use a lighter reverb/spring tail on low and mid tiers (cap 1.8 s / 2.4 s); exports still render the full tail.
+
+Not verified on a device: needs a rebuild of the APK and a listening test on the Infinix Smart 7 HD.
+
+# Punch fullness
+- The Punch cards were transient-shaper only (attack emphasis, no body). Adding any effect also switches the headphone monitor from the full "Punchy Bass Vocal" chain to only what was added, so Punch alone sounded thin next to the monitor.
+- Punch, Tight Punch and Soft Punch now also set Bass (Bass lift / Warmth) and Warm tape saturation, matching the monitor chain's body.
+- Bass body EQ: 190 Hz lift +4.5 dB at full (was +3.5), 320 Hz cut reduced to -2.2 dB at full (was -4.2).
+
+# Crop (scissors)
+- Place the white line, tap the scissors (crop is ON, starting at that spot), then move the white line forward or back: once you let go, the section between the spot and the line is removed from every track at once and the gap closes. Repeat from the new spot as often as needed. Tap the scissors again to turn crop OFF: moving the line no longer crops anything. Each cut is one Undo step.
+- Volume/pan automation points are shifted with the cut. Clip pieces after the cut get new ids.

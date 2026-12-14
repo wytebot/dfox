@@ -19,9 +19,10 @@
 #define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, "DfoxAudio", __VA_ARGS__)
 namespace {
 struct Clip { std::vector<float> data; int channels = 1; int rate = 48000; int64_t frames = 0; };
+// fadeOutFrom: -1 = stays, -2 = start fading out at the first rendered block (a stem that was replaced by a re-render), otherwise the frame the fade-out began.
 // fadeFromFrame: -1 = no fade, -2 = start a short fade-in at the first rendered block (a clip that joins a mix that is already playing).
-struct Item { int id = 0; std::shared_ptr<Clip> clip; double startFrame = 0; float gl = 1, gr = 1; mutable int64_t fadeFromFrame = -1; };
-constexpr int64_t kJoinFade = 256;
+struct Item { int id = 0; std::shared_ptr<Clip> clip; double startFrame = 0; float gl = 1, gr = 1; mutable int64_t fadeFromFrame = -1; mutable int64_t fadeOutFrom = -1; };
+constexpr int64_t kJoinFade = 768;   // ~16 ms at 48 kHz: a re-rendered layer cross-fades with the stem it replaces, so an effect change never cuts or clicks
 struct Mix { std::vector<Item> items; float master = .82f; int64_t endFrame = INT64_MAX; };
 
 class Engine : public oboe::AudioStreamDataCallback, public oboe::AudioStreamErrorCallback {
@@ -107,6 +108,8 @@ class Engine : public oboe::AudioStreamDataCallback, public oboe::AudioStreamErr
   void render(float* o, int n, int64_t pos, const Mix& m) {
     for (const Item& it : m.items) {
       if (it.fadeFromFrame == -2) it.fadeFromFrame = pos;
+      if (it.fadeOutFrom == -2) it.fadeOutFrom = pos;
+      const int64_t fo = it.fadeOutFrom;
       const int64_t ff = it.fadeFromFrame;
       const Clip& c = *it.clip; const double ratio = (double)c.rate / rate; const float* d = c.data.data(); const int ch = c.channels;
       int64_t i0 = (int64_t)std::max(0.0, std::ceil(it.startFrame - (double)pos));
@@ -117,6 +120,7 @@ class Engine : public oboe::AudioStreamDataCallback, public oboe::AudioStreamErr
         float f = (float)(cf - (double)k); int64_t k2 = (k + 1 < c.frames) ? k + 1 : k;
         float r = 1.f;
         if (ff >= 0) { int64_t dd = pos + i - ff; if (dd < kJoinFade) r = dd <= 0 ? 0.f : (float)dd / (float)kJoinFade; }
+        if (fo >= 0) { int64_t de = pos + i - fo; if (de >= kJoinFade) break; if (de > 0) r *= 1.f - (float)de / (float)kJoinFade; }
         const float gL = it.gl * r, gR = it.gr * r;
         if (ch == 1) { float s = d[k] + (d[k2] - d[k]) * f; o[2 * i] += s * gL; o[2 * i + 1] += s * gR; }
         else { float a = d[k * 2] + (d[k2 * 2] - d[k * 2]) * f, b = d[k * 2 + 1] + (d[k2 * 2 + 1] - d[k * 2 + 1]) * f; o[2 * i] += a * gL; o[2 * i + 1] += b * gR; }
@@ -295,6 +299,20 @@ FN(void, nSetMix)(JNIEnv* env, jobject, jintArray ids, jdoubleArray starts, jflo
       bool known = false;
       if (cur) for (const Item& o : cur->items) if (o.id == it.id) { known = true; break; }
       if (!known && it.startFrame < curPlay) it.fadeFromFrame = -2;
+    }
+    // A stem that was replaced by a re-render (or removed) fades out over the same ~16 ms while its successor fades in, instead of being cut.
+    if (cur) {
+      std::vector<Item> leaving;
+      for (const Item& o : cur->items) {
+        bool kept = false;
+        for (const Item& it : m->items) if (it.id == o.id) { kept = true; break; }
+        if (kept) continue;
+        if (o.fadeOutFrom >= 0 && curPlay >= (double)(o.fadeOutFrom + kJoinFade)) continue;   // its fade-out has finished
+        Item x = o; if (x.fadeOutFrom == -1) x.fadeOutFrom = -2;
+        x.fadeFromFrame = -1;
+        leaving.push_back(std::move(x));
+      }
+      for (Item& x : leaving) m->items.push_back(std::move(x));
     }
   }
   E->retire(E->active.exchange(m, std::memory_order_acq_rel));

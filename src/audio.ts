@@ -155,6 +155,8 @@ function noiseBed(ctx:BaseAudioContext,kind:'hiss'|'crackle'){
  cache.set(kind,b);return b;
 }
 const impulseCache=new WeakMap<BaseAudioContext,Map<string,AudioBuffer>>();
+/** True only while renderClipStem builds its offline chain: stems are for live playback, so on weaker phones they use the lighter reverb tail. */
+let stemRender=false;
 /** Impulse responses are a few MB each. Keep only the most recent ones: an unbounded cache grew with every slider step and
  *  eventually caused memory pressure, which showed up as stutter on phones. Re-used keys move to the back (most recent). */
 const IR_CACHE_LIMIT=10;
@@ -182,11 +184,11 @@ const SPRING_SPEC:Record<string,{decay:number;boing:number;dark:number}>={'Surf 
 export function springImpulse(ctx:BaseAudioContext,amount:number,preset:string):AudioBuffer{
  const sp=SPRING_SPEC[preset]||SPRING_SPEC['Surf twang'];
  const a=clamp(Number.isFinite(amount)?amount:0,0,100)/100,sr=ctx.sampleRate;
- const live=typeof OfflineAudioContext==='undefined'||!(ctx instanceof OfflineAudioContext);
- const key=`${Math.round(a*10)}:${preset}:${live}`;
+ const live=typeof OfflineAudioContext==='undefined'||!(ctx instanceof OfflineAudioContext),stem=!live&&stemRender&&perfTier()!=='high';
+ const key=`${Math.round(a*10)}:${preset}:${live}:${stem}`;
  let cache=springCache.get(ctx);if(!cache){cache=new Map();springCache.set(ctx,cache)}
  const hit=touchIr(cache,key);if(hit)return hit;
- const decay=sp.decay*(.6+.6*a)*(live?.6:1),len=Math.max(256,Math.floor(sr*(decay+.05))),b=ctx.createBuffer(2,len,sr);
+ const decay=sp.decay*(.6+.6*a)*(live?.6:stem?.8:1),len=Math.max(256,Math.floor(sr*(decay+.05))),b=ctx.createBuffer(2,len,sr);
  const chans:Float32Array[]=[];let peak=0;
  for(let c=0;c<2;c++){
   const d=b.getChannelData(c);chans.push(d);
@@ -209,11 +211,11 @@ export function springImpulse(ctx:BaseAudioContext,amount:number,preset:string):
 function impulse(ctx:BaseAudioContext,amount:number,preset:string,over:{decayS?:number;preDelayMs?:number;damping?:number}={}){
  amount=Math.round(Math.max(0,Math.min(100,amount))/10)*10; // steps of 10: a slider drag reuses cached impulses instead of generating a new one per step
  const cache=impulseCache.get(ctx)||new Map<string,AudioBuffer>();if(!impulseCache.has(ctx))impulseCache.set(ctx,cache);
- const live=typeof OfflineAudioContext==='undefined'||!(ctx instanceof OfflineAudioContext);
+ const live=typeof OfflineAudioContext==='undefined'||!(ctx instanceof OfflineAudioContext),stem=!live&&stemRender&&perfTier()!=='high';
  const decayO=over.decayS==null?undefined:Math.round(clamp(over.decayS,.2,8)*4)/4,preO=over.preDelayMs==null?undefined:Math.round(clamp(over.preDelayMs,0,120)),dampO=over.damping==null?undefined:Math.round(clamp(over.damping,0,100)/5)*5;
- const cacheKey=`${ctx.sampleRate}:${amount}:${preset}:${decayO??''}:${preO??''}:${dampO??''}:${live?'live'+perfTier():'full'}`;const cached=touchIr(cache,cacheKey);if(cached)return cached;
+ const cacheKey=`${ctx.sampleRate}:${amount}:${preset}:${decayO??''}:${preO??''}:${dampO??''}:${live?'live'+perfTier():stem?'stem'+perfTier():'full'}`;const cached=touchIr(cache,cacheKey);if(cached)return cached;
  const sp=REVERB_SPEC[preset]||REVERB_SPEC['Small club'];
- const sr=ctx.sampleRate,preSec=preO==null?sp.pre:preO/1000,damp=dampO==null?sp.damp:dampO/100*.9,liveScale=live?(perfTier()==='low'?.45:perfTier()==='mid'?.6:.7):1,decay=(decayO??sp.t*(.7+amount/160))*liveScale,length=Math.max(64,Math.floor(sr*(decay+preSec))),b=ctx.createBuffer(2,length,sr);
+ const sr=ctx.sampleRate,preSec=preO==null?sp.pre:preO/1000,damp=dampO==null?sp.damp:dampO/100*.9,liveScale=live?(perfTier()==='low'?.45:perfTier()==='mid'?.6:.7):stem?(perfTier()==='low'?.6:.8):1,irCap=live?(perfTier()==='low'?1.2:perfTier()==='mid'?1.8:3.2):stem?(perfTier()==='low'?1.8:2.4):Infinity,decay=Math.min((decayO??sp.t*(.7+amount/160))*liveScale,irCap),length=Math.max(64,Math.floor(sr*(decay+preSec))),b=ctx.createBuffer(2,length,sr);
  const pre=Math.floor(preSec*sr);
  for(let c=0;c<2;c++){
   const d=b.getChannelData(c);let seed=(c+1)*2654435761>>>0;const rnd=()=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296*2-1};
@@ -289,10 +291,11 @@ const trimNode=(ctx:BaseAudioContext,t:Pick<Track,'trimDb'>)=>{const g=ctx.creat
 /** Shared send buses: one reverb and one echo, fed post-fader by each track's send level and returned into `dest`. */
 export const SEND_SCALE=.8;
 /** One shared hall reverb (input node returned). Live playback feeds every track's reverb tap and the reverb send into it, so only one ConvolverNode runs. */
+const busOut=new WeakMap<GainNode,AudioNode>(),busDest=new WeakMap<GainNode,AudioNode>();   // a shared bus's output node and what it currently feeds
 function buildLiveReverbBus(ctx:BaseAudioContext,dest:AudioNode,preset='Large hall',amount=55){
  const rev=ctx.createGain();
  const conv=ctx.createConvolver();conv.buffer=impulse(ctx,amount,preset);const boost=ctx.createGain();boost.gain.value=1.7;
- const rch=series(ctx,[conv,bq(ctx,'highpass',330,.7),bq(ctx,'lowpass',preset==='Cathedral'||preset==='Large hall'||preset==='Long and narrow'?6500:8500,.7),boost]);rev.connect(rch.input);rch.output.connect(dest);
+ const rch=series(ctx,[conv,bq(ctx,'highpass',330,.7),bq(ctx,'lowpass',preset==='Cathedral'||preset==='Large hall'||preset==='Long and narrow'?6500:8500,.7),boost]);rev.connect(rch.input);rch.output.connect(dest);busOut.set(rev,rch.output);busDest.set(rev,dest);
  return rev;
 }
 /** One shared spring tank (same tone filters and level as the per-track spring). Live playback feeds every track's spring tap into it. */
@@ -301,7 +304,7 @@ function buildLiveSpringBus(ctx:BaseAudioContext,dest:AudioNode,preset:string,am
  const sc=ctx.createConvolver();sc.buffer=springImpulse(ctx,amount,preset);
  const boost=ctx.createGain();boost.gain.value=1.4;
  const ch=series(ctx,[sc,bq(ctx,'highpass',300,.7),bq(ctx,'lowpass',dark?3800:6000,.7),boost]);
- rev.connect(ch.input);ch.output.connect(dest);
+ rev.connect(ch.input);ch.output.connect(dest);busOut.set(rev,ch.output);busDest.set(rev,dest);
  return rev;
 }
 function buildSendBuses(ctx:BaseAudioContext,dest:AudioNode,sharedRev?:GainNode){
@@ -364,7 +367,7 @@ if(fx.gate.enabled&&fx.gate.amount>0){
  if(fx.bass.enabled){
   const p=fx.bass.preset,a=clamp(fx.bass.amount/100,0,1);
   // Vocal bass is chest body, not sub-bass hype: avoid plosive pumping before compression.
-  const body=series(ctx,[bq(ctx,'lowshelf',125,.72,2+5.5*a),bq(ctx,'peaking',190,.82,1+3.5*a),bq(ctx,'peaking',320,1.05,-(2+2.2*a))]);
+  const body=series(ctx,[bq(ctx,'lowshelf',125,.72,2+5.5*a),bq(ctx,'peaking',190,.82,1+4.5*a),bq(ctx,'peaking',320,1.05,-(1+1.2*a))]);
   const inp=ctx.createGain(),out=ctx.createGain(),rumble=bq(ctx,'highpass',75,.707);inp.connect(rumble);rumble.connect(body.input);body.output.connect(out);
   // Parallel low-harmonic synthesis makes bass perceptible on small speakers without a huge sub boost.
   const hv=a*(p==='Massive deep'?1:p==='Deep bass'?.9:p==='Bass lift'?.7:.5);
@@ -938,7 +941,7 @@ export class AudioStudio{
   const sr=clip.buffer.sampleRate||this.ctx.sampleRate,frames=Math.ceil((clip.buffer.duration/rate+Math.max(2.5,reverbTail([{...track,buffer:clip.buffer,clips:[clip]}])))*sr);
   if(!Number.isSafeInteger(frames)||frames>sr*8*60+sr*12)throw new Error('Layer too long to prepare');
   const off=new OfflineAudioContext(2,frames,sr),src=off.createBufferSource();src.buffer=clip.buffer;src.playbackRate.value=rate;
-  const trim=trimNode(off,track);src.connect(trim);connectTrackEffects(off,trim,clip.effects||track.effects,0,[],track.plugins).connect(off.destination);src.start(0);
+  const trim=trimNode(off,track);src.connect(trim);let chain:AudioNode;stemRender=true;try{chain=connectTrackEffects(off,trim,clip.effects||track.effects,0,[],track.plugins)}finally{stemRender=false}chain.connect(off.destination);src.start(0);
   return off.startRendering();
  }
  private async startNative(tracks:Track[],onEnded:(()=>void)|undefined,from:number){
@@ -1000,14 +1003,25 @@ export class AudioStudio{
  private revBusFor(rv:EffectState):GainNode{
   const key='shared-live-reverb';
   let bus=this.liveRevBuses.get(key);
-  if(!bus){bus=buildLiveReverbBus(this.ctx,this.bus!,'Large hall',62);this.liveRevBuses.set(key,bus)}
+  // Weaker phones get a shorter room: a long hall convolver is the single heaviest live node.
+  const tier=perfTier();
+  if(!bus){bus=buildLiveReverbBus(this.ctx,this.bus!,tier==='high'?'Large hall':'Medium room',tier==='low'?40:tier==='mid'?52:62);this.liveRevBuses.set(key,bus)}
+  else this.repointBus(bus);
   return bus;
+ }
+ /** A shared bus that survives a seamless rebuild (no new convolver, no tail cut-off) is re-pointed at the new session bus; the old link is dropped once the old session has faded out. */
+ private repointBus(bus:GainNode){
+  const to=this.bus,out=busOut.get(bus),prev=busDest.get(bus);
+  if(!to||!out||!prev||prev===to)return;
+  try{out.connect(to)}catch{}busDest.set(bus,to);
+  window.setTimeout(()=>{try{out.disconnect(prev)}catch{}},1500);
  }
  /** One shared spring tank per setting for the session, like the shared reverb: a spring on each track no longer adds its own convolver. */
  private springBusFor(sp:EffectState):GainNode{
   const key='shared-live-spring';
   let bus=this.liveSpringBuses.get(key);
-  if(!bus){bus=buildLiveSpringBus(this.ctx,this.bus!,'Surf twang',62);this.liveSpringBuses.set(key,bus)}
+  if(!bus){bus=buildLiveSpringBus(this.ctx,this.bus!,'Surf twang',perfTier()==='low'?40:62);this.liveSpringBuses.set(key,bus)}
+  else this.repointBus(bus);
   return bus;
  }
  private addTrack(track:Track,when:number,seek:number,audible:boolean){
@@ -1116,7 +1130,7 @@ export class AudioStudio{
   this.mixTrimNode.gain.setTargetAtTime(mixTrim(audible.length),this.ctx.currentTime,.05);
   const bus=this.ctx.createGain();bus.connect(this.master);this.bus=bus;
   const hasRev=audible.some(t=>trackClips(t).some(c=>(c.effects||t.effects).reverb?.enabled));
-  this.liveRevBuses=new Map();this.liveSpringBuses=new Map();
+  if(!swap){this.liveRevBuses=new Map();this.liveSpringBuses=new Map()}   // a seamless rebuild keeps the running reverb so adding an effect does not restart the convolver
   this.sends=audible.some(hasSend)?buildSendBuses(this.ctx,bus,this.revBusFor({preset:'Large hall',amount:55} as EffectState)):undefined;
   if(swap){bus.gain.setValueAtTime(0,this.ctx.currentTime);bus.gain.setValueAtTime(0,when);bus.gain.linearRampToValueAtTime(1,when+.02)}
   // every track gets a (possibly silent) source so mute/solo can be toggled live without a restart

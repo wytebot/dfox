@@ -133,8 +133,26 @@ export default function Studio({s}:{s:StudioState}){
  const [selectedClipId,setSelectedClipId]=useState<string|undefined>(undefined);
  const [selectedClipIds,setSelectedClipIds]=useState<string[]>([]);
  const [cropMode,setCropMode]=useState(false);
- const [cropRange,setCropRange]=useState<{start:number;end:number}|null>(null);
- const cropDrag=useRef<{start:number;pointerId:number}|null>(null);
+ const [cropAnchor,setCropAnchor]=useState<number|null>(null);
+ const [cropHead,setCropHead]=useState(0);
+ const cropActive=useRef(false);cropActive.current=cropMode;
+ const cropRange=cropMode&&cropAnchor!==null?{start:cropAnchor,end:cropHead}:null;
+ const [cropTick,setCropTick]=useState(0);
+ // While the scissors are on, moving the white line away from the crop spot crops every track right away, in either direction. When the
+ // line has been let go for a moment, the section between the spot and the line is removed and the spot moves to the cut, ready for the next move.
+ useEffect(()=>{
+  if(!cropMode||cropAnchor===null||s.engine.playing||s.engine.recording)return;
+  const a=Math.min(cropAnchor,cropHead),b=Math.max(cropAnchor,cropHead);
+  if(b-a<.03)return;
+  const id=window.setTimeout(()=>{
+   if(dragHead.current||s.engine.playing||s.engine.recording)return;   // still dragging: it is checked again when the finger lifts
+   s.cropProjectRange(a,b);
+   setCropAnchor(a);setCropHead(a);
+  },320);
+  return()=>clearTimeout(id);
+ // eslint-disable-next-line react-hooks/exhaustive-deps
+ },[cropMode,cropAnchor,cropHead,cropTick]);
+
  const [clipMergeTrackId,setClipMergeTrackId]=useState<string|undefined>(undefined);
  const [clipMenu,setClipMenu]=useState<{trackId:string;clipId:string;rect:{left:number;top:number;width:number;height:number}}|null>(null);
  const [clipTool,setClipTool]=useState<{kind:'shift'|'fade'|'denoise'|'deess';trackId:string;clipId:string}|null>(null);
@@ -182,7 +200,7 @@ export default function Studio({s}:{s:StudioState}){
   const ro=new ResizeObserver(f);ro.observe(el);return()=>ro.disconnect();
  },[p?.id,lyricsMode]);
  useEffect(()=>{
-  const e=s.engine;let raf=0,frameNo=0,lastHeadX=NaN,lastTxt='',lastMeter=-1,lastPeaks=-1,lastScroll=-1,lastW=0;
+  const e=s.engine;let raf=0,frameNo=0,lastHeadX=NaN,lastCropHead=-1,lastTxt='',lastMeter=-1,lastPeaks=-1,lastScroll=-1,lastW=0;
   const dprCap=maxDpr();
   resetFrameClock();
   // The playhead moves with a GPU transform (no layout per frame); `left` is pinned to 0 and the transform carries the offset.
@@ -202,6 +220,7 @@ export default function Studio({s}:{s:StudioState}){
    xh=Math.max(0,Math.min(vw,xh));
    // Only touch the DOM when something moved: an idle studio costs almost nothing per frame.
    if(headRef.current&&xh!==lastHeadX){lastHeadX=xh;headRef.current.style.transform=`translate3d(${104+xh}px,0,0)`}
+   if(cropActive.current&&e.headSec!==lastCropHead){lastCropHead=e.headSec;setCropHead(e.headSec)}else if(!cropActive.current)lastCropHead=-1;
    if(frameNo%uiStride()!==0){raf=requestAnimationFrame(frame);return}
    if(timeRef.current){const txt=fmtTime(t);if(txt!==lastTxt){lastTxt=txt;timeRef.current.textContent=txt}}
    if(meterRef.current){const lv=live||s.monitorOn?Math.round(e.level()*100)/100:0;if(lv!==lastMeter){lastMeter=lv;meterRef.current.style.transform=`scaleX(${lv})`}}
@@ -261,9 +280,9 @@ export default function Studio({s}:{s:StudioState}){
   {meterOpen&&<MeterPanel engine={s.engine}/>}
 
   {!lyricsMode&&<section className={`timeline ${gridOn?'grid-visible':''}`} aria-label="Timeline" onTouchStart={e=>{if(e.touches.length===2)pinch.current=Math.abs(e.touches[0].clientX-e.touches[1].clientX)}} onTouchMove={e=>{if(e.touches.length===2&&pinch.current!==null){const d=Math.abs(e.touches[0].clientX-e.touches[1].clientX);if(Math.abs(d-pinch.current)>18){setPxPerSecond(v=>Math.max(20,Math.min(120,v*(d>pinch.current! ? 1.08:.92))));pinch.current=d}}}} onTouchEnd={()=>{pinch.current=null}} style={{'--info-w':'104px','--timeline-width':`${timelineWidth}px`,'--lead':`${lead}px`,'--grid-step':`${Math.max(4,pxPerSecond*60/bpm/4)}px`} as CSSProperties}>
-   <div ref={headRef} className="playhead-fixed" aria-hidden="true" onPointerDown={e=>{if(s.engine.playing||s.engine.recording)return;e.preventDefault();e.stopPropagation();(e.currentTarget as HTMLDivElement).setPointerCapture(e.pointerId);dragHead.current=true;moveHead(e.clientX)}} onPointerMove={e=>{if(dragHead.current)moveHead(e.clientX)}} onPointerUp={()=>{dragHead.current=false}} onPointerCancel={()=>{dragHead.current=false}}/>
+   <div ref={headRef} className="playhead-fixed" aria-hidden="true" onPointerDown={e=>{if(s.engine.playing||s.engine.recording)return;e.preventDefault();e.stopPropagation();(e.currentTarget as HTMLDivElement).setPointerCapture(e.pointerId);dragHead.current=true;moveHead(e.clientX)}} onPointerMove={e=>{if(dragHead.current)moveHead(e.clientX)}} onPointerUp={()=>{dragHead.current=false;setCropTick(t=>t+1)}} onPointerCancel={()=>{dragHead.current=false;setCropTick(t=>t+1)}}/>
    <div className="timeline-x" ref={timelineScrollRef} onTouchMove={()=>{userScrollAt.current=performance.now();setClipMenu(m=>m?null:m)}} onWheel={()=>{userScrollAt.current=performance.now();setClipMenu(m=>m?null:m)}}>
-   <div className="ruler" style={{width:timelineWidth+124+lead}}><div className="ruler-spacer"/><div className={`ruler-scale ${cropMode?'crop-selecting':''}`} style={{width:timelineWidth}} onPointerDown={e=>{if(!cropMode||s.engine.playing||s.engine.recording)return;e.preventDefault();e.currentTarget.setPointerCapture(e.pointerId);const r=e.currentTarget.getBoundingClientRect(),x=Math.max(0,Math.min(timelineWidth,(e.clientX-r.left)));const at=x/pxPerSecond;cropDrag.current={start:at,pointerId:e.pointerId};setCropRange({start:at,end:at})}} onPointerMove={e=>{if(!cropDrag.current||cropDrag.current.pointerId!==e.pointerId)return;const r=e.currentTarget.getBoundingClientRect(),x=Math.max(0,Math.min(timelineWidth,(e.clientX-r.left)));setCropRange({start:cropDrag.current.start,end:x/pxPerSecond})}} onPointerUp={e=>{if(!cropDrag.current)return;const r=e.currentTarget.getBoundingClientRect(),x=Math.max(0,Math.min(timelineWidth,(e.clientX-r.left)));setCropRange({start:cropDrag.current.start,end:x/pxPerSecond});cropDrag.current=null;setCropMode(false)}} onPointerCancel={()=>{cropDrag.current=null;setCropMode(false)}} onClick={e=>{if(cropMode)return;if(s.engine.playing||s.engine.recording)return;const r=e.currentTarget.getBoundingClientRect();s.engine.headSec=snapTime((e.clientX-r.left)/pxPerSecond)}}>{cropRange&&<div className="crop-range-overlay" style={{left:`${Math.min(cropRange.start,cropRange.end)*pxPerSecond}px`,width:`${Math.abs(cropRange.end-cropRange.start)*pxPerSecond}px`}}/>}{ticks.map(t=><span key={t} style={{left:`${t*pxPerSecond}px`}}>{fmtTime(t,false)}</span>)}</div></div>
+   <div className="ruler" style={{width:timelineWidth+124+lead}}><div className="ruler-spacer"/><div className="ruler-scale" style={{width:timelineWidth}} onClick={e=>{if(s.engine.playing||s.engine.recording)return;const r=e.currentTarget.getBoundingClientRect();s.engine.headSec=snapTime((e.clientX-r.left)/pxPerSecond)}}>{cropRange&&<div className="crop-range-overlay" style={{left:`${Math.min(cropRange.start,cropRange.end)*pxPerSecond}px`,width:`${Math.abs(cropRange.end-cropRange.start)*pxPerSecond}px`}}/>}{ticks.map(t=><span key={t} style={{left:`${t*pxPerSecond}px`}}>{fmtTime(t,false)}</span>)}</div></div>
    <div className="track-scroll"><div className="track-list" style={{width:timelineWidth+124+lead}}>
     <button type="button" className="add-track-row" onClick={s.addLayer} aria-label="Add layer"><Plus size={18}/><span>Add layer</span></button>
     {(s.recording||s.savingTake)&&<div className="track-row is-live"><div className="track-info"><span className="track-icon" style={{color:'#ff3b30'}}><Mic2 size={17}/></span><div className="track-name"><b>{s.recording?'Recording':'Saving take…'}</b><small>{s.recording?'Live':'Almost there'}</small></div></div><div className="track-lane"><canvas ref={liveRef} className="live-wave" aria-hidden="true"/></div></div>}
@@ -303,7 +322,12 @@ export default function Studio({s}:{s:StudioState}){
    <IconButton label="Play from beginning" onClick={()=>void s.playFromStart()}><SkipBack/></IconButton>
    <IconButton label={s.playing?'Pause tracks':'Play tracks'} pressed={s.playing} onClick={()=>void s.togglePlay()}>{s.playing?<Pause/>:<Play/>}</IconButton>
     <IconButton label="Mixer: Live and layer volume" pressed={mixerOpen} className="mixer-toggle" onClick={()=>setMixerOpen(v=>!v)}><SlidersVertical/></IconButton>
-   <IconButton label={cropRange?'Crop all tracks to selected area':'Select an area to crop all tracks'} pressed={cropMode} className={cropMode?'crop-mode-active':''} onClick={()=>{if(cropRange){const a=Math.min(cropRange.start,cropRange.end),b=Math.max(cropRange.start,cropRange.end);if(b-a<.03){setCropRange(null);setCropMode(true);return}s.setModal({kind:'confirm',title:'Crop all tracks?',body:`Keep ${fmtTime(a)} to ${fmtTime(b)} and remove audio outside this range from every track. This affects playback and export. You can Undo.`,confirmLabel:'Crop all tracks',danger:true,onConfirm:()=>{s.cropProjectRange(a,b);setCropRange(null)}})}else{setCropMode(true);setCropRange(null);s.notify('Drag across the timeline ruler to select the section to keep')}}}><Scissors/></IconButton>
+   <IconButton label={cropMode?'Crop is on: moving the white line crops all tracks. Tap to turn off':'Crop: place the white line, tap here, then move the line'} pressed={cropMode} className={cropMode?'crop-mode-active':''} onClick={()=>{
+    if(cropMode){setCropMode(false);setCropAnchor(null);s.notify('Crop off. Moving the white line no longer crops');return}
+    if(s.engine.playing||s.engine.recording){s.notify('Stop playback before cropping');return}
+    const at=s.engine.headSec;setCropAnchor(at);setCropHead(at);setCropMode(true);
+    s.notify('Crop on: move the white line forward or back to crop all tracks. Tap the scissors again to stop');
+   }}><Scissors/></IconButton>
    {mixerOpen&&<MixerCard s={s} onClose={()=>setMixerOpen(false)}/>}
    {selectedClipIds.length>1&&cur&&clipMergeTrackId===cur.id&&<IconButton label={`Merge ${selectedClipIds.length} selected clips`} onClick={()=>{void s.mergeClips(cur.id,selectedClipIds);setSelectedClipIds([]);setClipMergeTrackId(undefined)}}><Layers/></IconButton>}
    {s.mergeSelection.length>1&&<IconButton label={`Merge ${s.mergeSelection.length} selected tracks`} onClick={()=>void s.mergeSelectedTracks()}><Layers/></IconButton>}
