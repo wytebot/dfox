@@ -12,7 +12,7 @@ const changedFx=(a:Record<EffectKey,EffectState>,b:Record<EffectKey,EffectState>
 import {normalizeAutomation,hasAutomation} from './automation';
 import {encodeCompressed,m4aAvailable,CompressedFormat,CompressedKbps} from './compressedExport';
 import type {FxCard} from './fxCards';
-import {polishVocalBuffer,steadyVoiceBuffer,levelVoiceBuffer,RenderCancelled,analyseVoiceBuffer,autoDenoiseBuffer,matchedMicBuffer,RECORDING_DEFAULTS,blendBuffers,migrateEffects,AudioStudio,Track,AudioClip,defaultEffects,beatEffects,pitchShiftBuffer,retuneForStrength,RENDER_FX_KEYS,isEmptyTrack,presets,audioBufferToWavAsync,EffectKey,EffectState,harmonyVoiceBuffer,type HarmonyVoiceSpec,autoTuneBuffer,limitBuffer,voiceOnsetSeconds,sliceFrom,trackSpan,fadeBuffer,denoiseBuffer,deEssBuffer,cleanVoiceBuffer,trackRate,trackClips,repairVoiceBuffer,activeLevel,spectralBrightness,detectKey,} from './audio';
+import {polishVocalBuffer,steadyVoiceBuffer,levelVoiceBuffer,RenderCancelled,analyseVoiceBuffer,autoDenoiseBuffer,matchedMicBuffer,RECORDING_DEFAULTS,blendBuffers,migrateEffects,AudioStudio,Track,AudioClip,defaultEffects,beatEffects,pitchShiftBuffer,retuneForStrength,RENDER_FX_KEYS,isEmptyTrack,presets,audioBufferToWavAsync,EffectKey,EffectState,harmonyVoiceBuffer,type HarmonyVoiceSpec,autoTuneBuffer,voiceOnsetSeconds,sliceFrom,trackSpan,fadeBuffer,denoiseBuffer,deEssBuffer,trackRate,trackClips,repairVoiceBufferAsync,cleanVoiceBufferAsync,limitBufferAsync,levelAndLimitBufferAsync,detectKeyAsync,measureBufferAsync,} from './audio';
 import {saveProjectLocal,loadProjectsLocal,deleteProjectLocal,openStoredProject,clearAllLocalData} from './storage';
 import {trimHistory} from './history';
 import {MASTERING_PROFILES,type MasteringProfileId} from './masterBus';
@@ -46,7 +46,7 @@ function makeTrack(name:string,kind:Track['kind'],buffer:AudioBuffer,color:strin
   effects.eq={...effects.eq,enabled:true,amount:52,preset:'Vocal clarity'};
   effects.reverb={...effects.reverb,enabled:true,amount:26,mix:16,preset:'Small club'};
   effects.echo={...effects.echo,enabled:false};
-  effects.deesser={...effects.deesser,enabled:true,amount:35,preset:'Soft S control'};
+  effects.deesser={...effects.deesser,enabled:true,amount:52,preset:'Soft S control'};
   effects.limiter={...effects.limiter,enabled:true,amount:35,preset:'Transparent peak'};
  }
  return{id,name,kind,buffer,color,volume:kind==='vocal'?RECORDING_DEFAULTS.volume:1,pan:0,muted:false,solo:false,pitchSemitones:0,offsetMs:0,effects,plugins,createdAt:Date.now()};
@@ -54,7 +54,7 @@ function makeTrack(name:string,kind:Track['kind'],buffer:AudioBuffer,color:strin
 const clone=<T,>(x:T):T=>JSON.parse(JSON.stringify(x));
 const clampOpt=(v:unknown,lo:number,hi:number)=>{const n=finiteNumber(v);return n===undefined?undefined:Math.max(lo,Math.min(hi,n))};
 /** Shape of project.json inside a .dfox archive (untrusted input: every field is optional and validated where used). */
-type ArchiveClip={id?:string;audio?:string;offsetMs?:number;volume?:number;pan?:number;pitchSemitones?:number;effects?:Partial<Record<EffectKey,EffectState>>};
+type ArchiveClip={id?:string;audio?:string;offsetMs?:number;fadeInMs?:number;fadeOutMs?:number;volume?:number;pan?:number;pitchSemitones?:number;effects?:Partial<Record<EffectKey,EffectState>>};
 type ArchiveTrack={id?:string;name?:string;kind?:string;color?:string;volume?:number;pan?:number;muted?:boolean;solo?:boolean;pitchSemitones?:number;voiceShift?:number;proTools?:string[];fxCards?:FxCard[];offsetMs?:number;trimDb?:number;sendReverb?:number;sendEcho?:number;plugins?:unknown;automation?:unknown;audio?:string;clips?:ArchiveClip[];effects?:Partial<Record<EffectKey,EffectState>>};
 type ArchiveManifest={format?:string;name?:string;musicalKey?:string;musicalScale?:string;savedSettings?:TrackSettings[];lyricsSheets?:{id:string;name:string;content:string}[];selectedLyricsSheetId?:string;coverArt?:string;tracks?:ArchiveTrack[]};
 function readSeenTips():string[]{try{const v=JSON.parse(localStorage.getItem('dfox-tips')||'[]');return Array.isArray(v)?v:[]}catch{return[]}}
@@ -560,22 +560,22 @@ useEffect(()=>{
   autoRun.current=true;notify('Auto balancing…');
   try{
    let key=musicalKey,scale=musicalScale as string;
-   if(beats.length){try{const k=detectKey(beats.reduce((a,b)=>b.buffer.length>a.buffer.length?b:a).buffer);key=k.key;scale=k.scale}catch{}}
+   if(beats.length){try{const k=await detectKeyAsync(beats.reduce((a,b)=>b.buffer.length>a.buffer.length?b:a).buffer);key=k.key;scale=k.scale}catch{}}
    const TARGET=.13,patches=new Map<string,Partial<Track>>();
    const chain=chainFor(DEFAULT_CHAIN_ID),VOX_TARGET=TARGET*Math.pow(10,chain.vocalGainDb/20);   // vocals get the chain's extra gain; beats and choirs keep TARGET
    for(const t of vox){
     const clips:AudioClip[]=[];let lv=0,bright=0,n=0;
     for(const c of trackClips(t)){
      let original=c.dry;
-     if(!original){try{original=fadeBuffer(engine.ctx,cleanVoiceBuffer(engine.ctx,await autoDenoiseBuffer(engine.ctx,c.buffer)),.008,.04)}catch{original=c.buffer}}
+     if(!original){try{original=fadeBuffer(engine.ctx,await cleanVoiceBufferAsync(engine.ctx,await autoDenoiseBuffer(engine.ctx,c.buffer)),.008,.04)}catch{original=c.buffer}}
      // Shake out first (pitch + fast loudness wobble; clips Auto Clean already steadied are skipped), then tune the steadied take.
      let toTune=original;if(!c.cleaned){try{toTune=await steadyVoiceBuffer(engine.ctx,original,80)}catch{toTune=original}}
      const tuneWet=await autoTuneBuffer(engine.ctx,toTune,key.replace('♯','#'),scale,chain.strength,chain.retuneMs);
      // Non-destructive like recording: tune + blend + peak-safe only. Vocal polish stays behind the Vocal Polish button (which keeps its Undo).
      // Leveler: every word and phrase is brought toward one loudness (before the compressor and limiter see it).
      let leveled=blendBuffers(engine.ctx,original,tuneWet,chain.tuneMix);try{leveled=await levelVoiceBuffer(engine.ctx,leveled,chain.levelAmount)}catch{}
-     const tuned=limitBuffer(engine.ctx,leveled,.89);
-     clips.push({...c,buffer:tuned,dry:original,polish:undefined,polishLevel:undefined,unpolished:undefined});lv+=activeLevel(tuned);bright+=spectralBrightness(tuned);n++;
+     const tuned=await limitBufferAsync(engine.ctx,leveled,.89),m=await measureBufferAsync(tuned);
+     clips.push({...c,buffer:tuned,dry:original,polish:undefined,polishLevel:undefined,unpolished:undefined});lv+=m.level;bright+=m.brightness;n++;
     }
     lv/=Math.max(1,n);bright/=Math.max(1,n);
     const fx=clone(t.effects);
@@ -588,23 +588,18 @@ useEffect(()=>{
     patches.set(t.id,{buffer:clips[0].buffer,clips,offsetMs:clips[0].offsetMs,fxPresets:undefined,fxBase:undefined,effects:fxFinal,volume:lv>0?Math.max(.6,Math.min(32,VOX_TARGET/lv)):t.volume,pan:0,muted:false});
    }
    for(const [i,t] of choirs.entries()){
-    const lc=trackClips(t).reduce((a,c)=>a+activeLevel(c.buffer),0)/Math.max(1,trackClips(t).length);
+    let lsum=0;for(const c of trackClips(t))lsum+=(await measureBufferAsync(c.buffer)).level;const lc=lsum/Math.max(1,trackClips(t).length);
     patches.set(t.id,{volume:lc>0?Math.max(.3,Math.min(32,TARGET*.5/lc)):t.volume,pan:i%2?.25:-.25});
    }
    const bs=Math.sqrt(beats.length||1);
-   for(const t of beats){const lb=activeLevel(t.buffer);patches.set(t.id,{volume:lb>0?Math.max(.15,Math.min(1.2,TARGET*.56/bs/lb)):t.volume,muted:false})}
+   for(const t of beats){const lb=(await measureBufferAsync(t.buffer)).level;patches.set(t.id,{volume:lb>0?Math.max(.15,Math.min(1.2,TARGET*.56/bs/lb)):t.volume,muted:false})}
    updateProject(p=>({...p,musicalKey:key,musicalScale:asScale(scale),tracks:p.tracks.map(t=>patches.has(t.id)?{...t,...patches.get(t.id)!}:t)}));
    notify(beats.length?`Balanced · ${key} ${scale} · voice tuned, toned and mixed over the instrumental`:`Balanced · ${key} ${scale} · voice tuned and toned (add a beat to balance it)`);
   }catch(e){notify(errorMessage(e,'Auto Balance could not process this session'))}
   finally{autoRun.current=false}
  };
  // ---------- Auto Clean: on demand, or switched on for live monitoring and new recordings ----------
- const levelAndLimitBuf=(buf:AudioBuffer)=>{
-  const out=new AudioBuffer({length:buf.length,numberOfChannels:buf.numberOfChannels,sampleRate:buf.sampleRate});
-  const rms=activeLevel(buf),gain=rms>0?Math.min(rms<.004?8:40,.125/rms):1;   // loud: voiced parts to a strong level, then look-ahead limited
-  for(let c=0;c<buf.numberOfChannels;c++){const src=buf.getChannelData(c),dst=out.getChannelData(c);for(let i=0;i<src.length;i++)dst[i]=src[i]*gain}
-  return limitBuffer(engine.ctx,out,.89);
- };
+ const levelAndLimitBuf=(buf:AudioBuffer)=>levelAndLimitBufferAsync(engine.ctx,buf,.89);   // loud: voiced parts to a strong level, then look-ahead limited (background thread)
  /** Repair (declip, rumble, body) -> steady (no shaky pitch or level) -> loud -> Auto Tune -> bass, punch and limiter chain. */
  const cleanTrack=async(t:Track):Promise<Partial<Track>>=>{
   const key=musicalKey.replace('♯','#'),clips:AudioClip[]=[];
@@ -616,15 +611,15 @@ useEffect(()=>{
    await new Promise<void>(r=>window.setTimeout(r,0));
    if(!c.cleaned){
     try{b=await autoDenoiseBuffer(engine.ctx,b)}catch{}
-    b=repairVoiceBuffer(engine.ctx,b).buffer;
+    b=await repairVoiceBufferAsync(engine.ctx,b);
     await new Promise<void>(r=>window.setTimeout(r,0));
-    b=cleanVoiceBuffer(engine.ctx,b);
+    b=await cleanVoiceBufferAsync(engine.ctx,b);
     await new Promise<void>(r=>window.setTimeout(r,0));
     b=await steadyVoiceBuffer(engine.ctx,b,88);
     await new Promise<void>(r=>window.setTimeout(r,0));
-    b=levelAndLimitBuf(b);
+    b=await levelAndLimitBuf(b);
    }
-   const tuned=limitBuffer(engine.ctx,await autoTuneBuffer(engine.ctx,b,key,musicalScale,AUTO_CLEAN_STRENGTH,retuneForStrength(AUTO_CLEAN_STRENGTH)),.89);
+   const tuned=await limitBufferAsync(engine.ctx,await autoTuneBuffer(engine.ctx,b,key,musicalScale,AUTO_CLEAN_STRENGTH,retuneForStrength(AUTO_CLEAN_STRENGTH)),.89);
    clips.push({...c,buffer:tuned,dry:b,cleaned:true,polish:undefined,polishLevel:undefined,unpolished:undefined});
   }
   const keys=['pitch','compressor','bass','limiter','transient','eq'] as EffectKey[];
@@ -683,12 +678,12 @@ useEffect(()=>{
  /** Fader moves are live edits: no Undo entry per tick (see beginMixGesture). */
  const setTrackVolume=(id:string,volume:number)=>setProject(p=>p?{...p,updated:Date.now(),tracks:p.tracks.map(t=>t.id===id?{...t,volume:Math.max(0,Math.min(32,volume))}:t)}:p);
  /** Level-matches every layer: vocals to a common loudness, choirs a little under, beats under the vocals. */
- const autoMixLevels=()=>{
+ const autoMixLevels=async()=>{
   if(!project)return;
-  const rmsOf=(t:Track)=>{let sum=0,n=0;for(const c of trackClips(t)){const l=activeLevel(c.buffer)*(c.volume??1);if(l>0){sum+=l*l;n++}}return Math.sqrt(sum/Math.max(1,n))};
+  const rmsOf=async(t:Track)=>{let sum=0,n=0;for(const c of trackClips(t)){const l=(await measureBufferAsync(c.buffer)).level*(c.volume??1);if(l>0){sum+=l*l;n++}}return Math.sqrt(sum/Math.max(1,n))};
   const T=.18,offset:Record<Track['kind'],number>={vocal:1,choir:.7,beat:.6};
   const patches=new Map<string,number>();
-  for(const t of project.tracks){if(isEmptyTrack(t))continue;const r=rmsOf(t);if(r<1e-4)continue;patches.set(t.id,Math.max(.1,Math.min(t.kind==='beat'?3:32,T*offset[t.kind]/r)))}
+  for(const t of project.tracks){if(isEmptyTrack(t))continue;const r=await rmsOf(t);if(r<1e-4)continue;patches.set(t.id,Math.max(.1,Math.min(t.kind==='beat'?3:32,T*offset[t.kind]/r)))}
   if(!patches.size){notify('Record or add a track first');return}
   beginMixGesture();
   setProject(p=>p?{...p,updated:Date.now(),tracks:p.tracks.map(t=>patches.has(t.id)?{...t,volume:patches.get(t.id)!}:t)}:p);
@@ -704,7 +699,7 @@ useEffect(()=>{
    const buffer=await engine.importAudio(file);
    const t=makeTrack(file.name.replace(/\.[^.]+$/,'').slice(0,40)||'Beat','beat',buffer,TRACK_COLORS[2]);
    // Lock the project key to the beat before the artist hits Record, so Auto Tune corrects to the right notes.
-   let det:{key:string;scale:'Major'|'Minor'}|undefined;try{det=detectKey(buffer)}catch{}
+   let det:{key:string;scale:'Major'|'Minor'}|undefined;try{det=await detectKeyAsync(buffer)}catch{}
    if(!target){
     const p:Project={id:uid(),name:`Untitled session ${projects.length+1}`,updated:Date.now(),tracks:[t],savedSettings:[],musicalKey:det?.key??'C',musicalScale:det?asScale(det.scale):'Major'};
     setProject(p);
@@ -829,7 +824,7 @@ useEffect(()=>{
   if(p.stored){try{p=await openStoredProject(p,engine.ctx)}catch{loadFailed();return}}
   try{
    const JSZip=await loadZip(),zip=new JSZip();
-   const manifest={format:'DFoxProject',version:2,name:p.name,updated:p.updated,musicalKey:p.musicalKey||'C',musicalScale:p.musicalScale||'Major',savedSettings:p.savedSettings||[],lyricsSheets:p.lyricsSheets||[],selectedLyricsSheetId:p.selectedLyricsSheetId,coverArt:p.coverArt,tracks:p.tracks.map((t,i)=>({id:t.id,name:t.name,kind:t.kind,color:t.color,volume:t.volume,pan:t.pan,muted:t.muted,solo:t.solo,pitchSemitones:t.pitchSemitones,voiceShift:t.voiceShift,proTools:t.proTools,fxCards:t.fxCards,offsetMs:t.offsetMs,trimDb:t.trimDb,sendReverb:t.sendReverb,sendEcho:t.sendEcho,plugins:t.plugins,automation:t.automation,effects:t.effects,clips:trackClips(t).map((c,j)=>({id:c.id,offsetMs:c.offsetMs,volume:c.volume,pan:c.pan,pitchSemitones:c.pitchSemitones,effects:c.effects,audio:`audio/track-${i}-clip-${j}.wav`}))}))};
+   const manifest={format:'DFoxProject',version:2,name:p.name,updated:p.updated,musicalKey:p.musicalKey||'C',musicalScale:p.musicalScale||'Major',savedSettings:p.savedSettings||[],lyricsSheets:p.lyricsSheets||[],selectedLyricsSheetId:p.selectedLyricsSheetId,coverArt:p.coverArt,tracks:p.tracks.map((t,i)=>({id:t.id,name:t.name,kind:t.kind,color:t.color,volume:t.volume,pan:t.pan,muted:t.muted,solo:t.solo,pitchSemitones:t.pitchSemitones,voiceShift:t.voiceShift,proTools:t.proTools,fxCards:t.fxCards,offsetMs:t.offsetMs,trimDb:t.trimDb,sendReverb:t.sendReverb,sendEcho:t.sendEcho,plugins:t.plugins,automation:t.automation,effects:t.effects,clips:trackClips(t).map((c,j)=>({id:c.id,offsetMs:c.offsetMs,fadeInMs:c.fadeInMs,fadeOutMs:c.fadeOutMs,volume:c.volume,pan:c.pan,pitchSemitones:c.pitchSemitones,effects:c.effects,audio:`audio/track-${i}-clip-${j}.wav`}))}))};
    zip.file('project.json',JSON.stringify(manifest,null,2));
    for(const [i,t] of p.tracks.entries())for(const [j,c] of trackClips(t).entries())zip.file(`audio/track-${i}-clip-${j}.wav`,await audioBufferToWavAsync(c.buffer));
    await downloadBlob(await zip.generateAsync({type:'blob'}),`${safeName(p.name)}.dfox`);
@@ -845,7 +840,7 @@ useEffect(()=>{
    for(const [i,t] of m.tracks.entries()){
     const clipDefs:ArchiveClip[]=Array.isArray(t.clips)?t.clips:([{audio:t.audio,offsetMs:t.offsetMs||0}]);
     const clips:AudioClip[]=[];
-    for(const c of clipDefs){const f=c.audio?zip.file(c.audio):null;if(!f)continue;const buffer=await engine.importAudio(await f.async('blob'));clips.push({id:c.id||uid(),buffer,offsetMs:Number(c.offsetMs)||0,volume:finiteNumber(c.volume)??1,pan:finiteNumber(c.pan)??0,pitchSemitones:Number(c.pitchSemitones)||0,effects:c.effects?{...defaultEffects(),...migrateEffects(c.effects)}:undefined})}
+    for(const c of clipDefs){const f=c.audio?zip.file(c.audio):null;if(!f)continue;const buffer=await engine.importAudio(await f.async('blob'));clips.push({id:c.id||uid(),buffer,offsetMs:Number(c.offsetMs)||0,fadeInMs:clampOpt(c.fadeInMs,0,buffer.duration*1000),fadeOutMs:clampOpt(c.fadeOutMs,0,buffer.duration*1000),volume:finiteNumber(c.volume)??1,pan:finiteNumber(c.pan)??0,pitchSemitones:Number(c.pitchSemitones)||0,effects:c.effects?{...defaultEffects(),...migrateEffects(c.effects)}:undefined})}
     if(!clips.length)continue;
     tracks.push({id:t.id||uid(),name:String(t.name||`Track ${i+1}`),kind:t.kind==='beat'||t.kind==='choir'?t.kind:'vocal',color:t.color||TRACK_COLORS[i%TRACK_COLORS.length],buffer:clips[0].buffer,clips:Array.isArray(t.clips)?clips:undefined,volume:finiteNumber(t.volume)??1,pan:finiteNumber(t.pan)??0,muted:!!t.muted,solo:!!t.solo,pitchSemitones:t.pitchSemitones||0,voiceShift:typeof t.voiceShift==='number'?t.voiceShift:undefined,proTools:Array.isArray(t.proTools)?t.proTools.map(String):undefined,fxCards:Array.isArray(t.fxCards)?t.fxCards:undefined,offsetMs:clips[0].offsetMs,trimDb:clampOpt(t.trimDb,-24,12),sendReverb:clampOpt(t.sendReverb,0,100),sendEcho:clampOpt(t.sendEcho,0,100),plugins:cleanPlugins(t.plugins),automation:normalizeAutomation(t.automation),effects:{...defaultEffects(),...migrateEffects(t.effects)},createdAt:Date.now()});
    }
@@ -937,12 +932,12 @@ useEffect(()=>{
  const mergeClips=async(trackId:string,clipIds:string[])=>{
   const t=tracksRef.current.find(x=>x.id===trackId);if(!t||clipIds.length<2)return;
   const chosen=trackClips(t).filter(c=>clipIds.includes(c.id));if(chosen.length<2)return;
-  try{notify('Combining selected clips on this track…');const temp=chosen.map((c,i)=>({...t,id:`${t.id}-render-${i}`,buffer:c.buffer,clips:undefined,offsetMs:c.offsetMs,pitchSemitones:c.pitchSemitones??t.pitchSemitones,effects:c.effects||t.effects,volume:1,pan:0,automation:undefined,muted:false,solo:false}));const buffer=await engine.renderMix(temp);const fx=defaultEffects();(Object.keys(fx) as EffectKey[]).forEach(k=>{fx[k]={...fx[k],enabled:false}});const merged:AudioClip={id:uid(),buffer,offsetMs:0,effects:fx,volume:1,pan:0,pitchSemitones:0};const chosenIds=new Set(chosen.map(c=>c.id));const next=[...trackClips(t).filter(c=>!chosenIds.has(c.id)),merged].sort((a,b)=>a.offsetMs-b.offsetMs);updateTrack(trackId,x=>({...x,buffer:next[0].buffer,clips:next,offsetMs:next[0].offsetMs}));notify(`${chosen.length} clips merged into one clip on the same track`)}catch(e){notify(errorMessage(e,'Could not merge these clips'))}
+  try{notify('Combining selected clips on this track…');const temp=chosen.map((c,i)=>({...t,id:`${t.id}-render-${i}`,buffer:c.buffer,clips:[{...c,effects:c.effects||clone(t.effects)}],offsetMs:c.offsetMs,pitchSemitones:c.pitchSemitones??t.pitchSemitones,effects:c.effects||t.effects,volume:1,pan:0,automation:undefined,muted:false,solo:false}));const buffer=await engine.renderMix(temp);const fx=defaultEffects();(Object.keys(fx) as EffectKey[]).forEach(k=>{fx[k]={...fx[k],enabled:false}});const merged:AudioClip={id:uid(),buffer,offsetMs:0,effects:fx,volume:1,pan:0,pitchSemitones:0};const chosenIds=new Set(chosen.map(c=>c.id));const next=[...trackClips(t).filter(c=>!chosenIds.has(c.id)),merged].sort((a,b)=>a.offsetMs-b.offsetMs);updateTrack(trackId,x=>({...x,buffer:next[0].buffer,clips:next,offsetMs:next[0].offsetMs}));notify(`${chosen.length} clips merged into one clip on the same track`)}catch(e){notify(errorMessage(e,'Could not merge these clips'))}
  };
  const mergeSelectedTracks=async()=>{
   const chosen=(project?.tracks||[]).filter(t=>mergeSelection.includes(t.id));if(chosen.length<2){notify('Long-press at least two tracks to combine their clips');return}
   if(chosen.some(hasAutomation)){notify('Clear volume/pan automation on these tracks before combining them');return}
-  const base=chosen[0];const clips:AudioClip[]=chosen.flatMap(t=>trackClips(t).map(c=>({id:uid(),buffer:c.buffer,offsetMs:c.offsetMs,effects:c.effects||clone(t.effects),volume:t.volume*(c.volume??1),pan:c.pan??t.pan,pitchSemitones:c.pitchSemitones??t.pitchSemitones})));
+  const base=chosen[0];const clips:AudioClip[]=chosen.flatMap(t=>trackClips(t).map(c=>({id:uid(),buffer:c.buffer,offsetMs:c.offsetMs,effects:c.effects||clone(t.effects),volume:t.volume*(c.volume??1),pan:c.pan??t.pan,pitchSemitones:c.pitchSemitones??t.pitchSemitones,fadeInMs:c.fadeInMs,fadeOutMs:c.fadeOutMs})));
   const merged:Track={...base,id:uid(),name:`${base.name} · ${chosen.length} clip layers`,buffer:clips[0].buffer,clips,volume:1,pan:0,automation:undefined,muted:false,solo:false,offsetMs:clips[0].offsetMs,effects:clone(base.effects),createdAt:Date.now()};
   const ids=new Set(chosen.map(t=>t.id));updateProject(p=>({...p,tracks:[...p.tracks.filter(t=>!ids.has(t.id)),merged]}));setSelected(merged.id);setMergeSelection([]);notify(`${chosen.length} tracks combined into one lane; clip timing and effects retained`);
  };
@@ -952,6 +947,7 @@ useEffect(()=>{
  });
  const findClip=(trackId:string,clipId:string)=>{const t=tracksRef.current.find(x=>x.id===trackId);return t?trackClips(t).find(c=>c.id===clipId):undefined};
  const shiftClip=(trackId:string,clipId:string,deltaMs:number)=>{patchClip(trackId,clipId,c=>({...c,offsetMs:Math.max(-1000,Math.min(600000,c.offsetMs+deltaMs))}));notify(deltaMs===0?'Clip timing unchanged':`Clip shifted ${deltaMs>0?'later':'earlier'} by ${Math.abs(Math.round(deltaMs))} ms`)};
+ const setClipFade=(trackId:string,clipId:string,edge:'in'|'out',milliseconds:number)=>{const c=findClip(trackId,clipId);if(!c)return;const max=Math.max(0,c.buffer.duration*1000),other=edge==='in'?(c.fadeOutMs||0):(c.fadeInMs||0),value=Math.max(0,Math.min(max-other,Math.round(milliseconds)));patchClip(trackId,clipId,x=>({...x,[edge==='in'?'fadeInMs':'fadeOutMs']:value}));};
  const fadeClip=(trackId:string,clipId:string,fadeIn:number,fadeOut:number)=>{const c=findClip(trackId,clipId);if(!c)return;if(fadeIn<=0&&fadeOut<=0){notify('Set a fade length first');return}try{const b=fadeBuffer(engine.ctx,c.buffer,fadeIn,fadeOut);patchClip(trackId,clipId,x=>({...x,buffer:b}));notify('Fade applied to clip')}catch{notify('Could not apply the fade')}};
  const denoiseClip=async(trackId:string,clipId:string,strength=.65)=>{const c=findClip(trackId,clipId);if(!c)return;notify('Reducing background noise…');try{const b=await denoiseBuffer(engine.ctx,c.buffer,Math.max(.05,Math.min(1,strength)));patchClip(trackId,clipId,x=>x.buffer===c.buffer?{...x,buffer:b}:x);markPro(trackId,'Denoise Voice');notify('Noise reduced on this clip')}catch{notify('Could not denoise this clip on this device')}};
  /** De-esser on one clip: tames harsh S and T sounds. The slider sets how much; the mode picks where it listens. */
@@ -1236,6 +1232,6 @@ useEffect(()=>{
  return{beatBusy,legalDoc,showLegal,closeLegal,deleteLocalData,deleteAccountAndData,renderProgress,cancelRender,engine,savingTake,user,authReady,authBusy,isPro,billing,signInGoogle,signOutGoogle,previewUrl,previewBlob,previewBuffer,haptics,toggleHaptics,exportBitDepth,setExportBitDepth,exportSampleRate,setExportSampleRate,exportFormat,setExportFormat,exportKbps,setExportKbps,exportBusy,previewBusy,masteringProfile,masteringProfiles:MASTERING_PROFILES,selectMasteringProfile,m4aOk,stemBusy,exportStems,premiumUsage,previewMix,exportMix,saveMix,shareMix,saveCurrentProject,polishTrack,undoPolish,polishBusy,canShareFiles,discardPreview,projects,project,screen,setScreen,menu,setMenu,selected,setSelected,armedTrackId,setArmedTrackId,recording,playing,preparingCount,monitorOn,modal,setModal,toast,query,setQuery,effectTab,setEffectTab,
   showEffects,setShowEffects,previewTrackId,showChoir,setShowChoir,harmonyCount,setHarmonyCount,harmonyMode,setHarmonyMode,harmonyBusy,showSearch,setShowSearch,showTuneSettings,setShowTuneSettings,musicalKey,musicalScale,setMusicalKey,setMusicalScale,loaded,fileRef,currentTrack,notify,run,autoKeyClip,paywall,setPaywall,
   saveFromStudio,newProject,openProject,goLibrary,renameProject,deleteProject,projectActions,saveTrackSettings,saveAllSettings,restoreTrackSettings,deleteSavedSettings,resetTrackSettings,resetAllTracks,
-  toggleRecord,autoClean,autoCleanOn,setAutoCleanOn,addVoiceTrack,bakeTrack,addLayer,armTrack,togglePlay,playFromStart,autoBalance,toggleMonitor,ensureVoiceTrack,liveDb,setLiveDb,beginMixGesture,setTrackVolume,autoMixLevels,undo,redo,importFile,pickBeat,beatRef,exportProject,importProject,onFilePicked,setFx,updateTrack,updateProject,removeTrack,trackActions,previewTrack,mergeSelection,toggleMergeSelection,mergeSelectedTracks,trackClipboard,clipClipboard,copyClip,pasteClip,deleteClip,mergeClips,shiftClip,fadeClip,denoiseClip,deEssClip,pasteTrack,moveTrack,reorderTrack,applyPreset,addFxPreset,removeFxPreset,addEffect,removeEffects,setSubFx,addSubFx,removeSubFx,calibrateTiming,autoPolish,applyAudioEdit,splitTrack,moveClip,trimTrack,cropProjectRange,makeChoir,autoTune,searchItems};
+  toggleRecord,autoClean,autoCleanOn,setAutoCleanOn,addVoiceTrack,bakeTrack,addLayer,armTrack,togglePlay,playFromStart,autoBalance,toggleMonitor,ensureVoiceTrack,liveDb,setLiveDb,beginMixGesture,setTrackVolume,autoMixLevels,undo,redo,importFile,pickBeat,beatRef,exportProject,importProject,onFilePicked,setFx,updateTrack,updateProject,removeTrack,trackActions,previewTrack,mergeSelection,toggleMergeSelection,mergeSelectedTracks,trackClipboard,clipClipboard,copyClip,pasteClip,deleteClip,mergeClips,shiftClip,fadeClip,setClipFade,denoiseClip,deEssClip,pasteTrack,moveTrack,reorderTrack,applyPreset,addFxPreset,removeFxPreset,addEffect,removeEffects,setSubFx,addSubFx,removeSubFx,calibrateTiming,autoPolish,applyAudioEdit,splitTrack,moveClip,trimTrack,cropProjectRange,makeChoir,autoTune,searchItems};
 }
 export type Studio=ReturnType<typeof useStudio>;
