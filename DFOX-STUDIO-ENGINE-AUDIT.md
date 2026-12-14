@@ -47,3 +47,27 @@ Capture: `getUserMedia (raw constraints) -> 28 Hz input high-pass pair -> 17 kHz
 - Follow `native/README-ANDROID-INSTALL.md` to install the optional Oboe native plugin (NDK, CMake, prefab, Oboe dependency and plugin registration) if using native low-latency audio.
 - Then run `npm run build`, `npx cap sync android`, and build/run on physical devices. Verify microphone route changes, Bluetooth/headset routing, screen lock, background/foreground, phone-call interruptions, 44.1/48 kHz devices and long multi-track playback.
 - `public/audio-recorder.worklet.js` is loaded from the app origin at `/audio-recorder.worklet.js`; Vite copies it from `public/`, and the service worker's network-first unhashed-JS rule keeps it refreshable. Confirm it resolves on the actual `capacitor://localhost` or `http://localhost` WebView origin.
+
+## Follow-up: clip fades and effect distinctness audit (2026-12-14)
+
+### Clip fade control
+
+- Added one dual-ended fade control at the top of every timeline clip. The front handle controls fade-in; the back handle controls fade-out. Both handles can be dragged independently with pointer capture, including touch input, and have keyboard arrow-key adjustment (50 ms per press).
+- The two visible curves show the fade envelopes. Fade lengths are non-destructive clip metadata (`fadeInMs` / `fadeOutMs`), clamped so the two fades cannot overlap beyond the clip duration.
+- The envelope is scheduled in source time and scaled by playback rate. It is applied before the track insert chain so the reverb/delay tails can ring naturally. The same scheduler is used by browser playback, native-stem preparation and offline mix/stem rendering.
+- Fade metadata survives local project storage, editable archive export/import, clip duplication/copy, and track merge. Clip merge renders each source clip with its own fade before combining it.
+- Added deterministic tests for fade-in, fade-out, seek-in-progress, playback-rate scaling and zero-fade bypass.
+
+### Effect audit findings and corrections
+
+- Audited all 35 registered effect keys and 101 effect/preset graph combinations in `tests/test-new-effects.cjs`. The graph checks verify that each enabled effect has an input-to-output path; dedicated checks cover effect-specific modulation sources, telephone EQ bands, compressor dynamics, de-essing, saturation, reverb, denoise and crackle/hiss sources.
+- Corrected a real preset-key collision: the `voiceBehind` preset and the EQ preset both used the label `Behind you`, but `PRESET_AMOUNT` is keyed globally by preset name. The voice effect is now uniquely named `Distant voice`; existing saved `Behind you` voice settings are migrated automatically.
+- Corrected Telephone FX-card strength scaling. Its band-width amount now tracks the strength slider linearly rather than receiving the generic EQ boost multiplier.
+- Updated stale test expectations to match the implemented denoise range and compressor specifications, and made the effect graph test explicitly exercise the full-quality render graph rather than the intentional low-tier live-preview bypass.
+- Distinct signal mechanisms confirmed in source: ring modulators use different carrier ranges; flanger uses modulated delay with regeneration; phaser uses cascaded all-pass stages; tremolo modulates amplitude; sweeps modulate low-pass/band-pass cutoff; bitcrusher quantises amplitude; vinyl adds crackle; tape adds wow/flutter and hiss; chorus/doubler creates modulated delayed voice copies; spring and room reverb use different impulse responses. Graph tests establish wiring, not a substitute for controlled listening tests on real speakers/headphones.
+
+### Interaction QA status
+
+- The clip fade handles use pointer events, pointer capture, `touch-action:none`, minimum 22 px mobile handle width, and keyboard support. Existing clip move/trim/selection gestures were left intact.
+- Static TS/TSX transpilation passed for the edited audio, studio state and Studio screen files. `npm run test:fades` passed (7 assertions). `npm run test:effects` passed, including all 101 graph/preset combinations.
+- Full app-wide click/touch sensitivity verification is **not certified**: this archive has no installed dependencies or lockfile, so a production build/browser automation run could not be completed here; physical Android devices and real touch hardware were not available. A device pass is still required for rapid taps, long-press, drag-vs-scroll arbitration, edge auto-scroll, multi-touch pinch zoom, clip handles near screen edges, and all buttons across Library/Studio/FX/Account/Settings.
