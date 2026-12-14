@@ -17,14 +17,17 @@ export type MasterEq = {
 };
 export const DEFAULT_MASTER_EQ: MasterEq = { lowDb: 0, midDb: 0, highDb: 0, lowHz: 110, midHz: 2500, highHz: 9000, low2Db: 0, high2Db: 0, low2Hz: 280, high2Hz: 11000, softClipDrive: 1, glueAmount: .18 };
 
-export type MasteringProfileId = 'Original' | 'Studio Master' | 'Bass Shake' | 'Warm Analog' | 'Radio Crisp';
-export type MasteringProfile = { id: MasteringProfileId; description: string; targetLufs: number; ceilingDbTP: number; eq: MasterEq };
+export type MasteringProfileId = 'Original' | 'Studio Master' | 'Bass Shake' | 'Warm Analog' | 'Radio Crisp' | 'Pro Commercial' | 'Pro Streaming';
+/** `pro` profiles can be auditioned free; exporting or sharing them needs Pro (same rule as other Pro processing). */
+export type MasteringProfile = { id: MasteringProfileId; description: string; targetLufs: number; ceilingDbTP: number; eq: MasterEq; pro?: boolean };
 export const MASTERING_PROFILES: MasteringProfile[] = [
   { id: 'Original', description: 'Transparent glue and a natural dynamic range', targetLufs: -14, ceilingDbTP: -1, eq: { ...DEFAULT_MASTER_EQ } },
-  { id: 'Studio Master', description: 'Balanced commercial polish with open air', targetLufs: -10.5, ceilingDbTP: -.8, eq: { lowDb: 1.5, lowHz: 65, low2Db: -1, low2Hz: 300, midDb: 0, midHz: 2500, highDb: 1.5, highHz: 10000, softClipDrive: 1.1, glueAmount: .42 } },
-  { id: 'Bass Shake', description: 'Heavy low-end impact with controlled low mids', targetLufs: -9.5, ceilingDbTP: -.8, eq: { lowDb: 3.5, lowHz: 58, low2Db: -1.5, low2Hz: 280, midDb: 1.5, midHz: 110, highDb: 1.5, highHz: 11000, softClipDrive: 1.55, glueAmount: .58 } },
-  { id: 'Warm Analog', description: 'Rounded bass and warm forward tone', targetLufs: -11, ceilingDbTP: -.8, eq: { lowDb: 2, lowHz: 95, low2Db: 0, low2Hz: 300, midDb: 1.2, midHz: 3500, highDb: -.5, highHz: 14000, softClipDrive: 1.3, glueAmount: .46 } },
-  { id: 'Radio Crisp', description: 'Forward presence and bright top end', targetLufs: -10, ceilingDbTP: -.8, eq: { lowDb: 1, lowHz: 75, low2Db: 0, low2Hz: 300, midDb: 2.5, midHz: 3500, highDb: 3, highHz: 11000, softClipDrive: 1.1, glueAmount: .42 } },
+  { id: 'Studio Master', description: 'Full bass, clean low mids, clear presence and open air', targetLufs: -10.5, ceilingDbTP: -.8, eq: { lowDb: 5, lowHz: 70, low2Db: -4, low2Hz: 300, midDb: 4, midHz: 3500, highDb: 3.5, highHz: 10000, high2Db: 2, high2Hz: 11000, softClipDrive: 1.25, glueAmount: .5 } },
+  { id: 'Bass Shake', description: 'Heavy low-end impact, punchy body and a clean low mid', targetLufs: -9.5, ceilingDbTP: -.8, eq: { lowDb: 7, lowHz: 60, low2Db: -4, low2Hz: 280, midDb: 4.5, midHz: 100, highDb: 2.5, highHz: 11000, high2Db: 2.5, high2Hz: 4000, softClipDrive: 1.55, glueAmount: .58 } },
+  { id: 'Warm Analog', description: 'Rounded, full bass with a clean low mid and warm forward tone', targetLufs: -11, ceilingDbTP: -.8, eq: { lowDb: 4, lowHz: 95, low2Db: -3, low2Hz: 300, midDb: 3, midHz: 3500, highDb: -.5, highHz: 14000, softClipDrive: 1.3, glueAmount: .46 } },
+  { id: 'Pro Commercial', pro: true, description: 'Loud, full commercial master: deep bass, clean low mids, forward presence and sparkle', targetLufs: -9.5, ceilingDbTP: -1, eq: { lowDb: 6, lowHz: 65, low2Db: -3.5, low2Hz: 300, midDb: 4, midHz: 3000, highDb: 3, highHz: 10000, high2Db: 2, high2Hz: 11500, softClipDrive: 1.4, glueAmount: .55 } },
+  { id: 'Pro Streaming', pro: true, description: 'Streaming-level master (-14 LUFS): full bass, clear mids and air with headroom to spare', targetLufs: -14, ceilingDbTP: -1, eq: { lowDb: 3, lowHz: 80, low2Db: -2.5, low2Hz: 300, midDb: 2, midHz: 3500, highDb: 2, highHz: 10000, high2Db: 1, high2Hz: 12000, softClipDrive: 1.1, glueAmount: .4 } },
+  { id: 'Radio Crisp', description: 'Strong presence, bright top end and a clean, focused low end', targetLufs: -10, ceilingDbTP: -.8, eq: { lowDb: 2, lowHz: 75, low2Db: -3.5, low2Hz: 300, midDb: 5.5, midHz: 3500, highDb: 4.5, highHz: 11000, high2Db: 2.5, high2Hz: 12000, softClipDrive: 1.2, glueAmount: .42 } },
 ];
 
 export type LimiterConfig = { ceilingDb: number; releaseMs: number; lookaheadMs: number };

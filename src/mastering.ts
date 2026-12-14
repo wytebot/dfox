@@ -43,6 +43,22 @@ function filter(input: Float32Array | Float64Array, coefficients: Biquad): Float
   return output;
 }
 
+/** Two biquads in series (`second` fed by `first`) in one pass. Same arithmetic in the same order as
+ *  filter(filter(x, first), second), but without the full-length intermediate array. */
+function filterCascade(input: Float32Array | Float64Array, first: Biquad, second: Biquad): Float64Array {
+  const output = new Float64Array(input.length);
+  let ax1 = 0, ax2 = 0, ay1 = 0, ay2 = 0; // first stage state
+  let bx1 = 0, bx2 = 0, by1 = 0, by2 = 0; // second stage state
+  for (let i = 0; i < input.length; i++) {
+    const x = input[i];
+    const u = first.b0 * x + first.b1 * ax1 + first.b2 * ax2 - first.a1 * ay1 - first.a2 * ay2;
+    ax2 = ax1; ax1 = x; ay2 = ay1; ay1 = u;
+    const y = second.b0 * u + second.b1 * bx1 + second.b2 * bx2 - second.a1 * by1 - second.a2 * by2;
+    output[i] = y; bx2 = bx1; bx1 = u; by2 = by1; by1 = y;
+  }
+  return output;
+}
+
 /** Estimate 4x true peak using cubic interpolation between adjacent samples. */
 function estimateTruePeak(channels: readonly Float32Array[]): number {
   let peak = 0;
@@ -74,7 +90,7 @@ export function measureLoudness(channels: readonly Float32Array[], sampleRate: n
   }
   const shelf = highShelf(sampleRate, 1681.974, 4.0);
   const hp = highPass(sampleRate, 38.135, 0.5003);
-  const weighted = channels.map(channel => filter(filter(channel, shelf), hp));
+  const weighted = channels.map(channel => filterCascade(channel, shelf, hp));
   const block = Math.max(1, Math.round(sampleRate * 0.4));
   const hop = Math.max(1, Math.round(sampleRate * 0.1));
   const energies: number[] = [];
