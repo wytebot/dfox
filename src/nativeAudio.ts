@@ -44,7 +44,7 @@ export function nativeEngineStatus(m?:NativeMixer|null):NativeEngineStatus{
 const toBase64=(buf:ArrayBuffer)=>new Promise<string>((res,rej)=>{const r=new FileReader();r.onload=()=>res(String(r.result).split(',')[1]||'');r.onerror=()=>rej(r.error);r.readAsDataURL(new Blob([buf]))});
 const mixTrim=(n:number)=>1/Math.sqrt(Math.max(1,(n+1)/2));
 /** Bump whenever the offline renderer (effects, plugins, edge fades) changes: old on-disk stems then stop matching. */
-const STEM_VERSION='1';
+const STEM_VERSION='2';
 const hex8=(n:number)=>(n>>>0).toString(16).padStart(8,'0');
 /** Synchronous 128-bit FNV-1a style hash (four lanes, distinct bases and primes) -> 32 hex chars. */
 function fnv128(str:string){

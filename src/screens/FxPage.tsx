@@ -36,11 +36,11 @@ const GROUPS:{label:string;cards:FxCard[]}[]=[
  ]},
  {label:'Punch & Bass',cards:[
    {id:'bass',name:'Bass',desc:'Low-end weight only',kind:'effect',strength:100,levels:{bass:70},presets:{bass:'Massive deep'}},
-   {id:'punch',name:'Punch',desc:'Punchy attack with full chest body',kind:'effect',strength:100,levels:{transient:65,bass:60,saturation:35},presets:{transient:'Punchy attack',bass:'Bass lift',saturation:'Warm tape'}},
+   {id:'punch',name:'Punch',desc:'Punchy attack with full chest body',kind:'effect',strength:100,levels:{transient:92,bass:88,saturation:58},presets:{transient:'Punchy attack',bass:'Bass lift',saturation:'Warm tape'}},
    {id:'bass',name:'Sub Bass',pro:true,desc:'Deep low end, extra weight',kind:'effect',strength:100,levels:{bass:80},presets:{bass:'Deep bass'}},
    {id:'bass',name:'Warm Bass',pro:true,desc:'Soft, rounded low end',kind:'effect',strength:100,levels:{bass:55},presets:{bass:'Warmth'}},
-   {id:'punch',name:'Tight Punch',pro:true,desc:'Short, snappy hit with warm body',kind:'effect',strength:100,levels:{transient:60,bass:45,saturation:30},presets:{transient:'Tight decay',bass:'Warmth',saturation:'Warm tape'}},
-   {id:'punch',name:'Soft Punch',pro:true,desc:'Smoother, rounder attack with full body',kind:'effect',strength:100,levels:{transient:50,bass:50,saturation:30},presets:{transient:'Soft attack',bass:'Warmth',saturation:'Warm tape'}},
+   {id:'punch',name:'Tight Punch',pro:true,desc:'Short, snappy hit with warm body',kind:'effect',strength:100,levels:{transient:82,bass:72,saturation:48},presets:{transient:'Tight decay',bass:'Warmth',saturation:'Warm tape'}},
+   {id:'punch',name:'Soft Punch',pro:true,desc:'Smoother, rounder attack with full body',kind:'effect',strength:100,levels:{transient:68,bass:78,saturation:52},presets:{transient:'Soft attack',bass:'Warmth',saturation:'Warm tape'}},
  ]},
  {label:'Reverb',cards:[
    {id:'reverb',name:'Small club',desc:'Tight room, close and clear',kind:'effect',strength:100,mix:22,levels:{reverb:45},presets:{reverb:'Small club'}},
@@ -71,15 +71,6 @@ const GROUPS:{label:string;cards:FxCard[]}[]=[
    {id:'pan',name:'Hard Right',pro:true,desc:'Voice fully in the right ear',kind:'pan',strength:100,pos:100,auto:false},
    {id:'pan',name:'Slow Sweep',pro:true,desc:'Slow automatic left–right movement',kind:'pan',strength:100,pos:0,auto:true,speed:2},
    {id:'pan',name:'Fast Flutter',pro:true,desc:'Quick automatic left–right movement',kind:'pan',strength:100,pos:0,auto:true,speed:8},
- ]},
- {label:'Vocal Doubler',cards:[
-   {id:'chorus',name:'Original + Original',desc:'Natural double: a second, slightly time-shifted and detuned copy thickens the lead. Both stay on this track.',kind:'effect',strength:100,mix:48,levels:{chorus:38},presets:{chorus:'Doubler: Natural'}},
-   {id:'chorus',name:'Original + Telephone',desc:'A second narrow-band telephone-style vocal sits behind the clean original.',kind:'effect',strength:100,mix:52,levels:{chorus:52},presets:{chorus:'Doubler: Telephone'}},
-   {id:'chorus',name:'Original + Super High',desc:'A bright, higher, lightly detuned second voice layered under the original.',kind:'effect',strength:100,mix:48,levels:{chorus:58},presets:{chorus:'Doubler: Super High'}},
-   {id:'chorus',name:'Original + Baby Voice',pro:true,desc:'A playful, higher and brighter second vocal layer.',kind:'effect',strength:100,mix:48,levels:{chorus:60},presets:{chorus:'Doubler: Baby Voice'}},
-   {id:'chorus',name:'Original + Deep Voice',pro:true,desc:'A darker, lower-sounding second vocal layer.',kind:'effect',strength:100,mix:48,levels:{chorus:58},presets:{chorus:'Doubler: Deep Voice'}},
-   {id:'chorus',name:'Original + Distant Voice',pro:true,desc:'A softened, distant second singer behind the dry lead.',kind:'effect',strength:100,mix:55,levels:{chorus:54},presets:{chorus:'Doubler: Distant Voice'}},
-   {id:'chorus',name:'Original + Wide Chorus',pro:true,desc:'A stereo-spread, gently detuned second vocal for a wider doubled sound.',kind:'effect',strength:100,mix:58,levels:{chorus:64},presets:{chorus:'Doubler: Wide Chorus'}},
  ]},
  {label:'Telephone',cards:TELEPHONE_CARDS},
  {label:'Dynamics & Tone',cards:[
@@ -160,14 +151,7 @@ export function FxPage({s}:{s:Studio}){
   {GROUPS.map(g=><section key={g.label} className="vocal-pack-category">
    <b>{g.label}</b>
    <div>{g.cards.map(c=><button type="button" key={c.name} className="vocal-chip" title={c.desc} onClick={()=>apply(c)}>{c.name}{c.pro&&!s.isPro&&<Crown size={11} className="chip-pro" aria-label="Pro effect: export requires Pro"/>}</button>)}</div>
-   {g.label==='Vocal Doubler'&&s.currentTrack?.fxCards?.filter(c=>g.cards.some(option=>option.name===c.name)).map(card=><div className="card" key={`doubler-strength-${card.name}`}>
-    <Control label={`${card.name} strength`} value={card.strength} min={0} max={100} format={v=>v===0?'Off':`${v}%`} onChange={v=>{
-     const t=s.currentTrack;if(!t)return;
-     const r=cardChange(t,{...card,strength:v});
-     s.updateTrack(t.id,x=>({...x,...r.over}));
-    }}/>
-    <p className="hint">Adjusts the second voice only. Your original vocal stays at its original level.</p>
-   </div>)}
+
   </section>)}
   {open&&openCard&&<PanPopup s={s} track={open} card={openCard} onClose={()=>setPanTrack(null)}/>}
  </main>;
