@@ -23,6 +23,8 @@ const ctx={sampleRate:48000,
  createDynamicsCompressor:()=>mk('comp',{threshold:-24,knee:30,ratio:12,attack:.003,release:.25}),
  createChannelSplitter:()=>mk('split'),createChannelMerger:()=>mk('merge'),
  createBuffer:(c,l,sr)=>{const ch=Array.from({length:c},()=>new Float32Array(l));return{numberOfChannels:c,length:l,sampleRate:sr,duration:l/sr,getChannelData:i=>ch[i]}}};
+// Test the full-quality render graph, not the intentional low-tier live-preview bypass.
+global.OfflineAudioContext=class OfflineAudioContext {};Object.setPrototypeOf(ctx,global.OfflineAudioContext.prototype);
 // make .connect(AudioParam) legal: record on param
 const origConnect=N.prototype.connect;N.prototype.connect=function(t){if(t instanceof P){t.inputs.push(this);return t}return origConnect.call(this,t)};
 // reachability
@@ -124,15 +126,16 @@ ok(voiceSemitones('Super high',NaN)===5,'voiceSemitones: NaN amount is safe');
  ok(!('voice' in m)&&!('ringmod' in m)&&!('filtersweep' in m),'migrate: old keys removed');
  ok(m.voiceBaby.enabled&&m.voiceBaby.amount===70&&m.voiceBaby.preset==='Baby voice','migrate: Baby voice kept with its amount');
  ok(m.ringBell.enabled&&m.ringBell.amount===40&&m.sweepTide&&!m.sweepTide.enabled,'migrate: ring mod and sweep go to their own effects');
+ const legacyBehind=migrateEffects({voiceBehind:{enabled:true,amount:60,mix:100,preset:'Behind you'}});ok(legacyBehind.voiceBehind.preset==='Distant voice','migrate: old Behind you voice effect gets the unique preset label');
  ok(m.reverb.enabled&&m.reverb.amount===30,'migrate: other effects untouched');
  ok(Object.keys(migrateEffects(undefined)).length===0&&Object.keys(migrateEffects({voice:null})).length===0,'migrate: empty or bad input is safe');}
 // ---- legacy clip effects (saved before these effects existed) must not crash the graph ----
 {const legacy=defaultEffects();for(const k of NEW)delete legacy[k];let threw=null;try{connectTrackEffects(ctx,ctx.createGain(),legacy,0,[])}catch(e){threw=e}ok(!threw,'legacy effects object without the new keys builds fine'+(threw?': '+threw.message:''))}
-// ---- auto denoise: skip clean takes, 0.22-0.42 otherwise; softer 2048/512 spectral gate keeps the voice ----
+// ---- auto denoise: skip clean takes, 0.28-0.58 otherwise; softer 2048/512 spectral gate keeps the voice ----
 {ok(autoDenoiseStrength(-60)===null&&autoDenoiseStrength(-52.1)===null,'denoise: clean takes (< -52 dB) skip denoise completely');
  const sv=[-52,-45,-40,-30,-10].map(autoDenoiseStrength);
- ok(sv.every(v=>v>=.22-1e-9&&v<=.42+1e-9)&&sv[0]<=sv[2]&&sv[2]<=sv[4],'denoise: noisy takes get strength in 0.22-0.42, rising with noise');
- ok(autoDenoiseStrength(NaN)>=.22&&autoDenoiseStrength(NaN)<=.42,'denoise: unknown noise floor falls back inside the safe range');}
+ ok(sv.every(v=>v>=.28-1e-9&&v<=.58+1e-9)&&sv[0]<=sv[2]&&sv[2]<=sv[4],'denoise: noisy takes get strength in 0.28-0.58, rising with noise');
+ ok(autoDenoiseStrength(NaN)>=.28&&autoDenoiseStrength(NaN)<=.58,'denoise: unknown noise floor falls back inside the safe range');}
 const tail=(async()=>{
  const sr=48000,len=sr*2,b=ctx.createBuffer(1,len,sr),x=b.getChannelData(0);let sd=7;const r=()=>((sd=(sd*16807)%2147483647)/2147483647)*2-1;
  for(let i=0;i<len;i++){const on=i>sr*.5&&i<sr*1.5;x[i]=.01*r()+(on?.2*Math.sin(2*Math.PI*220*i/sr)+.08*Math.sin(2*Math.PI*660*i/sr):0)}
@@ -147,10 +150,10 @@ const tail=(async()=>{
 {const nodesFrom=(from,seen=new Set())=>{if(seen.has(from))return seen;seen.add(from);from.outs.forEach(o=>o instanceof N&&nodesFrom(o,seen));return seen};
  const only=(k,over)=>{const fx=defaultEffects();for(const e of Object.keys(fx))fx[e].enabled=false;fx[k]={...fx[k],enabled:true,...over};const src=ctx.createGain();connectTrackEffects(ctx,src,fx,0,[]);return [...nodesFrom(src)]};
  // compressor presets: shallow thresholds, spec'd ratio/attack/release
- const SPEC={'Pop':[-20,2.8,.014,.14],'Gentle':[-20,2.8,.014,.14],'Vocal':[-22,3.8,.010,.11],'Moderate':[-22,3.8,.010,.11],'Rap':[-25,5,.007,.085],'Parallel Compression':[-30,8,.004,.12],'Blasted':[-28,8.5,.003,.075]};
+ const SPEC={'Pop':[-18,2.5,.018,.16],'Gentle':[-18,2.5,.018,.16],'Vocal':[-20,3.5,.012,.11],'Moderate':[-20,3.5,.012,.11],'Rap':[-22,4.5,.018,.08],'Parallel Compression':[-30,8,.004,.12],'Blasted':[-24,6,.008,.075]};
  for(const [pr,[thr,ratio,att,rel]] of Object.entries(SPEC)){
   const c=only('compressor',{preset:pr,amount:50}).find(n=>n.kind==='comp');
-  ok(c&&Math.abs(c.threshold.value-thr)<1e-6&&Math.abs(c.attack.value-att)<1e-9&&Math.abs(c.release.value-rel)<1e-9&&Math.abs(c.ratio.value-ratio*(.65+50/70))<1e-6,`compressor ${pr}: thr ${thr} dB, att ${att*1000} ms, rel ${rel*1000} ms`);
+  ok(c&&Math.abs(c.threshold.value-thr)<1e-6&&Math.abs(c.attack.value-att)<1e-9&&Math.abs(c.release.value-rel)<1e-9&&Math.abs(c.ratio.value-ratio)<1e-6,`compressor ${pr}: thr ${thr} dB, att ${att*1000} ms, rel ${rel*1000} ms`);
   const deep=only('compressor',{preset:pr,amount:100}).find(n=>n.kind==='comp');
   ok(deep.threshold.value>=-40,`compressor ${pr} at amount 100 never clamps below -40 dB (${deep.threshold.value.toFixed(1)})`);
  }
