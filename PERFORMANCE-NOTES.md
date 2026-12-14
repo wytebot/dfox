@@ -16,15 +16,10 @@
 4. The live load budget under-counted Spring reverb (it owns a convolver like reverb, weight 5, not 2).
    Fixed.
 
-## Still open (needs device testing or native work)
-- Move stem transfer off the bridge: write each stem to the app cache as a file (Capacitor
-  Filesystem) and have the native side read it directly. This removes the base64 cost entirely and is
-  the largest remaining win. It needs a change on the native side (/native), which is not in this project.
-- Shared reverb: on many layers, each track with reverb still runs its own convolver. Routing per-track
-  reverb through the existing send bus would cut convolution cost roughly to one per session.
-- Profile on a physical device with chrome://inspect (Performance tab during playback and during an
-  edit) before and after these changes. Compare frame times and the `prepare()` duration.
-
+## Status of the original open items (checked 2026-12-14)
+- Stem transfer off the bridge: DONE. `nativeAudio.ts` sends raw Float32 PCM to a loopback upload server in `DfoxAudioPlugin.kt` (token-protected, 127.0.0.1 only). Stems are cached on disk (`loadCachedStem`), so a restart skips re-rendering. Base64 over the bridge is only the fallback when the socket is unavailable or a stem exceeds 48M samples.
+- Shared reverb: DONE for live playback. One convolver per room setting (`shared-live-reverb`) and one shared spring tank feed every track through wet taps. Offline export keeps a per-track convolver on purpose, so the render stays exact.
+- Profiling on a physical device with chrome://inspect (Performance tab during playback and during an edit) before and after these changes is still needed.
 
 ## Adaptive audio buffering (2026-12-08)
 
@@ -85,3 +80,64 @@
 - Nothing runs automatically by default. **Auto Clean** (Mixer card and FX page) is an on-demand button for the selected vocal (all vocals when none is selected): repair (declip, rumble, body, harshness) -> steady voice (no shaky pitch or level) -> loud (voiced level + limiter) -> Auto Tune 75% -> compressor, bass, punch, EQ and limiter. One Undo step. Re-running skips the repair/level steps.
 - The **Auto Clean on live monitor and new recordings** switch (off by default, remembered) makes Monitor use a light chain (tune, compressor, bass, limiter; no reverb, transient or EQ) and cleans each new take in the background after it lands.
 - **Auto Mix** (levels across tracks) stays as its own button.
+
+## Export / mastering measurement pass
+- `measureLoudness` (src/mastering.ts) runs the K-weighting filter as two biquads in series. Both stages are now fused into one pass (`filterCascade`), so there is no full-length intermediate array per stage. The arithmetic and order are unchanged: integrated LUFS, true peak, sample peak and gated block count are bit-identical to before (checked with `===`). Measured about 25-40% faster on a 3-minute stereo buffer.
+- Measured and rejected: a prefix-sum for block energies (slower, large Float64 allocation) and a true-peak skip (rarely fires on dense audio, adds branches).
+- Limiter passes: `masterToTarget` averaged 1.10 passes over 60 test cases (max 2), so the loop is already short. One limiter pass is about 1.1 s and one loudness measurement about 0.65 s for a 3-minute stereo mix. Reusing the offline context per pass was not pursued: each pass needs a fresh context, and setup is small next to the render. A secant step was measured as unnecessary for the same reason.
+- Not run on a device here. Run `npm run build:strict` and time an export of a long session before and after.
+
+## Mastering profiles: stronger bass, clarity and cleanup (2026-12-14)
+- Before this change the profiles barely moved the sound: about 0.3 to 1 dB of tonal change against Original, because the bass shelves and presence bands were set timidly.
+- Studio Master, Bass Shake, Warm Analog and Radio Crisp now use a full low shelf (4 to 7 dB), a 280-300 Hz mud cut (-3 to -4 dB) for cleanup, a 3.5 kHz presence band (3 to 5.5 dB) and stronger top-end air. Bass Shake's second upper band sits at 4 kHz, so it keeps some presence despite its bass weight. Original is unchanged.
+- Loudness targets and true-peak ceilings are unchanged. Checked with a test mix through the same EQ, clipper and limiter path: limiter depth stays under 2.6 dB, true peak stays at or below ceiling, and no profile needs the makeup-gain cap.
+- Not checked here: glue compression (only Studio Master's glue amount changed, 0.42 to 0.50) and the perceived result. Listen on speakers and headphones, and on a phone, before shipping.
+
+## Pro mastering profiles and Save finished (2026-12-14)
+- Two new profiles, both marked `pro`: **Pro Commercial** (-9.5 LUFS, deep bass, clean low mids, forward presence and sparkle) and **Pro Streaming** (-14 LUFS, full bass, clear mids and air, with headroom). Both are simulated: true peak stays under -1 dBTP; Pro Commercial's limiter depth is about 3.6 dB, which is the cost of its loudness target.
+- Pro profiles follow the existing Pro model: auditioning is free, while export, share and stems need Pro, and the review screen lists the profile under "Pro processing used".
+- The review screen has two actions. **Download** writes the exported file to the device. **Save** files the same export under Finished in the library, with no download. Both run one export path and use the same Pro gate as Export stems (ZIP): a project with Pro features saves or downloads only on a paid plan. "Save project" and the extra "Save finished" button were removed from the review screen; the Studio top bar Save for unfinished projects is unchanged.
+- Not run on a device. Check that Download saves to the device without adding the song to Finished, that Save adds it to Finished without downloading, and that a non-Pro account gets the paywall for both when the project has Pro features or a Pro profile.
+
+## Stability pass (2026-12-14)
+- **Error boundary** (`src/components/ErrorBoundary.tsx`) wraps the app. A render error shows a recovery card (Try again / Reload app) instead of a blank screen. A lazy screen chunk that no longer exists after a deploy reloads the page once, guarded so a broken build cannot loop.
+- **Update-reload guard** now waits for every long operation: recording, preview, export, stem export, polish, save, beat import and rendering. Before, an app update could reload during stem export or polish.
+- Found, not changed: the Android back button in the studio stops an active recording (`goLibrary`). Changing that needs a device test of take saving first.
+- Found, not changed: `src/legal/legal.json` still has `REPLACE_WITH_…` placeholders (developer name, support email, website, governing law). `npm run check:legal` fails on them, and the legal pages show them to users. Fill these before release.
+
+## Live effects carry into layers and takes (2026-12-14)
+- **Recording keeps the monitored effects.** A take now takes the effects of the layer being monitored, both when it lands in a new layer and when it replaces an armed layer that is not the one monitored. Before, a new layer got default effects, so anything picked during monitoring was lost. The take itself stays dry, as before; effects are applied on playback and export.
+- **Add layer keeps the effects.** The new layer starts with a deep copy of the monitored layer's effects, plugins, voice shift and FX cards, so the live sound does not jump when the new layer is selected. Changing the new layer does not change the layer it came from.
+- The effects dock already listed only the enabled effects of the selected layer and reset its open card on layer change; that was left as it was.
+- Verified: the carry helper is tested for copy independence and for beat and empty sources. Not run on a device: record a take while monitoring with Reverb and Echo on, then check the saved layer plays back with both, and check Add layer keeps them and each layer's dock shows only its own effects.
+
+## Monitoring follows the armed layer only (2026-12-14)
+- Only the armed layer is monitored. Selecting a different layer for editing no longer changes the monitored sound.
+- Monitor arms a layer if none is armed (a new layer when there are no voice layers), so the button always works.
+- Disarming a layer while monitoring stops monitoring and says so, instead of leaving the old chain running.
+- Takes land in the armed layer, or in a new layer with default effects when nothing is armed. The monitored-layer copy that was added last change was removed from the record path.
+- Add layer copies effects from the armed layer, or from the selected voice when nothing is armed, so effects you were editing are kept.
+- Known consequence: FX page edits apply to the selected layer. If that layer is not armed, the live monitor will not change until it is armed.
+- Not run on a device: arm a layer, monitor, change effects, select another layer (sound should not change), disarm (monitoring should stop).
+
+## Re-recording an armed layer replaces its take cleanly (2026-12-14)
+- Recording over an armed layer that already has a take replaces the take, and the layer drops what described the old audio: timeline automation (volume and pan lanes), Pro-tool marks and Auto Clean bookkeeping (`manualFx`). Layer settings stay: effects, presets, FX cards, volume, pan, mute, sends and input trim.
+- A tune re-bake still running on the old take is cancelled when a new take starts.
+- Fixed a race: the polish and tune re-bake write-backs were applied to the track by id after async work, so a take recorded meanwhile was overwritten with the old take processed. Both now write back only if the first clip is still the one they started from, the same guard Auto Clean already used.
+- Harmony voices are copies made at creation (no link to the source take), so re-recording does not affect them.
+- Not run on a device: record a take, add effects and automation, record over it, and check the new take plays clean with no old lanes; then start a tune change and record during the re-bake.
+
+## Stutter audit: live effects and auto actions (2026-12-14)
+**Fixed**
+- **Monitor rebuild per effect move.** Dragging an effect used to rebuild the whole live monitor chain (mic request, new analysers) on every move. The rebuild now waits 120 ms after the last move. Turning Monitor on, or switching to another armed layer, still applies at once.
+- **Native mix push per drag tick.** Volume and pan drags during native playback posted the full mix to the bridge on every move. Pushes are now coalesced to one per 40 ms, always with the latest state (checked with a burst test: 60 updates gave 12 pushes, the last one current).
+- **Auto Clean yields between steps.** Repair, clean, steady and level now let the UI paint between steps, so a long take no longer runs as one uninterrupted block.
+
+**Checked, already fine**
+- Spectral denoise already yields every 120 frames.
+- Auto Tune, pitch shift, steady voice and level run in the worker.
+- The live graph update only sets gain targets, with no rebuild.
+
+**Remaining, needs a device profile**
+- Polish (`proPolishBuffer`) runs synchronously on the UI thread for each clip. A long take can still freeze the UI for its duration. The fix is to move it to the audio worker, which needs the function's dependencies moved out of audio.ts.
+- Auto Clean starts automatically after every take when Auto Clean on new recordings is on. It can overlap with playback or the next recording. Profile on a low-end phone before deciding whether to defer it.
