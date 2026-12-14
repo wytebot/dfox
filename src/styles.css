@@ -1124,3 +1124,5 @@ button,[role="button"],a,input,select,textarea{touch-action:manipulation}
 .crop-mode-active{color:#58a6ff!important;background:rgba(88,166,255,.14)!important}
 .track-info{grid-template-columns:20px minmax(0,1fr) 24px 24px}
 @media(max-width:520px){.track-info{grid-template-columns:18px minmax(0,1fr) 22px 22px}.track-delete,.track-more{width:22px;height:22px}}
+
+.pro-tag{font-size:9px;letter-spacing:.06em;color:#f5c542;font-style:normal;margin-left:4px;vertical-align:middle}
