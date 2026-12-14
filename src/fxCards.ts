@@ -94,7 +94,7 @@ function cardChangeRaw(t:Track,card:FxCard):CardChange{
  let eff=t.effects;
  for(const k of keys)eff={...eff,[k]:{...eff[k],enabled:card.strength>0,mix:(card.mix??100)*intensity,// Non-linear wet level makes small slider movements immediately audible.
    // Reverb room-size presets retain their character; other effects scale their depth non-linearly.
-   amount:Math.min(100,(card.levels?.[k]??50)*(k==='reverb'?1:intensity)*(k==='bass'||k==='transient'||k==='eq'?1.42:1)),preset:card.presets?.[k]??eff[k].preset,
+   amount:Math.min(100,(card.levels?.[k]??50)*(k==='eq'&&card.presets?.eq==='Telephone'?slider:k==='reverb'?1:intensity)*(k==='bass'||k==='transient'||(k==='eq'&&card.presets?.eq!=='Telephone')?1.42:1)),preset:card.presets?.[k]??eff[k].preset,
    ...(k==='echo'&&card.timeMs!==undefined?{timeMs:card.timeMs,feedback:card.feedback??eff[k].feedback}:{})}};
  return {over:{effects:eff,fxBase:t.fxBase?{...t.fxBase,...Object.fromEntries(keys.map(k=>[k,eff[k]]))}:undefined,manualFx:manual(t,keys),fxCards:replaceCard(t.fxCards,card)}};
 }

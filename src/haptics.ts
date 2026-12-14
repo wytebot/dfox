@@ -6,12 +6,14 @@ import {Capacitor} from '@capacitor/core';
 import {Haptics,ImpactStyle,NotificationType} from '@capacitor/haptics';
 
 const KEY='dfox-haptics';
-let enabled=true;
-try{enabled=localStorage.getItem(KEY)!=='off'}catch{/* storage blocked: keep the default */}
+// Vibration is OFF by default. It only turns on if the user switches it on in Settings.
+// (Key renamed from the old 'off'-based check so earlier installs also start with it off.)
+let enabled=false;
+try{enabled=localStorage.getItem(KEY)==='on-v2'}catch{/* storage blocked: keep the default (off) */}
 const native=Capacitor.isNativePlatform();
 
 export const hapticsEnabled=()=>enabled;
-export function setHapticsEnabled(on:boolean){enabled=on;try{localStorage.setItem(KEY,on?'on':'off')}catch{/* ignore */}}
+export function setHapticsEnabled(on:boolean){enabled=on;try{localStorage.setItem(KEY,on?'on-v2':'off')}catch{/* ignore */}}
 
 function fire(plugin:()=>Promise<void>,webPattern:number|number[]){
  if(!enabled)return;

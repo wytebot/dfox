@@ -7,6 +7,7 @@ import {analyseVoice,summarizeTake,type TakeReport} from './voiceFeatures';
 import {meydaSource} from './meydaAdapter';
 import {estimateRoundTrip,loadRoundTrip,saveRoundTrip} from './latency';
 import {matchMic} from './micMatch';
+import {limitChannels,cleanVoiceChannels,repairVoiceChannels,detectKeyChannels} from './voiceDsp';
 import {perfTier,audioLatencyHint,nativePollMs} from './perf';
 import {MasterBus,DEFAULT_MASTER_EQ,DEFAULT_LIMITER,limitOffline,type MasterEq,type MasteringProfile} from './masterBus';
 import {masterToTarget,type MasterResult} from './masterRender';
@@ -21,7 +22,7 @@ export type EffectKey = 'pitch'|'compressor'|'eq'|'echo'|'reverb'|'bass'|'chorus
 export const VOICE_KEYS=['voiceHigh','voiceBaby','voiceBehind'] as const;
 export const RING_KEYS=['ringRobot','ringBell','ringTremor'] as const;
 export const SWEEP_KEYS=['sweepLow','sweepBand','sweepTide'] as const;
-export const VARIANT_PRESET:Record<typeof VOICE_KEYS[number]|typeof RING_KEYS[number]|typeof SWEEP_KEYS[number],string>={voiceHigh:'Super high',voiceBaby:'Baby voice',voiceBehind:'Behind you',ringRobot:'Robot voice',ringBell:'Metallic bell',ringTremor:'Slow tremor',sweepLow:'Low-pass sweep',sweepBand:'Band-pass sweep',sweepTide:'Slow tide'};
+export const VARIANT_PRESET:Record<typeof VOICE_KEYS[number]|typeof RING_KEYS[number]|typeof SWEEP_KEYS[number],string>={voiceHigh:'Super high',voiceBaby:'Baby voice',voiceBehind:'Distant voice',ringRobot:'Robot voice',ringBell:'Metallic bell',ringTremor:'Slow tremor',sweepLow:'Low-pass sweep',sweepBand:'Band-pass sweep',sweepTide:'Slow tide'};
 const LEGACY_SPLIT:Record<string,Record<string,EffectKey>>={voice:{'Super high':'voiceHigh','Baby voice':'voiceBaby','Behind you':'voiceBehind'},ringmod:{'Robot voice':'ringRobot','Metallic bell':'ringBell','Slow tremor':'ringTremor'},filtersweep:{'Low-pass sweep':'sweepLow','Band-pass sweep':'sweepBand','Slow tide':'sweepTide'}};
 /** Moves settings saved before the split (`voice`, `ringmod`, `filtersweep` with a preset) onto the matching separate effect. Safe on any input. */
 export function migrateEffects<T extends Record<string,any>|undefined|null>(raw:T):Partial<Record<EffectKey,EffectState>>{
@@ -31,6 +32,8 @@ export function migrateEffects<T extends Record<string,any>|undefined|null>(raw:
   const target=st&&typeof st==='object'?map[String(st.preset)]:undefined;
   if(target&&!out[target])out[target]={...st,preset:VARIANT_PRESET[target as keyof typeof VARIANT_PRESET]};
  }
+ // The former voice preset shared the EQ label 'Behind you'; keep existing projects audible after its unique rename.
+ if(out.voiceBehind?.preset==='Behind you')out.voiceBehind={...out.voiceBehind,preset:'Distant voice'};
  return out;
 }
 /** One band of the parametric EQ (eq effect, preset 'Parametric'). */
@@ -38,7 +41,7 @@ export type EqBand={type:'lowshelf'|'peaking'|'highshelf';freq:number;q:number;g
 export const DEFAULT_EQ_BANDS:EqBand[]=[{type:'lowshelf',freq:100,q:.7,gain:0},{type:'peaking',freq:400,q:1,gain:0},{type:'peaking',freq:3000,q:1,gain:0},{type:'highshelf',freq:10000,q:.7,gain:0}];
 /** `bands` drives the parametric EQ; `decayS`/`preDelayMs`/`damping` (0..100) override the reverb room preset (unset = preset). */
 export type EffectState = {enabled:boolean; amount:number; mix:number; preset:string; timeMs?:number; feedback?:number; strength?:number;retuneSpeedMs?:number;bands?:EqBand[];/** De-esser: explicit listening frequency (Hz), threshold (dB) and maximum gain reduction (dB at amount 50; the amount slider scales it). When freqHz is set the de-esser uses these instead of its preset. */freqHz?:number;thresholdDb?:number;reductionDb?:number;/** Auto-pan speed in cycles per second (set by the Panning card). */rateHz?:number;decayS?:number;preDelayMs?:number;damping?:number};
-export type AudioClip = {id:string;buffer:AudioBuffer;offsetMs:number;effects?:Record<EffectKey,EffectState>;volume?:number;pan?:number;pitchSemitones?:number;dry?:AudioBuffer;/** Set by Auto Clean (session only): the take is already repaired, steadied and levelled. */cleaned?:boolean;/** Vocal polish: settings used (saved), level name (saved) and the pre-polish buffer for Undo (session only, like `dry`). */polish?:{clean:number;power:number;width:number};polishLevel?:'light'|'balanced'|'strong';unpolished?:AudioBuffer};
+export type AudioClip = {id:string;buffer:AudioBuffer;offsetMs:number;/** Non-destructive fade lengths in milliseconds, applied during live playback and every render path. */fadeInMs?:number;fadeOutMs?:number;effects?:Record<EffectKey,EffectState>;volume?:number;pan?:number;pitchSemitones?:number;dry?:AudioBuffer;/** Set by Auto Clean (session only): the take is already repaired, steadied and levelled. */cleaned?:boolean;/** Vocal polish: settings used (saved), level name (saved) and the pre-polish buffer for Undo (session only, like `dry`). */polish?:{clean:number;power:number;width:number};polishLevel?:'light'|'balanced'|'strong';unpolished?:AudioBuffer};
 export type Track = {id:string;name:string;kind:'vocal'|'beat'|'choir';color:string;buffer:AudioBuffer;clips?:AudioClip[];volume:number;pan:number;muted:boolean;solo:boolean;pitchSemitones?:number;voiceShift?:number;proTools?:string[];fxCards?:FxCard[];offsetMs?:number;effects:Record<EffectKey,EffectState>;/** Vocal tone plugins (Mud cut / Presence / Air), amounts 0..1, applied before the effects chain. */plugins?:PluginSettings;fxPresets?:string[];fxBase?:Record<EffectKey,EffectState>;manualFx?:EffectKey[];createdAt:number;/** Input trim in dB, applied before the effects chain (-24..+12). */trimDb?:number;/** Post-fader sends (0..100) to the shared reverb and echo buses. */sendReverb?:number;sendEcho?:number;/** Volume / pan lanes (time/value points). A lane with points replaces the static fader for that parameter. */automation?:TrackAutomation};
 export const hasSend=(t:Pick<Track,'sendReverb'|'sendEcho'>)=>(t.sendReverb||0)>0||(t.sendEcho||0)>0;
 export function trackClips(t:Track):AudioClip[]{return t.clips?.length?t.clips:[{id:`${t.id}:main`,buffer:t.buffer,offsetMs:t.offsetMs||0}]};
@@ -72,7 +75,7 @@ export const defaultEffects = ():Record<EffectKey,EffectState> => ({
  sweepTide:{enabled:false,amount:50,mix:100,preset:'Slow tide'},
  voiceHigh:{enabled:false,amount:60,mix:100,preset:'Super high'},
  voiceBaby:{enabled:false,amount:60,mix:100,preset:'Baby voice'},
- voiceBehind:{enabled:false,amount:60,mix:100,preset:'Behind you'},
+ voiceBehind:{enabled:false,amount:60,mix:100,preset:'Distant voice'},
  exciter:{enabled:false,amount:40,mix:35,preset:'Air lift'},
  transient:{enabled:false,amount:50,mix:100,preset:'Punchy attack'},
  autowah:{enabled:false,amount:50,mix:100,preset:'Classic wah'},
@@ -306,6 +309,19 @@ function buildLiveSpringBus(ctx:BaseAudioContext,dest:AudioNode,preset:string,am
  rev.connect(ch.input);ch.output.connect(dest);busOut.set(rev,ch.output);busDest.set(rev,dest);
  return rev;
 }
+/** How many live convolver rooms may exist at once. Convolution is the heaviest live node, so weak phones get one room; a room with no
+ *  signal going in goes quiet after its tail, so unused rooms cost almost nothing. */
+const liveRoomCap=()=>perfTier()==='low'?1:perfTier()==='mid'?2:3;
+/** Finds (or builds once) the persistent live reverb / spring room for a setting. Rooms are keyed by kind + preset, so two tracks with the same
+ *  room share one convolver and a preset change is audible. Past the cap, a new setting reuses an existing room instead of adding a convolver. */
+function liveRoom(ctx:BaseAudioContext,rooms:Map<string,GainNode>,dest:AudioNode,rv:Pick<EffectState,'preset'>,kind:'reverb'|'spring',cap:number):GainNode{
+ const preset=kind==='spring'?(rv.preset in SPRING_SPEC?rv.preset:'Surf twang'):(rv.preset in REVERB_SPEC?rv.preset:'Medium room'),key=`${kind}:${preset}`;
+ const hit=rooms.get(key);if(hit)return hit;
+ if(rooms.size>=cap){for(const [k,b] of rooms)if(k.startsWith(kind))return b;return rooms.values().next().value as GainNode}
+ const tier=perfTier(),amount=tier==='low'?40:tier==='mid'?52:62;
+ const bus=kind==='spring'?buildLiveSpringBus(ctx,dest,preset,amount):buildLiveReverbBus(ctx,dest,preset,amount);
+ rooms.set(key,bus);return bus;
+}
 function buildSendBuses(ctx:BaseAudioContext,dest:AudioNode,sharedRev?:GainNode){
  const rev=sharedRev||buildLiveReverbBus(ctx,dest),echo=ctx.createGain();
  const d=ctx.createDelay(1.5),fb=ctx.createGain(),loop=series(ctx,[bq(ctx,'highpass',230,.7),bq(ctx,'lowpass',4600,.7)]),out=ctx.createGain();
@@ -427,7 +443,7 @@ if(fx.gate.enabled&&fx.gate.amount>0){
   const hp=bq(ctx,'highpass',hz,.707),sh=ctx.createWaveShaper();sh.curve=curve;sh.oversample=shaperOversample(ctx);
   const dry=ctx.createGain(),wet=ctx.createGain(),sum=ctx.createGain();dry.gain.value=1;wet.gain.value=clamp(fx.exciter.mix/100,0,1)*norm/k;
   last.connect(dry);dry.connect(sum);last.connect(hp);hp.connect(sh);sh.connect(wet);wet.connect(sum);last=sum}
- if(fx.transient?.enabled){const p=fx.transient.preset,a=clamp(fx.transient.amount/100,0,1),wA=(p==='Tight decay'?.62:p==='Soft attack'?-.4:1.25)*a,wS=(p==='Tight decay'?-.22:p==='Soft attack'?.2:0)*a;
+ if(fx.transient?.enabled){const p=fx.transient.preset,a=clamp(fx.transient.amount/100,0,1),wA=(p==='Tight decay'?.78:p==='Soft attack'?-.32:1.85)*a,wS=(p==='Tight decay'?-.12:p==='Soft attack'?.28:.18)*a;
   const src=last,rect=ctx.createWaveShaper(),fast=bq(ctx,'lowpass',65,.707),slow=bq(ctx,'lowpass',6,.707),ws=ctx.createWaveShaper(),gA=ctx.createGain(),gB=ctx.createGain(),ctrl=ctx.createGain(),G=ctx.createGain();
   rect.curve=new Float32Array([1,0,1]);rect.oversample='none';const bound=new Float32Array(1025);for(let i=0;i<bound.length;i++){bound[i]=Math.min(1.55,Math.max(.45,1+(i*2/(bound.length-1)-1)))}ws.curve=bound;ws.oversample='none';G.gain.value=0;gA.gain.value=wA;gB.gain.value=wS-wA;
   src.connect(rect);rect.connect(fast);rect.connect(slow);fast.connect(gA);slow.connect(gB);gA.connect(ctrl);gB.connect(ctrl);ctrl.connect(ws);ws.connect(G.gain);
@@ -571,7 +587,7 @@ if(fx.gate.enabled&&fx.gate.amount>0){
   lfo.frequency.value=slow?.12:bp?.5:.3;depth.gain.value=700+a*1100;trim.gain.value=bp?1.8:.85;lfo.connect(depth);depth.connect(filt.detune);lfo.start(when);stoppables.push(lfo);filt.connect(trim);add(vk,filt,trim)}
  // ---- Voice character: 'Super high' / 'Baby voice' add tone on top of the pitch rise (see voiceSemitones); 'Behind you' is a darker, distant, roomy voice ----
  for(const vk of VOICE_KEYS){const st=fx[vk];if(!st?.enabled)continue;const pr=VARIANT_PRESET[vk],a=st.amount/100;
-  if(pr==='Behind you'){
+  if(pr==='Distant voice'){
    const inp=ctx.createGain(),out=ctx.createGain(),pre=ctx.createDelay(.1),dir=series(ctx,[bq(ctx,'lowpass',clamp(5000-a*3600,1400,5000),.6),bq(ctx,'peaking',2800,.8,-3-a*7),bq(ctx,'highshelf',4500,.7,-4-a*9)]),dg=ctx.createGain(),room=ctx.createConvolver(),rg=ctx.createGain();
    room.buffer=impulse(ctx,40+a*50,'Medium room');pre.delayTime.value=.015+a*.03;dg.gain.value=.7-a*.4;rg.gain.value=.7+a*1.0;
    inp.connect(pre);pre.connect(dir.input);dir.output.connect(dg);dg.connect(out);dir.output.connect(room);room.connect(rg);rg.connect(out);add(vk,inp,out)}
@@ -598,6 +614,16 @@ function edgeFades(gain:GainNode,t0:number,t1:number){
  if(!(t1>t0))return;
  const f=Math.min(EDGE_FADE,(t1-t0)/2),g=gain.gain;
  g.setValueAtTime(0,t0);g.linearRampToValueAtTime(1,t0+f);g.setValueAtTime(1,t1-f);g.linearRampToValueAtTime(0,t1);
+}
+/** Non-destructive clip fades. Times are stored in source milliseconds, so playback-rate changes preserve their musical duration. */
+export function scheduleClipFade(gain:GainNode,clip:AudioClip,t0:number,t1:number,rate:number,sourceOffsetSec=0){
+ const duration=clip.buffer.duration,fi=Math.max(0,Math.min(duration,(clip.fadeInMs||0)/1000)),fo=Math.max(0,Math.min(duration,(clip.fadeOutMs||0)/1000));
+ if(fi<=0&&fo<=0)return;
+ const g=gain.gain,local=Math.max(0,sourceOffsetSec),at=t0,fadeOutStart=duration-fo;
+ const fadeInValue=fi>0?Math.min(1,local/fi):1,fadeOutValue=fo>0?Math.min(1,Math.max(0,(duration-local)/fo)):1;
+ g.setValueAtTime(Math.min(fadeInValue,fadeOutValue),at);
+ if(fi>0&&local<fi)g.linearRampToValueAtTime(1,at+(fi-local)/rate);
+ if(fo>0){if(local<fadeOutStart)g.setValueAtTime(1,at+(fadeOutStart-local)/rate);const end=duration/rate;if(end>local)g.linearRampToValueAtTime(0,at+end-local)}
 }
 /** In-place head/tail ramp on a buffer this code owns (rendered mixes and stems), so exported files start and end at silence. */
 function fadeEnds(buf:AudioBuffer,inSec:number,outSec:number){
@@ -788,6 +814,18 @@ export class AudioStudio{
  private monitorWatch?:{timer:ReturnType<typeof setInterval>;nodes:AudioNode[]};
  private monitorStops:AudioScheduledSourceNode[]=[];
  private monitorLimiter?:AudioNode;
+ /** Monitor reverb: persistent rooms that outlive every chain rebuild (an effect edit never creates or restarts a convolver, and the tail keeps ringing).
+  *  Each rebuilt chain only taps its wet signal into a room; `monitorBusOut` is re-pointed at the new monitor fader. */
+ private monitorRooms=new Map<string,GainNode>();private monitorBusOut?:GainNode;private monitorTaps:GainNode[]=[];
+ private monitorRoomFor(rv:EffectState,kind:'reverb'|'spring'):GainNode{
+  const out=this.monitorBusOut||(this.monitorBusOut=this.ctx.createGain());
+  return liveRoom(this.ctx,this.monitorRooms,out,rv,kind,perfTier()==='low'?1:2);
+ }
+ /** Frees the monitor rooms (monitoring switched off). */
+ private disposeMonitorRooms(){
+  for(const bus of this.monitorRooms.values()){try{bus.disconnect()}catch{}try{busOut.get(bus)?.disconnect()}catch{}}
+  this.monitorRooms=new Map();try{this.monitorBusOut?.disconnect()}catch{}this.monitorBusOut=undefined;
+ }
  /** Called when the live monitor detected silence from its effect chain and fell back to a dry voice. */
  onMonitorFallback?:(message:string)=>void;
  /** Disconnects the whole monitor graph and STOPS every oscillator / noise bed it started. Before this, effect edits left
@@ -796,12 +834,14 @@ export class AudioStudio{
   if(this.monitorWatch){clearInterval(this.monitorWatch.timer);this.monitorWatch.nodes.forEach(n=>{try{n.disconnect()}catch{}});this.monitorWatch=undefined}
   for(const s of this.monitorStops){try{s.stop()}catch{}}
   this.monitorStops=[];
+  for(const t of this.monitorTaps){try{t.disconnect()}catch{}}this.monitorTaps=[];
+  try{this.monitorBusOut?.disconnect()}catch{}
   this.monitorNode?.disconnect();this.monitorGain?.disconnect();this.monitorTuner?.disconnect();this.monitorLimiter?.disconnect();
   this.monitorNode=undefined;this.monitorGain=undefined;this.monitorLimiter=undefined;
  }
  async setMonitor(enabled:boolean,fx:Record<EffectKey,EffectState>=defaultEffects(),tune?:LiveTune){
   if(!enabled){
-   this.monitorGen++;this.monitorRequest=undefined;this.releaseMonitorGraph();this.disposeTuner();
+   this.monitorGen++;this.monitorRequest=undefined;this.releaseMonitorGraph();this.disposeMonitorRooms();this.disposeTuner();
    if(!this.recording){this.stream?.getTracks().forEach(t=>t.stop());this.stream=undefined}
    return;
   }
@@ -827,7 +867,10 @@ export class AudioStudio{
   else{
    let head:AudioNode=mc.out;const tuner=this.tunerFor(fx.pitch,req.tune,tunerOk);if(tuner){head.connect(tuner);head=tuner}
    const stops:AudioScheduledSourceNode[]=[];
-   effected=connectTrackEffects(this.ctx,head,fx,0,stops);this.monitorStops=stops;
+   const taps:GainNode[]=[];
+   // No per-chain convolver: the wet tap feeds a persistent room (see monitorRoomFor), so edits and the live-effect budget never drop or restart the reverb.
+   effected=connectTrackEffects(this.ctx,head,fx,0,stops,undefined,(tap,rv,kind)=>{taps.push(tap);tap.connect(this.monitorRoomFor(rv,kind??'reverb'))});this.monitorStops=stops;this.monitorTaps=taps;
+   if(this.monitorBusOut)this.monitorBusOut.connect(gain);   // room output joins the monitor fader, so the reverb follows the monitor level
   }
   effected.connect(gain);gain.connect(limiter.input);limiter.output.connect(this.master);
   // Safety net: the monitor must never stay silent while the mic is loud. The gate is a deliberate downward expander,
@@ -940,7 +983,7 @@ export class AudioStudio{
   const sr=clip.buffer.sampleRate||this.ctx.sampleRate,frames=Math.ceil((clip.buffer.duration/rate+Math.max(2.5,reverbTail([{...track,buffer:clip.buffer,clips:[clip]}])))*sr);
   if(!Number.isSafeInteger(frames)||frames>sr*8*60+sr*12)throw new Error('Layer too long to prepare');
   const off=new OfflineAudioContext(2,frames,sr),src=off.createBufferSource();src.buffer=clip.buffer;src.playbackRate.value=rate;
-  const trim=trimNode(off,track);src.connect(trim);let chain:AudioNode;stemRender=true;try{chain=connectTrackEffects(off,trim,clip.effects||track.effects,0,[],track.plugins)}finally{stemRender=false}chain.connect(off.destination);src.start(0);
+  const edge=off.createGain(),clipFade=off.createGain(),trim=trimNode(off,track);src.connect(edge);edge.connect(clipFade);clipFade.connect(trim);let chain:AudioNode;stemRender=true;try{chain=connectTrackEffects(off,trim,clip.effects||track.effects,0,[],track.plugins)}finally{stemRender=false}chain.connect(off.destination);src.start(0);edgeFades(edge,0,clip.buffer.duration/rate);scheduleClipFade(clipFade,clip,0,clip.buffer.duration/rate,rate);
   return off.startRendering();
  }
  private async startNative(tracks:Track[],onEnded:(()=>void)|undefined,from:number){
@@ -1000,12 +1043,8 @@ export class AudioStudio{
  }
  /** One shared reverb per room setting for the whole session (created on first use). Many clips with the same room share one convolver, which keeps the CPU load low. */
  private revBusFor(rv:EffectState):GainNode{
-  const key='shared-live-reverb';
-  let bus=this.liveRevBuses.get(key);
-  // Weaker phones get a shorter room: a long hall convolver is the single heaviest live node.
-  const tier=perfTier();
-  if(!bus){bus=buildLiveReverbBus(this.ctx,this.bus!,tier==='high'?'Large hall':'Medium room',tier==='low'?40:tier==='mid'?52:62);this.liveRevBuses.set(key,bus)}
-  else this.repointBus(bus);
+  const bus=liveRoom(this.ctx,this.liveRevBuses,this.bus!,rv,'reverb',liveRoomCap());
+  this.repointBus(bus);   // a no-op for a bus built for this session; moves a surviving bus onto the new session bus after a seamless rebuild
   return bus;
  }
  /** A shared bus that survives a seamless rebuild (no new convolver, no tail cut-off) is re-pointed at the new session bus; the old link is dropped once the old session has faded out. */
@@ -1017,10 +1056,8 @@ export class AudioStudio{
  }
  /** One shared spring tank per setting for the session, like the shared reverb: a spring on each track no longer adds its own convolver. */
  private springBusFor(sp:EffectState):GainNode{
-  const key='shared-live-spring';
-  let bus=this.liveSpringBuses.get(key);
-  if(!bus){bus=buildLiveSpringBus(this.ctx,this.bus!,'Surf twang',perfTier()==='low'?40:62);this.liveSpringBuses.set(key,bus)}
-  else this.repointBus(bus);
+  const bus=liveRoom(this.ctx,this.liveSpringBuses,this.bus!,sp,'spring',liveRoomCap());
+  this.repointBus(bus);
   return bus;
  }
  private addTrack(track:Track,when:number,seek:number,audible:boolean){
@@ -1028,7 +1065,7 @@ export class AudioStudio{
   for(const clip of trackClips(track)){
    const rate=trackRate({...track,pitchSemitones:clip.pitchSemitones??track.pitchSemitones,effects:clip.effects||track.effects});
    const src=this.ctx.createBufferSource();src.buffer=clip.buffer;src.playbackRate.value=rate;
-   const trim=trimNode(this.ctx,track),edge=this.ctx.createGain();src.connect(edge);edge.connect(trim);
+   const trim=trimNode(this.ctx,track),edge=this.ctx.createGain(),clipFade=this.ctx.createGain();src.connect(edge);edge.connect(clipFade);clipFade.connect(trim);
    const revTaps:{tap:GainNode;rv:EffectState;kind:'reverb'|'spring'}[]=[];
    const effected=connectTrackEffects(this.ctx,trim,clip.effects||track.effects,when,this.extras,track.plugins,this.bus?(tap,rv,kind)=>revTaps.push({tap,rv,kind:kind??'reverb'}):undefined);
     const processed=track.kind==='beat'&&this.beatPocketEnabled?applyBeatPocket(this.ctx,effected):effected;
@@ -1050,7 +1087,7 @@ export class AudioStudio{
    const tap=this.sends?tapSends(this.ctx,pan,track,this.sends):undefined;
    const span=startSource(src,when,clip.offsetMs,rate,seek);
    if(!span){src.disconnect();continue}
-   edgeFades(edge,span.t0,span.t1);
+   edgeFades(edge,span.t0,span.t1);scheduleClipFade(clipFade,clip,span.t0,span.t1,rate,Math.max(0,seek-clip.offsetMs/1000));
    this.sources.push(src);liveNodes.push({gain,pan,clipVolume:clip.volume??1,clipPan:clip.pan??0,trim,revFader,springFader,sendRev:tap?.sr,sendEcho:tap?.se});
    src.onended=()=>{this.sources=this.sources.filter(s=>s!==src)};
   }
@@ -1209,7 +1246,7 @@ export class AudioStudio{
    const r=trackRate({...t,pitchSemitones:clip.pitchSemitones??t.pitchSemitones,effects:clip.effects||t.effects});
    const src=off.createBufferSource();src.buffer=clip.buffer;src.playbackRate.value=r;
    const stoppables:AudioScheduledSourceNode[]=[];
-   const trim=trimNode(off,t),edge=off.createGain();src.connect(edge);edge.connect(trim);
+   const trim=trimNode(off,t),edge=off.createGain(),clipFade=off.createGain();src.connect(edge);edge.connect(clipFade);clipFade.connect(trim);
    const effected=connectTrackEffects(off,trim,clip.effects||t.effects,0,stoppables,t.plugins);
     const processed=t.kind==='beat'&&beatPocket?applyBeatPocket(off,effected):effected;
    const gain=off.createGain();gain.gain.value=t.muted?0:t.volume*(clip.volume??1);
@@ -1219,7 +1256,7 @@ export class AudioStudio{
    if(panLane){const cp=clip.pan??0;scheduleLane(pan.pan,panLane,v=>Math.max(-1,Math.min(1,cp+v)),0,0,ident)}
    processed.connect(gain);gain.connect(pan);pan.connect(dest);
    if(sends)tapSends(off,pan,t,sends);
-   const span=startSource(src,0,clip.offsetMs,r,0);if(span)edgeFades(edge,span.t0,span.t1);
+   const span=startSource(src,0,clip.offsetMs,r,0);if(span){edgeFades(edge,span.t0,span.t1);scheduleClipFade(clipFade,clip,span.t0,span.t1,r,Math.max(0,-clip.offsetMs/1000));}
   }
  }
  /** Render each track on its own, all the same length so they line up in a DAW. Stems are post-fader and post-layer-trim
@@ -1294,10 +1331,12 @@ export function pitchShiftAligned(ctx:BaseAudioContext,source:AudioBuffer,semito
  return out;
 }
 
+const channelsOf=(b:AudioBuffer)=>Array.from({length:b.numberOfChannels},(_,i)=>b.getChannelData(i));
+const toBuffer=(ctx:BaseAudioContext,chans:Float32Array[],sr:number):AudioBuffer=>{const out=ctx.createBuffer(chans.length,chans[0].length,sr);chans.forEach((c,i)=>out.copyToChannel(c as Float32Array<ArrayBuffer>,i));return out};
 /** Persistent background workers keep expensive audio work away from the UI thread. */
 type WorkerKind='vocal'|'wav';
 /** What audio.worker.ts posts back: rendered channels for vocal jobs, an encoded file for wav jobs, or an error. */
-type WorkerReply={jobId?:number;error?:string;channels?:ArrayBuffer[];wav?:ArrayBuffer};
+type WorkerReply={jobId?:number;error?:string;channels?:ArrayBuffer[];wav?:ArrayBuffer;key?:{key:string;scale:'Major'|'Minor'};measure?:{level:number;brightness:number}};
 const workerSlots:Record<WorkerKind,{worker?:Worker;nextId:number;pending:Map<number,{resolve:(value:WorkerReply)=>void;reject:(reason:Error)=>void}>}>={vocal:{nextId:1,pending:new Map()},wav:{nextId:1,pending:new Map()}};
 function dispatchAudioWorker(kind:WorkerKind,payload:Record<string,unknown>,transfer:ArrayBuffer[]):Promise<WorkerReply>{
  const slot=workerSlots[kind];if(!slot.worker){const w=new Worker(new URL('./audio.worker.ts',import.meta.url),{type:'module'});slot.worker=w;
@@ -1306,7 +1345,7 @@ function dispatchAudioWorker(kind:WorkerKind,payload:Record<string,unknown>,tran
  }
  const id=slot.nextId++;return new Promise((resolve,reject)=>{slot.pending.set(id,{resolve,reject});try{slot.worker!.postMessage({...payload,jobId:id},transfer)}catch(e){slot.pending.delete(id);reject(e instanceof Error?e:new Error('Could not start background audio processing'))}});
 }
-function runVocalWorker(payload:{type:'harmony'|'harmonize'|'autotune'|'shift'|'steady'|'level'|'polish';clean?:number;power?:number;width?:number;semitones?:number;degrees?:number;octaves?:number;align?:boolean;fixed?:boolean;channels:Float32Array[];sampleRate:number;voices?:readonly (readonly [string,number,number,number])[];key?:string;scale?:string;strength?:number;retuneSpeedMs?:number}){
+function runVocalWorker(payload:{type:'harmony'|'harmonize'|'autotune'|'shift'|'steady'|'level'|'polish'|'limit'|'clean'|'repair'|'levelLimit';clean?:number;power?:number;width?:number;semitones?:number;degrees?:number;octaves?:number;align?:boolean;fixed?:boolean;channels:Float32Array[];sampleRate:number;voices?:readonly (readonly [string,number,number,number])[];key?:string;scale?:string;strength?:number;retuneSpeedMs?:number}){
  return dispatchAudioWorker('vocal',payload as unknown as Record<string,unknown>,payload.channels.map(c=>c.buffer as ArrayBuffer)).then(e=>(e.channels??[]).map(b=>new Float32Array(b)));
 }
 export async function renderHarmonyStackAsync(ctx:BaseAudioContext,source:AudioBuffer,voices:readonly (readonly [string,number,number,number])[]):Promise<AudioBuffer>{
@@ -1431,7 +1470,8 @@ export async function denoiseBuffer(ctx:BaseAudioContext,src:AudioBuffer,strengt
  const N=2048,hop=512,bins=N/2+1,win=new Float32Array(N);
  for(let i=0;i<N;i++)win[i]=.5-.5*Math.cos(2*Math.PI*i/N);
  const out=ctx.createBuffer(src.numberOfChannels,src.length,src.sampleRate);
- const alpha=1.2+strength*2.2,floor=Math.max(.20,Math.min(.38,.38-strength*.42));
+ // Stronger suppression at high settings while retaining a protective floor for voiced harmonics.
+ const alpha=1.45+strength*3.15,floor=Math.max(.10,Math.min(.34,.34-strength*.24));
  for(let ch=0;ch<src.numberOfChannels;ch++){
   const x=src.getChannelData(ch),len=x.length,padded=len+N*2,sig=new Float32Array(padded);sig.set(x,N);
   const frames=Math.max(1,Math.floor((padded-N)/hop)+1);
@@ -1459,7 +1499,7 @@ export async function denoiseBuffer(ctx:BaseAudioContext,src:AudioBuffer,strengt
 }
 
 /** Automatic denoise strength for a fresh take from its measured noise floor (noiseDb, see voiceFeatures).
- * Returns null (skip denoise completely) for clean takes (< -52 dB); otherwise 0.22 (just above clean) to 0.42 (very noisy). */
+ * Returns null (skip denoise completely) for clean takes (< -52 dB); otherwise 0.28 (just above clean) to 0.58 (very noisy). */
 export function autoDenoiseStrength(noiseDb:number):number|null{
  if(!Number.isFinite(noiseDb))return .32;
  if(noiseDb<-52)return null;
@@ -1474,55 +1514,13 @@ export async function autoDenoiseBuffer(ctx:BaseAudioContext,src:AudioBuffer):Pr
 /** Studio-style tidy-up for a raw take: remove DC offset, then a smooth downward expander that
  * lowers the room/breath floor between phrases without chopping word tails. Threshold is learned from the take. */
 export function cleanVoiceBuffer(ctx:BaseAudioContext,src:AudioBuffer):AudioBuffer{
- const out=ctx.createBuffer(src.numberOfChannels,src.length,src.sampleRate),sr=src.sampleRate;
- const ref=src.getChannelData(0),win=Math.max(128,Math.floor(sr*.02)),rmsList:number[]=[];
- for(let o=0;o+win<=ref.length;o+=win){let e=0;for(let i=o;i<o+win;i++)e+=ref[i]*ref[i];rmsList.push(Math.sqrt(e/win))}
- const sorted=[...rmsList].sort((a,b)=>a-b),floor=sorted.length?sorted[Math.floor(sorted.length*.1)]:0,loud=sorted.length?sorted[Math.floor(sorted.length*.9)]:0;
- // Only expand when the take clearly has a noise floor well below the voice.
- const thr=Math.max(.0015,floor*2.8),active=loud>thr*3;
- const att=1-Math.exp(-1/(sr*.004)),rel=1-Math.exp(-1/(sr*.18)),envA=1-Math.exp(-1/(sr*.01)),minGain=.3;
- let env=0,g=1;
- const gains=new Float32Array(src.length);
- for(let i=0;i<src.length;i++){
-  const a=Math.abs(ref[i]);env+=(a-env)*(a>env?att:envA*.25);
-  const target=!active||env>=thr?1:Math.max(minGain,Math.pow(env/thr,1.4));
-  g+=(target-g)*(target>g?att:rel);gains[i]=g;
- }
- for(let c=0;c<src.numberOfChannels;c++){
-  const x=src.getChannelData(c),d=out.getChannelData(c);let mean=0;for(let i=0;i<x.length;i++)mean+=x[i];mean/=Math.max(1,x.length);
-  for(let i=0;i<x.length;i++)d[i]=(x[i]-mean)*gains[i];
- }
- return out;
+ return toBuffer(ctx,cleanVoiceChannels(channelsOf(src),src.sampleRate),src.sampleRate);
 }
 
 /** Transparent look-ahead peak limiter (3 ms look-ahead, 120 ms release, channel-linked). Replaces waveshaping
- * soft-clip so loud notes are turned down smoothly instead of being distorted. */
+ * soft-clip so loud notes are turned down smoothly instead of being distorted. Runs on the calling thread: use the Async version on long takes. */
 export function limitBuffer(ctx:BaseAudioContext,src:AudioBuffer,ceiling=.89):AudioBuffer{
- const n=src.length,ch=src.numberOfChannels,sr=src.sampleRate,L=Math.max(8,Math.round(sr*.003)),rel=1-Math.exp(-1/(sr*.12));
- const req=new Float32Array(n).fill(1),data=[] as Float32Array[];
- for(let c=0;c<ch;c++)data.push(src.getChannelData(c));
- let peak=0;
- for(let i=0;i<n;i++){let a=0;for(let c=0;c<ch;c++){const v=Math.abs(data[c][i]);if(v>a)a=v}if(a>peak)peak=a;req[i]=a>ceiling?ceiling/a:1}
- const out=ctx.createBuffer(ch,n,sr);
- if(peak<=ceiling){for(let c=0;c<ch;c++)out.getChannelData(c).set(data[c]);return out}
- // sliding minimum of req over [i, i+L] (monotonic deque)
- const mn=new Float32Array(n),dq=new Int32Array(n+1);let h=0,t=0;
- for(let i=n-1;i>=-L;i--){
-  if(i>=0){while(t>h&&req[dq[t-1]]>=req[i])t--;dq[t++]=i}
-  const k=i<0?0:i;
-  while(t>h&&dq[h]>k+L)h++;
-  if(i>=0)mn[i]=req[dq[h]];
- }
- // causal box average over [i-L, i] keeps gain <= required gain at every sample, with a smooth attack ramp
- const gain=new Float32Array(n);let sum=0,g=1;
- for(let i=0;i<n;i++){
-  sum+=mn[i];if(i>L)sum-=mn[i-L-1];
-  const w=Math.min(i+1,L+1),sm=sum/w;
-  g=sm<g?sm:g+(1-g)*rel;if(g>sm)g=sm;
-  gain[i]=g;
- }
- for(let c=0;c<ch;c++){const d=out.getChannelData(c),x=data[c];for(let i=0;i<n;i++)d[i]=x[i]*gain[i]}
- return out;
+ return toBuffer(ctx,limitChannels(channelsOf(src),src.sampleRate,ceiling),src.sampleRate);
 }
 
 /** Seconds into the buffer where the voice first starts (first window clearly above the take's noise floor), or 0. */
@@ -1562,69 +1560,43 @@ export function spectralBrightness(src:AudioBuffer):number{
 }
 /** Estimates the musical key of an instrumental (chroma + Krumhansl-Schmuckler profiles). */
 export function detectKey(src:AudioBuffer):{key:string;scale:'Major'|'Minor'}{
- const NAMES=['C','C♯','D','D♯','E','F','F♯','G','G♯','A','A♯','B'];
- const f=Math.max(1,Math.floor(src.sampleRate/11025)),sr=src.sampleRate/f,N=4096;
- const total=Math.floor(src.length/f),maxLen=Math.min(total,Math.floor(sr*45)),start=Math.max(0,Math.floor((total-maxLen)/2));
- const mono=new Float32Array(maxLen),ch=src.numberOfChannels;
- for(let c=0;c<ch;c++){const d=src.getChannelData(c);for(let i=0;i<maxLen;i++){let s=0;const b=(start+i)*f;for(let k=0;k<f;k++)s+=d[b+k]||0;mono[i]+=s/(f*ch)}}
- const chroma=new Float64Array(12),win=new Float32Array(N);for(let i=0;i<N;i++)win[i]=.5-.5*Math.cos(2*Math.PI*i/N);
- const freqs:{m:number;coef:number}[]=[];for(let m=45;m<=84;m++){const hz=440*Math.pow(2,(m-69)/12);freqs.push({m,coef:2*Math.cos(2*Math.PI*hz/sr)})}
- const buf=new Float32Array(N);
- for(let o=0;o+N<=maxLen;o+=N*2){
-  let rms=0;for(let i=0;i<N;i++){buf[i]=mono[o+i]*win[i];rms+=buf[i]*buf[i]}if(rms<1e-6)continue;
-  for(const {m,coef} of freqs){let s1=0,s2=0;for(let i=0;i<N;i++){const s=buf[i]+coef*s1-s2;s2=s1;s1=s}chroma[m%12]+=Math.sqrt(Math.max(0,s1*s1+s2*s2-coef*s1*s2))/Math.sqrt(rms)}
- }
- const MAJ=[6.35,2.23,3.48,2.33,4.38,4.09,2.52,5.19,2.39,3.66,2.29,2.88],MIN=[6.33,2.68,3.52,5.38,2.6,3.53,2.54,4.75,3.98,2.69,3.34,3.17];
- const corr=(p:number[],r:number)=>{let mc=0,mp=0;for(let i=0;i<12;i++){mc+=chroma[i];mp+=p[i]}mc/=12;mp/=12;let n=0,a=0,b=0;for(let i=0;i<12;i++){const x=chroma[(i+r)%12]-mc,y=p[i]-mp;n+=x*y;a+=x*x;b+=y*y}return a&&b?n/Math.sqrt(a*b):-1};
- let best=-2,key=0,scale:'Major'|'Minor'='Major';
- for(let r=0;r<12;r++){const a=corr(MAJ,r),b=corr(MIN,r);if(a>best){best=a;key=r;scale='Major'}if(b>best){best=b;key=r;scale='Minor'}}
- return{key:NAMES[key],scale};
+ return detectKeyChannels(channelsOf(src),src.sampleRate);
 }
 
-type BQ={b0:number;b1:number;b2:number;a1:number;a2:number};
-function rbj(type:'hp'|'lowshelf'|'peak',sr:number,f:number,q:number,gainDb=0):BQ{
- const A=Math.pow(10,gainDb/40),w=2*Math.PI*f/sr,cs=Math.cos(w),sn=Math.sin(w),al=sn/(2*q);let b0,b1,b2,a0,a1,a2;
- if(type==='hp'){b0=(1+cs)/2;b1=-(1+cs);b2=(1+cs)/2;a0=1+al;a1=-2*cs;a2=1-al}
- else if(type==='peak'){b0=1+al*A;b1=-2*cs;b2=1-al*A;a0=1+al/A;a1=-2*cs;a2=1-al/A}
- else{const k=2*Math.sqrt(A)*al;b0=A*((A+1)-(A-1)*cs+k);b1=2*A*((A-1)-(A+1)*cs);b2=A*((A+1)-(A-1)*cs-k);a0=(A+1)+(A-1)*cs+k;a1=-2*((A-1)+(A+1)*cs);a2=(A+1)+(A-1)*cs-k}
- return{b0:b0/a0,b1:b1/a0,b2:b2/a0,a1:a1/a0,a2:a2/a0};
-}
-function runBQ(x:Float32Array,c:BQ){let x1=0,x2=0,y1=0,y2=0;for(let i=0;i<x.length;i++){const v=x[i],y=c.b0*v+c.b1*x1+c.b2*x2-c.a1*y1-c.a2*y2;x2=x1;x1=v;y2=y1;y1=y;x[i]=y}}
 /**
  * Fixes a raw phone/laptop mic take before anything else touches it: rebuilds clipped peaks (distortion from a hot
  * input), removes DC offset and rumble, adds low-end body that small mics lack and tames the harsh 3 kHz band that
  * cheap mics exaggerate. Returns the share of clipped samples so the UI can tell the person to back off the mic.
  */
 export function repairVoiceBuffer(ctx:BaseAudioContext,src:AudioBuffer):{buffer:AudioBuffer;clipped:number;bassBoostDb:number}{
- const sr=src.sampleRate,out=ctx.createBuffer(src.numberOfChannels,src.length,sr);let clippedN=0,bassBoostDb=2.5;
- for(let c=0;c<src.numberOfChannels;c++){
-  const x=new Float32Array(src.getChannelData(c));let peak=0,mean=0;for(let i=0;i<x.length;i++){const a=Math.abs(x[i]);if(a>peak)peak=a;mean+=x[i]}
-  mean/=Math.max(1,x.length);for(let i=0;i<x.length;i++)x[i]-=mean;
-  // 1. declip: cubic-Hermite rebuild of flat-topped runs
-  peak=Math.max(peak-Math.abs(mean),1e-6);
-  if(peak>.9){
-   const thr=peak*.985;let i=2;
-   while(i<x.length-3){
-    if(Math.abs(x[i])>=thr){
-     let j=i;while(j+1<x.length-2&&Math.abs(x[j+1])>=thr&&Math.sign(x[j+1])===Math.sign(x[i]))j++;
-     const n=j-i+1;
-     if(n>=2&&n<=120){
-      clippedN+=n;const p0=x[i-1],p1=x[j+1],m0=(x[i-1]-x[i-2]),m1=(x[j+2]-x[j+1]),len=n+1;
-      for(let k=i;k<=j;k++){const t=(k-(i-1))/len,t2=t*t,t3=t2*t;const v=(2*t3-3*t2+1)*p0+(t3-2*t2+t)*m0*len+(-2*t3+3*t2)*p1+(t3-t2)*m1*len,lim=Math.max(1.2,peak*1.5);x[k]=Math.max(-lim,Math.min(lim,v))}
-     }
-     i=j+1;
-    }else i++;
-   }
-  }
-  // 2. rumble cut, 3. body, 4. harshness control
-  runBQ(x,rbj('hp',sr,40,.707));
-  if(c===0){let lo=0,all=0,lp=0;const a=1-Math.exp(-2*Math.PI*250/sr);for(let i=0;i<x.length;i++){lp+=(x[i]-lp)*a;lo+=lp*lp;all+=x[i]*x[i]}const ratio=all>0?lo/all:.4;bassBoostDb=ratio<.25?5:ratio<.4?3.5:2.5}
-  runBQ(x,rbj('lowshelf',sr,140,.7,bassBoostDb));
-  let d=0,e=0;for(let i=1;i<x.length;i++){const q=x[i]-x[i-1];d+=q*q;e+=x[i]*x[i]}
-  if(e>0&&d/e>.14)runBQ(x,rbj('peak',sr,3300,1,-2.5));
-  out.copyToChannel(x,c);
- }
- return{buffer:out,clipped:clippedN/Math.max(1,src.length*src.numberOfChannels),bassBoostDb};
+ const r=repairVoiceChannels(channelsOf(src),src.sampleRate);
+ return{buffer:toBuffer(ctx,r.channels,src.sampleRate),clipped:r.clipped,bassBoostDb:r.bassBoostDb};
+}
+
+// ---- Background (worker) versions: same maths as the functions above, but off the UI thread so a long take never freezes the screen ----
+const channelCopies=(src:AudioBuffer)=>Array.from({length:src.numberOfChannels},(_,i)=>new Float32Array(src.getChannelData(i)));
+export async function limitBufferAsync(ctx:BaseAudioContext,src:AudioBuffer,ceiling=.89):Promise<AudioBuffer>{
+ return toBuffer(ctx,await runVocalWorker({type:'limit',channels:channelCopies(src),sampleRate:src.sampleRate,strength:ceiling}),src.sampleRate);
+}
+export async function cleanVoiceBufferAsync(ctx:BaseAudioContext,src:AudioBuffer):Promise<AudioBuffer>{
+ return toBuffer(ctx,await runVocalWorker({type:'clean',channels:channelCopies(src),sampleRate:src.sampleRate}),src.sampleRate);
+}
+export async function repairVoiceBufferAsync(ctx:BaseAudioContext,src:AudioBuffer):Promise<AudioBuffer>{
+ return toBuffer(ctx,await runVocalWorker({type:'repair',channels:channelCopies(src),sampleRate:src.sampleRate}),src.sampleRate);
+}
+/** Loud-and-limited pass used by Auto Clean (gain to a strong level, then look-ahead limit). */
+export async function levelAndLimitBufferAsync(ctx:BaseAudioContext,src:AudioBuffer,ceiling=.89):Promise<AudioBuffer>{
+ return toBuffer(ctx,await runVocalWorker({type:'levelLimit',channels:channelCopies(src),sampleRate:src.sampleRate,strength:ceiling}),src.sampleRate);
+}
+/** Musical key of a (possibly long) instrumental, computed in the background. */
+export async function detectKeyAsync(src:AudioBuffer):Promise<{key:string;scale:'Major'|'Minor'}>{
+ const r=await (()=>{const channels=channelCopies(src);return dispatchAudioWorker('vocal',{type:'detectKey',channels,sampleRate:src.sampleRate},channels.map(c=>c.buffer as ArrayBuffer))})();
+ if(!r.key)throw new Error('Key detection failed');return r.key;
+}
+/** Active loudness and brightness of a buffer, measured in the background. */
+export async function measureBufferAsync(src:AudioBuffer):Promise<{level:number;brightness:number}>{
+ const r=await (()=>{const channels=channelCopies(src);return dispatchAudioWorker('vocal',{type:'measure',channels,sampleRate:src.sampleRate},channels.map(c=>c.buffer as ArrayBuffer))})();
+ return r.measure??{level:0,brightness:.08};
 }
 
 /** Vocal polish for a finished take: cleanup between phrases, power (parallel compression + level) and stereo width.

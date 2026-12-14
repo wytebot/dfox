@@ -1,5 +1,6 @@
 import {polishVocal} from './vocalPro';
-type Payload={jobId?:number;type:'harmony'|'harmonize'|'autotune'|'wav'|'shift'|'steady'|'level'|'polish';clean?:number;power?:number;width?:number;semitones?:number;degrees?:number;octaves?:number;align?:boolean;fixed?:boolean;channels:ArrayBuffer[];sampleRate:number;voices?:Array<[string,number,number,number]>;key?:string;scale?:string;strength?:number;retuneSpeedMs?:number;bitDepth?:16|24|32};
+import {limitChannels,cleanVoiceChannels,repairVoiceChannels,levelAndLimitChannels,detectKeyChannels,activeLevelChannels,brightnessOf} from './voiceDsp';
+type Payload={jobId?:number;type:'harmony'|'harmonize'|'autotune'|'wav'|'shift'|'steady'|'level'|'polish'|'limit'|'clean'|'repair'|'levelLimit'|'detectKey'|'measure';clean?:number;power?:number;width?:number;semitones?:number;degrees?:number;octaves?:number;align?:boolean;fixed?:boolean;channels:ArrayBuffer[];sampleRate:number;voices?:Array<[string,number,number,number]>;key?:string;scale?:string;strength?:number;retuneSpeedMs?:number;bitDepth?:16|24|32};
 const semitones:Record<string,number>={C:0,'C#':1,Db:1,D:2,'D#':3,Eb:3,E:4,F:5,'F#':6,Gb:6,G:7,'G#':8,Ab:8,A:9,'A#':10,Bb:10,B:11};
 const scaleSteps:Record<string,number[]>={Major:[0,2,4,5,7,9,11],Minor:[0,2,3,5,7,8,10],'Harmonic Minor':[0,2,3,5,7,8,11],'Pentatonic Major':[0,2,4,7,9],'Pentatonic Minor':[0,3,5,7,10]};
 function pitchShift(input:Float32Array,semitones:number){
@@ -338,8 +339,14 @@ self.onmessage=(event:MessageEvent<Payload>)=>{try{const p=event.data,channels=p
   }
   post({jobId:p.jobId,wav:ab},[ab]);return;
  }
+ if(p.type==='detectKey'){post({jobId:p.jobId,key:detectKeyChannels(channels,p.sampleRate)});return}
+ if(p.type==='measure'){post({jobId:p.jobId,measure:{level:activeLevelChannels(channels,p.sampleRate),brightness:brightnessOf(channels[0])}});return}
  let out:Float32Array[];
- if(p.type==='shift'){out=channels.map(c=>pitchShift(c,p.semitones??0));if(p.align)out=out.map((c,i)=>alignToReference(channels[i],c,p.sampleRate))}
+ if(p.type==='limit')out=limitChannels(channels,p.sampleRate,p.strength??.89);
+ else if(p.type==='levelLimit')out=levelAndLimitChannels(channels,p.sampleRate,p.strength??.89);
+ else if(p.type==='clean')out=cleanVoiceChannels(channels,p.sampleRate);
+ else if(p.type==='repair')out=repairVoiceChannels(channels,p.sampleRate).channels;
+ else if(p.type==='shift'){out=channels.map(c=>pitchShift(c,p.semitones??0));if(p.align)out=out.map((c,i)=>alignToReference(channels[i],c,p.sampleRate))}
  else if(p.type==='harmonize'){
   // Harmony voice (see harmonizeVoice): in key by default, or a constant interval of `semitones` when `fixed`. Takes with no usable pitch fall back to a plain shift of `semitones`.
   let voice=harmonizeVoice(channels,p.sampleRate,p.key||'C',p.scale||'Major',p.degrees??0,p.octaves??0,p.fixed?(p.semitones??0):null);
