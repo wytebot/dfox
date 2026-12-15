@@ -709,6 +709,12 @@ public class WyBuildActivity extends Activity {
 
         @Override
         public void onGeolocationPermissionsShowPrompt(String origin, GeolocationPermissions.Callback callback) {
+            // Same rule as camera/microphone: only the app's own pages may use location, never an embedded or external origin.
+            Uri geoOrigin = origin == null ? null : Uri.parse(origin);
+            if (geoOrigin == null || !"internal".equals(resolve(geoOrigin))) {
+                callback.invoke(origin, false, false);
+                return;
+            }
             if (!declared(Manifest.permission.ACCESS_FINE_LOCATION) && !declared(Manifest.permission.ACCESS_COARSE_LOCATION)) {
                 callback.invoke(origin, false, false);
                 return;
@@ -717,6 +723,8 @@ public class WyBuildActivity extends Activity {
                 callback.invoke(origin, true, false);
                 return;
             }
+            // A newer prompt replaces an unanswered one; answer the old one so the page's request does not hang.
+            if (pendingGeoCallback != null) pendingGeoCallback.invoke(pendingGeoOrigin, false, false);
             pendingGeoCallback = callback;
             pendingGeoOrigin = origin;
             requestPermissions(new String[]{Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION}, REQ_GEO);
@@ -909,6 +917,7 @@ public class WyBuildActivity extends Activity {
             if (cookies != null) r.addRequestHeader("Cookie", cookies);
             if (ua != null) r.addRequestHeader("User-Agent", ua);
             String name = URLUtil.guessFileName(url, disposition, mime);
+            if (Build.VERSION.SDK_INT < 29) name = uniqueDownloadName(name);
             r.setTitle(name);
             r.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
             r.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, name);
@@ -1348,6 +1357,26 @@ public class WyBuildActivity extends Activity {
         return x.isEmpty() ? "download" : x;
     }
 
+    // Android 9 and older: DownloadManager fails (and direct writes overwrite) when a file with the same name is already
+    // in Downloads. Android 10+ lets the system choose a free name itself.
+    private static String uniqueDownloadName(String name) {
+        String base = name == null || name.isEmpty() ? "download" : name;
+        try {
+            java.io.File dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);
+            if (!new java.io.File(dir, base).exists()) return base;
+            int dot = base.lastIndexOf('.');
+            String stem = dot > 0 ? base.substring(0, dot) : base;
+            String ext = dot > 0 ? base.substring(dot) : "";
+            for (int n = 1; n < 100; n++) {
+                String candidate = stem + " (" + n + ")" + ext;
+                if (!new java.io.File(dir, candidate).exists()) return candidate;
+            }
+            return stem + "-" + System.currentTimeMillis() + ext;
+        } catch (Exception e) {
+            return base;
+        }
+    }
+
     private void saveFile(final String id, String name, String mime, String b64) {
         if (b64 == null || b64.isEmpty()) { result(id, false, "empty"); return; }
         if (b64.length() > 14000000) { result(id, false, "too_large"); return; }
@@ -1376,7 +1405,7 @@ public class WyBuildActivity extends Activity {
                         }
                         java.io.File dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);
                         dir.mkdirs();
-                        java.io.FileOutputStream os = new java.io.FileOutputStream(new java.io.File(dir, safe));
+                        java.io.FileOutputStream os = new java.io.FileOutputStream(new java.io.File(dir, uniqueDownloadName(safe)));
                         try { os.write(bytes); } finally { os.close(); }
                     }
                     runOnUiThread(new Runnable() {
