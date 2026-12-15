@@ -13,9 +13,30 @@ export function isAudioSafeMode(){
  if(safeModeOverride)return true;
  try{return localStorage.getItem('dfox.audio-safe-mode')==='1'}catch{return false}
 }
+/**
+ * Effects mode (Studio settings > Audio):
+ *  - 'auto'   : the device tier decides (default).
+ *  - 'smooth' : slow-device mode. Everything is tuned for no stutter or glitches, whatever effects are on:
+ *               tier is forced to 'low', buffers are the largest, reverb/spring use one shared short room,
+ *               extra convolvers and decorative effects are skipped in the LIVE graph, and edits are
+ *               rendered into stems slowly in the background. Exports always keep the full-quality effects.
+ */
+export type FxMode='auto'|'smooth';
+const FX_MODE_KEY='dfox.fx-mode';
+let fxModeCache:FxMode|undefined;
+export function getFxMode():FxMode{
+ if(fxModeCache)return fxModeCache;
+ try{fxModeCache=localStorage.getItem(FX_MODE_KEY)==='smooth'?'smooth':'auto'}catch{fxModeCache='auto'}
+ return fxModeCache;
+}
+export function setFxMode(mode:FxMode){
+ fxModeCache=mode;cached=undefined;
+ try{localStorage.setItem(FX_MODE_KEY,mode)}catch{}
+}
+export const isSmoothFx=()=>getFxMode()==='smooth';
 export function resetPerfTier(){cached=undefined}
 export function perfTier():PerfTier{
- if(isAudioSafeMode())return 'low';
+ if(isAudioSafeMode()||isSmoothFx())return 'low';
  if(cached)return cached;
  let score=0;
  try{
@@ -44,8 +65,8 @@ export function setLatencyMode(mode:LatencyMode){
  try{localStorage.setItem(LATENCY_KEY,mode)}catch{}
 }
 export function audioLatencyHint():AudioContextLatencyCategory{
- // Audio Safe Mode always wins: it asks for the largest, most stable buffers.
- if(isAudioSafeMode())return 'playback';
+ // Audio Safe Mode and Smooth effects mode always win: they ask for the largest, most stable buffers.
+ if(isAudioSafeMode()||isSmoothFx())return 'playback';
  const mode=getLatencyMode();
  if(mode==='lowest')return 'interactive';
  if(mode==='stable')return 'playback';
@@ -89,7 +110,7 @@ function applyStress(){
 }
 export function lowEndHardware():boolean{
  try{
-  if(isAudioSafeMode())return true;
+  if(isAudioSafeMode()||isSmoothFx())return true;
   const nav=navigator as Navigator&{deviceMemory?:number};
   return (nav.deviceMemory??8)<=3||(nav.hardwareConcurrency||8)<=4;
  }catch{return false}

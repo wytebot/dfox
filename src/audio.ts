@@ -8,7 +8,7 @@ import {meydaSource} from './meydaAdapter';
 import {estimateRoundTrip,loadRoundTrip,saveRoundTrip} from './latency';
 import {matchMic} from './micMatch';
 import {limitChannels,cleanVoiceChannels,repairVoiceChannels,detectKeyChannels} from './voiceDsp';
-import {perfTier,audioLatencyHint,nativePollMs} from './perf';
+import {perfTier,audioLatencyHint,nativePollMs,isSmoothFx} from './perf';
 import {MasterBus,DEFAULT_MASTER_EQ,DEFAULT_LIMITER,limitOffline,type MasterEq,type MasteringProfile} from './masterBus';
 import {masterToTarget,type MasterResult} from './masterRender';
 import {MeterTap} from './meterTap';
@@ -366,7 +366,8 @@ export function connectTrackEffects(ctx:BaseAudioContext,source:AudioNode,fxIn:R
  // On weak devices the LIVE chain drops purely decorative modulation effects (the exported mix keeps everything).
  // Keep core vocal tone (tune/EQ/dynamics) while bypassing expensive decorative DSP.
  // Spring is convolution-based and costly on constrained phones.
- const lite=(k:string)=>liveCtx&&(tier==='low'||liveLite)&&(
+ const smooth=liveCtx&&isSmoothFx();
+ const lite=(k:string)=>liveCtx&&(tier==='low'||liveLite)&&(smooth&&(k==='exciter'||k==='transient'||k==='bitcrusher')||
   // Keep pitch correction, EQ, compression, de-essing and gate intact. These are
   // the high-cost, non-essential colour/modulation effects to bypass in live mode.
   k==='chorus'||k==='flanger'||k==='phaser'||k==='tremolo'||k==='stereo'||
@@ -608,7 +609,10 @@ if(fx.gate.enabled&&fx.gate.amount>0){
   if(pr==='Distant voice'){
    const inp=ctx.createGain(),out=ctx.createGain(),pre=ctx.createDelay(.1),dir=series(ctx,[bq(ctx,'lowpass',clamp(5000-a*3600,1400,5000),.6),bq(ctx,'peaking',2800,.8,-3-a*7),bq(ctx,'highshelf',4500,.7,-4-a*9)]),dg=ctx.createGain(),room=ctx.createConvolver(),rg=ctx.createGain();
    room.buffer=impulse(ctx,40+a*50,'Medium room');pre.delayTime.value=.015+a*.03;dg.gain.value=.7-a*.4;rg.gain.value=.7+a*1.0;
-   inp.connect(pre);pre.connect(dir.input);dir.output.connect(dg);dg.connect(out);dir.output.connect(room);room.connect(rg);rg.connect(out);add(vk,inp,out)}
+   inp.connect(pre);pre.connect(dir.input);dir.output.connect(dg);dg.connect(out);
+   // Live on a weak phone this private convolver is an extra heavy node (not shared): skip the room, the exported mix and the stems keep it.
+   if(!(liveCtx&&(tier==='low'||liveLite))){dir.output.connect(room);room.connect(rg);rg.connect(out)}else{dg.gain.value=1}
+   add(vk,inp,out)}
   else{const ch=pr==='Baby voice'?series(ctx,[bq(ctx,'highpass',220,.7),bq(ctx,'peaking',3400,.9,4+a*6),bq(ctx,'highshelf',8000,.7,3+a*3)]):series(ctx,[bq(ctx,'highpass',180,.7),bq(ctx,'highshelf',6000,.7,2+a*6)]);add(vk,ch.input,ch.output)}}
  // ---- Limiter: drive into a fast ceiling, level-trimmed so the output sits just under full scale ----
  if(fx.limiter.enabled){const pr=fx.limiter.preset,a=fx.limiter.amount,driveDb=Math.min(2.5,Math.max(0,(pr==='Loudness catch'?1.5:0)+a*.01)),drive=ctx.createGain();drive.gain.value=dbToGain(driveDb);
@@ -1010,7 +1014,7 @@ export class AudioStudio{
   // A stem is re-rendered in the background whenever an effect changes. If that render runs flat out while the song is playing, it starves the
   // audio thread on a weak phone and the song stutters. While anything is playing or recording, render in short slices and rest between them
   // (the render takes longer, playback stays smooth). With nothing playing it runs at full speed.
-  const tier=perfTier(),share=tier==='low'?1.6:tier==='mid'?1:.5;
+  const tier=perfTier(),share=isSmoothFx()?2.4:tier==='low'?1.6:tier==='mid'?1:.5;
   return renderInChunks(off,{sliceSec:.3,rest:ms=>(this.playing||this.recording||this.nativeActive)&&!(typeof document!=='undefined'&&document.hidden)?Math.min(160,Math.max(8,ms*share)):0});   // never rest while the app is in the background (timers are throttled there)
  }
  private async startNative(tracks:Track[],onEnded:(()=>void)|undefined,from:number){
@@ -1149,7 +1153,7 @@ export class AudioStudio{
    const prep=nm.prepare(tracks,join);
    // A voice must never start silent: wait (briefly) for the vocal stems, and if they cannot be prepared play through Web Audio instead.
    let vocalsOk=nm.vocalsReady(tracks);
-   if(!vocalsOk){await Promise.race([prep.catch(()=>false),new Promise<void>(r=>setTimeout(r,3000))]);vocalsOk=nm.vocalsReady(tracks)}
+   if(!vocalsOk){await Promise.race([prep.catch(()=>false),new Promise<void>(r=>setTimeout(r,isSmoothFx()?9000:3000))]);vocalsOk=nm.vocalsReady(tracks)}
    if(vocalsOk&&await this.startNative(tracks,onEnded,from)){
     // Safety net: if rendering failed outright (nothing is rendering and layers are still missing), continue on Web Audio from here.
     void prep.then(ok=>{
@@ -1184,7 +1188,7 @@ export class AudioStudio{
   const latencyPenalty=(baseLatency>0.08||outputLatency>0.14)?0.62:(baseLatency>0.04||outputLatency>0.08)?0.8:1;
   const layerPenalty=clipCount>12?0.62:clipCount>8?0.78:clipCount>4?0.9:1;
   const baseLimit=tier==='low'?13:tier==='mid'?27:46;
-  const limit=Math.max(7,Math.floor(baseLimit*latencyPenalty*layerPenalty));
+  const limit=Math.max(isSmoothFx()?5:7,Math.floor(baseLimit*latencyPenalty*layerPenalty*(isSmoothFx()?.6:1)));
   liveLite=load>limit;
   // Convolution reverb is one of the heaviest live nodes. Keep the cap lower on
   // small phones and with many clips; offline export still renders every instance.
