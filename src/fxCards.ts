@@ -1,5 +1,5 @@
 import type {Track,EffectKey} from './audio';
-import {retuneForStrength} from './audio';
+import {retuneForStrength,syncDelayMs,currentBpm} from './audio';
 
 /** A one-tap card on the track. Its strength (0-100) is the only thing the user changes after the tap. */
 export type FxCard={
@@ -24,6 +24,8 @@ export type FxCard={
  levels?:Partial<Record<EffectKey,number>>;
  /** effect (delay): time between repeats in ms and how many repeats follow (0-100). */
  timeMs?:number;
+ /** effect (delay): beat division ('1/4','1/8','1/8d','1/16','1/8t'). The delay time follows the Studio tempo (metronome) and is kept in step when it changes. */
+ sync?:string;
  feedback?:number;
  presets?:Partial<Record<EffectKey,string>>;
 };
@@ -95,7 +97,7 @@ function cardChangeRaw(t:Track,card:FxCard):CardChange{
  for(const k of keys)eff={...eff,[k]:{...eff[k],enabled:card.strength>0,mix:(card.mix??100)*intensity,// Non-linear wet level makes small slider movements immediately audible.
    // Reverb room-size presets retain their character; other effects scale their depth non-linearly.
    amount:Math.min(100,(card.levels?.[k]??50)*(k==='eq'&&card.presets?.eq==='Telephone'?slider:k==='reverb'?1:intensity)*(k==='bass'||k==='transient'||(k==='eq'&&card.presets?.eq!=='Telephone')?1.42:1)),preset:card.presets?.[k]??eff[k].preset,
-   ...(k==='echo'&&card.timeMs!==undefined?{timeMs:card.timeMs,feedback:card.feedback??eff[k].feedback}:{})}};
+   ...(k==='echo'&&card.sync?{timeMs:syncDelayMs(currentBpm(),card.sync),feedback:card.feedback??eff[k].feedback,sync:card.sync}:k==='echo'&&card.timeMs!==undefined?{timeMs:card.timeMs,feedback:card.feedback??eff[k].feedback,sync:undefined}:{})}};
  return {over:{effects:eff,fxBase:t.fxBase?{...t.fxBase,...Object.fromEntries(keys.map(k=>[k,eff[k]]))}:undefined,manualFx:manual(t,keys),fxCards:replaceCard(t.fxCards,card)}};
 }
 

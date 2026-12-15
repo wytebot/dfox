@@ -40,8 +40,8 @@ export function migrateEffects<T extends Record<string,any>|undefined|null>(raw:
 export type EqBand={type:'lowshelf'|'peaking'|'highshelf';freq:number;q:number;gain:number};
 export const DEFAULT_EQ_BANDS:EqBand[]=[{type:'lowshelf',freq:100,q:.7,gain:0},{type:'peaking',freq:400,q:1,gain:0},{type:'peaking',freq:3000,q:1,gain:0},{type:'highshelf',freq:10000,q:.7,gain:0}];
 /** `bands` drives the parametric EQ; `decayS`/`preDelayMs`/`damping` (0..100) override the reverb room preset (unset = preset). */
-export type EffectState = {enabled:boolean; amount:number; mix:number; preset:string; timeMs?:number; feedback?:number; strength?:number;retuneSpeedMs?:number;bands?:EqBand[];/** De-esser: explicit listening frequency (Hz), threshold (dB) and maximum gain reduction (dB at amount 50; the amount slider scales it). When freqHz is set the de-esser uses these instead of its preset. */freqHz?:number;thresholdDb?:number;reductionDb?:number;/** Auto-pan speed in cycles per second (set by the Panning card). */rateHz?:number;decayS?:number;preDelayMs?:number;damping?:number};
-export type AudioClip = {id:string;buffer:AudioBuffer;offsetMs:number;/** Non-destructive fade lengths in milliseconds, applied during live playback and every render path. */fadeInMs?:number;fadeOutMs?:number;/** Crop memory: the untrimmed source and where this clip's buffer starts inside it. Used ONLY to widen the crop again; playback and export read `buffer`, so cropped audio never plays or exports. Ignored if `buffer` is no longer `trimmed` (clip was edited since). */full?:{buffer:AudioBuffer;startSec:number;trimmed:AudioBuffer};effects?:Record<EffectKey,EffectState>;volume?:number;pan?:number;pitchSemitones?:number;dry?:AudioBuffer;/** Set by Auto Clean (session only): the take is already repaired, steadied and levelled. */cleaned?:boolean;/** Vocal polish: settings used (saved), level name (saved) and the pre-polish buffer for Undo (session only, like `dry`). */polish?:{clean:number;power:number;width:number};polishLevel?:'light'|'balanced'|'strong';unpolished?:AudioBuffer};
+export type EffectState = {enabled:boolean;/** Echo only: beat division the delay time follows ('1/4','1/8','1/8d','1/16','1/8t'); `timeMs` is kept in step with the project tempo. */sync?:string; amount:number; mix:number; preset:string; timeMs?:number; feedback?:number; strength?:number;retuneSpeedMs?:number;bands?:EqBand[];/** De-esser: explicit listening frequency (Hz), threshold (dB) and maximum gain reduction (dB at amount 50; the amount slider scales it). When freqHz is set the de-esser uses these instead of its preset. */freqHz?:number;thresholdDb?:number;reductionDb?:number;/** Auto-pan speed in cycles per second (set by the Panning card). */rateHz?:number;decayS?:number;preDelayMs?:number;damping?:number};
+export type AudioClip = {id:string;buffer:AudioBuffer;offsetMs:number;/** Non-destructive fade lengths in milliseconds, applied during live playback and every render path. */fadeInMs?:number;fadeOutMs?:number;effects?:Record<EffectKey,EffectState>;volume?:number;pan?:number;pitchSemitones?:number;dry?:AudioBuffer;/** Set by Auto Clean (session only): the take is already repaired, steadied and levelled. */cleaned?:boolean;/** Vocal polish: settings used (saved), level name (saved) and the pre-polish buffer for Undo (session only, like `dry`). */polish?:{clean:number;power:number;width:number};polishLevel?:'light'|'balanced'|'strong';unpolished?:AudioBuffer;/** Crop (session only): the full take, where the kept part starts inside it, and the kept buffer itself. The tail can be dragged back only while `cur` is still the clip's buffer. */trimFull?:{buffer:AudioBuffer;startSec:number;cur:AudioBuffer}};
 export type Track = {id:string;name:string;kind:'vocal'|'beat'|'choir';color:string;buffer:AudioBuffer;clips?:AudioClip[];volume:number;pan:number;muted:boolean;solo:boolean;pitchSemitones?:number;voiceShift?:number;proTools?:string[];fxCards?:FxCard[];offsetMs?:number;effects:Record<EffectKey,EffectState>;/** Vocal tone plugins (Mud cut / Presence / Air), amounts 0..1, applied before the effects chain. */plugins?:PluginSettings;fxPresets?:string[];fxBase?:Record<EffectKey,EffectState>;manualFx?:EffectKey[];createdAt:number;/** Input trim in dB, applied before the effects chain (-24..+12). */trimDb?:number;/** Post-fader sends (0..100) to the shared reverb and echo buses. */sendReverb?:number;sendEcho?:number;/** Volume / pan lanes (time/value points). A lane with points replaces the static fader for that parameter. */automation?:TrackAutomation};
 export const hasSend=(t:Pick<Track,'sendReverb'|'sendEcho'>)=>(t.sendReverb||0)>0||(t.sendEcho||0)>0;
 export function trackClips(t:Track):AudioClip[]{return t.clips?.length?t.clips:[{id:`${t.id}:main`,buffer:t.buffer,offsetMs:t.offsetMs||0}]};
@@ -183,8 +183,7 @@ const REVERB_SPEC:Record<string,{t:number;pre:number;damp:number;early:number;de
 const springCache=new WeakMap<BaseAudioContext,Map<string,AudioBuffer>>();
 const PAR_SPEC:Record<string,{thr:number;ratio:number;att:number;rel:number}>={'New York punch':{thr:-36,ratio:12,att:.003,rel:.15},'Heavy parallel':{thr:-46,ratio:20,att:.001,rel:.25},'Smooth glue':{thr:-28,ratio:5,att:.012,rel:.3}};
 const SPRING_SPEC:Record<string,{decay:number;boing:number;dark:number}>={'Surf twang':{decay:2.2,boing:.75,dark:.35},'Dub tank':{decay:3.2,boing:.45,dark:.6},'Short spring':{decay:1.1,boing:.6,dark:.25}};
-export function springImpulse(ctx:BaseAudioContext,amount:number,preset:string):AudioBuffer{return drain(springSteps(ctx,amount,preset))}
-function* springSteps(ctx:BaseAudioContext,amount:number,preset:string):Generator<void,AudioBuffer>{
+export function springImpulse(ctx:BaseAudioContext,amount:number,preset:string):AudioBuffer{
  const sp=SPRING_SPEC[preset]||SPRING_SPEC['Surf twang'];
  const a=clamp(Number.isFinite(amount)?amount:0,0,100)/100,sr=ctx.sampleRate;
  const live=typeof OfflineAudioContext==='undefined'||!(ctx instanceof OfflineAudioContext),stem=!live&&stemRender&&perfTier()!=='high';
@@ -199,7 +198,6 @@ function* springSteps(ctx:BaseAudioContext,amount:number,preset:string):Generato
   const flutter=c?31:27,off=c?.0015:0;   // the second side is offset and detuned to decorrelate the channels
   let lp=0;
   for(let i=0;i<len;i++){
-   if((i&16383)===0)yield;
    const t=i/sr,tb=t-off;let v=0;
    if(tb>=0&&tb<.09){const phase=2*Math.PI*(180*tb+(820/38)*(1-Math.exp(-38*tb)));v+=sp.boing*Math.sin(phase)*Math.exp(-tb*30)}
    const env=Math.exp(-6.91*t/decay),k=clamp(.85-sp.dark*Math.min(1,t/decay)*.8,.05,.95);
@@ -209,20 +207,10 @@ function* springSteps(ctx:BaseAudioContext,amount:number,preset:string):Generato
    d[i]=v;peak=Math.max(peak,Math.abs(v));
   }
  }
- const g=peak>0?.9/peak:1;for(const d of chans)for(let i=0;i<d.length;i++){if((i&32767)===0)yield;d[i]*=g}
+ const g=peak>0?.9/peak:1;for(const d of chans)for(let i=0;i<d.length;i++)d[i]*=g;
  return rememberIr(cache,key,b);
 }
-/** Impulse responses are long loops (up to ~3 s of stereo samples). Built in one go on the main thread they froze the UI and the scheduler for tens of
- *  milliseconds, which is when a reverb or delay edit stuttered. They are written as generators that yield every ~16k samples: offline rendering drains
- *  them at once (same result as before), while live playback builds them in small time slices BEFORE the graph needs them (see prewarmFx). */
-const drain=<T,>(g:Generator<void,T>):T=>{let r=g.next();while(!r.done)r=g.next();return r.value};
-async function runSliced<T>(g:Generator<void,T>,budgetMs=4):Promise<T>{
- let r=g.next(),t=performance.now();
- while(!r.done){if(performance.now()-t>budgetMs){await new Promise<void>(res=>setTimeout(res,0));t=performance.now()}r=g.next()}
- return r.value;
-}
-function impulse(ctx:BaseAudioContext,amount:number,preset:string,over:{decayS?:number;preDelayMs?:number;damping?:number}={}){return drain(impulseSteps(ctx,amount,preset,over))}
-function* impulseSteps(ctx:BaseAudioContext,amount:number,preset:string,over:{decayS?:number;preDelayMs?:number;damping?:number}={}):Generator<void,AudioBuffer>{
+function impulse(ctx:BaseAudioContext,amount:number,preset:string,over:{decayS?:number;preDelayMs?:number;damping?:number}={}){
  amount=Math.round(Math.max(0,Math.min(100,amount))/10)*10; // steps of 10: a slider drag reuses cached impulses instead of generating a new one per step
  const cache=impulseCache.get(ctx)||new Map<string,AudioBuffer>();if(!impulseCache.has(ctx))impulseCache.set(ctx,cache);
  const live=typeof OfflineAudioContext==='undefined'||!(ctx instanceof OfflineAudioContext),stem=!live&&stemRender&&perfTier()!=='high';
@@ -235,7 +223,6 @@ function* impulseSteps(ctx:BaseAudioContext,amount:number,preset:string,over:{de
   const d=b.getChannelData(c);let seed=(c+1)*2654435761>>>0;const rnd=()=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296*2-1};
   let lp=0;
   for(let i=pre;i<length;i++){
-   if((i&16383)===0)yield;
    const t=(i-pre)/sr,env=Math.exp(-6.91*t/decay);            // -60 dB at the decay time
    const fade=Math.min(1,t/.012);                            // soft onset keeps words intelligible
    // high frequencies decay faster: one-pole low-pass whose cutoff falls with time
@@ -250,13 +237,31 @@ function* impulseSteps(ctx:BaseAudioContext,amount:number,preset:string,over:{de
  }
  return rememberIr(cache,cacheKey,b);
 }
-/** Seconds the longest reverb on these tracks keeps ringing after the audio ends (0 when there is none). */
+/** Beats per repeat for each tempo-synced delay division. */
+export const SYNC_BEATS:Record<string,number>={'1/4':1,'1/8':.5,'1/8d':.75,'1/16':.25,'1/8t':1/3};
+/** Delay time in ms that lands on the metronome grid at `bpm`. A division too long for the delay line (1.4 s) is halved until it fits. */
+export function syncDelayMs(bpm:number,division:string){
+ const b=Math.max(40,Math.min(240,bpm||120));let ms=60000/b*(SYNC_BEATS[division]??.5);
+ while(ms>1400)ms/=2;
+ return Math.round(Math.max(20,ms)*10)/10;
+}
+/** The tempo shown in Studio (the metronome and grid use the same value). */
+export function currentBpm(){try{return Math.max(40,Math.min(240,Number(localStorage.getItem('dfox.bpm'))||120))}catch{return 120}}
+const ECHO_PRESET_MS:Record<string,number>={'Right to left':420,'8th note bounce':240,'Resonant buzz':90,'Slinky':310,'Coin drop':160,'Slapback':110,'Dotted quarter':360,'Ping-pong':430,'Triplet bounce':320};
+/** Seconds an echo's repeats take to die away (to about -50 dB), so they are not cut off when the audio ends. Capped at 8 s. */
+function echoTail(e:EffectState){
+ const pr=e.preset,t=clamp((e.timeMs??(ECHO_PRESET_MS[pr]??180))/1000,.02,1.4),fb=clamp((e.feedback??Math.min(72,8+e.amount*.5))/100,0,.78),g=(pr==='Ping-pong'||pr==='Right to left')?Math.max(.35,fb):fb;
+ const n=g<.02?1:Math.ceil(Math.log(.003)/Math.log(g));
+ return Math.min(8,t*(n+1));
+}
+/** Seconds the longest reverb or echo on these tracks keeps ringing after the audio ends (0 when there is none). */
 export function reverbTail(tracks:Track[]){
  const of=(preset:string,amount:number,decayS?:number,preMs?:number)=>{const sp=REVERB_SPEC[preset]||REVERB_SPEC['Small club'];return(decayS??sp.t*(.7+amount/160))+(preMs==null?sp.pre:preMs/1000)};
  let tail=0;
  for(const t of tracks){
   if(t.sendReverb)tail=Math.max(tail,of('Large hall',55));
-  for(const c of trackClips(t)){const r=(c.effects||t.effects)?.reverb;if(r?.enabled)tail=Math.max(tail,of(r.preset,r.amount,r.decayS,r.preDelayMs))}
+  if(t.sendEcho)tail=Math.max(tail,1.6);
+  for(const c of trackClips(t)){const fx=c.effects||t.effects,r=fx?.reverb;if(r?.enabled)tail=Math.max(tail,of(r.preset,r.amount,r.decayS,r.preDelayMs));if(fx?.echo?.enabled)tail=Math.max(tail,echoTail(fx.echo))}
  }
  return tail;
 }
@@ -507,7 +512,7 @@ if(fx.gate.enabled&&fx.gate.amount>0){
  }
  // ---- Echo: filtered feedback (repeats get darker and thinner like tape/analogue delays), true ping-pong for the stereo presets ----
  if(fx.echo.enabled){
-  const pr=fx.echo.preset,presetTime=pr==='Right to left'?420:pr==='8th note bounce'?240:pr==='Resonant buzz'?90:pr==='Slinky'?310:pr==='Coin drop'?160:pr==='Slapback'?110:pr==='Dotted quarter'?360:pr==='Ping-pong'?430:pr==='Triplet bounce'?320:180;
+  const pr=fx.echo.preset,presetTime=ECHO_PRESET_MS[pr]??180;
   const t=clamp((fx.echo.timeMs??presetTime)/1000,.02,1.4),fbv=clamp((fx.echo.feedback??Math.min(72,8+fx.echo.amount*.5))/100,0,.78),pp=pr==='Ping-pong'||pr==='Right to left';
   const loop=()=>series(ctx,[bq(ctx,'highpass',230,.7),bq(ctx,'lowpass',pr==='Resonant buzz'?7000:4600,.7)]);
   if(!pp){const d=ctx.createDelay(1.5),fb=ctx.createGain(),f=loop();d.delayTime.value=t;fb.gain.value=fbv;last.connect(d);d.connect(f.input);f.output.connect(fb);fb.connect(d);const outG=ctx.createGain();outG.gain.value=1;f.output.connect(outG);last=effectMix(ctx,last,d,fx.echo,outG)}
@@ -656,7 +661,7 @@ function applyBeatPocket(ctx: BaseAudioContext, source: AudioNode): AudioNode {
 
 /** Thrown when a render is cancelled through its AbortSignal. */
 export class RenderCancelled extends Error{constructor(){super('Render cancelled');this.name='RenderCancelled'}}
-export type RenderOptions={signal?:AbortSignal;onProgress?:(fraction:number)=>void};
+export type RenderOptions={signal?:AbortSignal;onProgress?:(fraction:number)=>void;/** Slice length in seconds (default ~1 s). */sliceSec?:number;/** Called after each slice with how long it took (ms); returns ms to rest before the next slice. Lets a background render share the CPU with live playback. */rest?:(sliceMs:number)=>number};
 /** Renders an OfflineAudioContext in ~1 s slices using suspend()/resume(), so progress is real (frames actually rendered) and a
  * cancel takes effect at the next slice boundary instead of after the whole mix. Suspend times must be multiples of the 128-frame
  * render quantum; a render with no usable boundaries falls back to a single startRendering(). */
@@ -665,7 +670,7 @@ async function renderInChunks(off:OfflineAudioContext,opts?:RenderOptions,from=0
  const check=()=>{if(opts?.signal?.aborted)throw new RenderCancelled()};
  check();
  const quantum=128,total=off.length,rate=off.sampleRate;
- const step=Math.max(quantum,Math.ceil(rate/quantum)*quantum),maxSlices=240;
+ const step=Math.max(quantum,Math.ceil((opts?.sliceSec||1)*rate/quantum)*quantum),maxSlices=240;
  const slice=Math.max(step,Math.ceil(total/maxSlices/quantum)*quantum);
  const marks:number[]=[];for(let f=slice;f<total-quantum;f+=slice)marks.push(f);
  // Suspends are registered before rendering starts so every boundary is guaranteed to be hit.
@@ -674,10 +679,15 @@ async function renderInChunks(off:OfflineAudioContext,opts?:RenderOptions,from=0
  const done=off.startRendering();
  done.catch(()=>{});
  try{
+  let sliceT0=performance.now();
   for(let i=0;i<marks.length;i++){
    await gates[i];
    if(opts?.signal?.aborted){throw new RenderCancelled()}
    report(marks[i]/total);
+   const rest=opts?.rest?opts.rest(performance.now()-sliceT0):0;
+   if(rest>0)await new Promise<void>(r=>setTimeout(r,rest));
+   if(opts?.signal?.aborted){throw new RenderCancelled()}
+   sliceT0=performance.now();
    await off.resume();
   }
   const out=await done;report(1);return out;
@@ -866,7 +876,6 @@ export class AudioStudio{
   const req=this.monitorRequest;if(!req)return;
   const gen=++this.monitorGen;
   const fx=this.monitorFx(req.fx);
-  if(!raw)await this.prewarmFx([fx as Record<string,EffectState>]).catch(()=>false);
   const stream=await this.requestMic();
   const tunerOk=!raw&&!!req.tune&&(!!(fx.pitch?.enabled&&(fx.pitch.strength??0)>0)||!!req.tune.shift)?await this.prepareTuner():false;
   if(gen!==this.monitorGen||!this.monitorRequest)return;   // superseded by a newer edit, or monitoring was switched off
@@ -998,7 +1007,11 @@ export class AudioStudio{
   if(!Number.isSafeInteger(frames)||frames>sr*8*60+sr*12)throw new Error('Layer too long to prepare');
   const off=new OfflineAudioContext(2,frames,sr),src=off.createBufferSource();src.buffer=clip.buffer;src.playbackRate.value=rate;
   const edge=off.createGain(),clipFade=off.createGain(),trim=trimNode(off,track);src.connect(edge);edge.connect(clipFade);clipFade.connect(trim);let chain:AudioNode;stemRender=true;try{chain=connectTrackEffects(off,trim,clip.effects||track.effects,0,[],track.plugins)}finally{stemRender=false}chain.connect(off.destination);src.start(0);edgeFades(edge,0,clip.buffer.duration/rate);scheduleClipFade(clipFade,clip,0,clip.buffer.duration/rate,rate);
-  return off.startRendering();
+  // A stem is re-rendered in the background whenever an effect changes. If that render runs flat out while the song is playing, it starves the
+  // audio thread on a weak phone and the song stutters. While anything is playing or recording, render in short slices and rest between them
+  // (the render takes longer, playback stays smooth). With nothing playing it runs at full speed.
+  const tier=perfTier(),share=tier==='low'?1.6:tier==='mid'?1:.5;
+  return renderInChunks(off,{sliceSec:.3,rest:ms=>(this.playing||this.recording||this.nativeActive)&&!(typeof document!=='undefined'&&document.hidden)?Math.min(160,Math.max(8,ms*share)):0});   // never rest while the app is in the background (timers are throttled there)
  }
  private async startNative(tracks:Track[],onEnded:(()=>void)|undefined,from:number){
   const nm=this.native!,soloing=tracks.some(t=>t.solo);
@@ -1054,21 +1067,6 @@ export class AudioStudio{
    window.setTimeout(()=>void tick(),Math.max(nativePollMs(),Math.min(160,(performance.now()-t0)*1.5)));
   };
   void tick();
- }
- /** Builds, in small slices, the reverb / spring impulses the live graph is about to ask for (same settings `liveRoom` uses), so building the graph
-  *  finds them cached and never blocks on generating one. Every effect stays on: this only changes WHEN the impulse is computed. Resolves true if it had to build any. */
- private async prewarmFx(fxs:Record<string,EffectState>[],sends=false){
-  const tier=perfTier(),amount=tier==='low'?40:tier==='mid'?52:62;
-  const jobs=new Map<string,()=>Generator<void,AudioBuffer>>();
-  for(const fx of fxs){
-   const rv=fx.reverb,sp=fx.spring;
-   if(rv?.enabled){const p=rv.preset in REVERB_SPEC?rv.preset:'Medium room';jobs.set('r:'+p,()=>impulseSteps(this.ctx,amount,p))}
-   if(sp?.enabled){const p=sp.preset in SPRING_SPEC?sp.preset:'Surf twang';jobs.set('s:'+p,()=>springSteps(this.ctx,amount,p))}
-  }
-  if(sends)jobs.set('r:Large hall',()=>impulseSteps(this.ctx,55,'Large hall'));
-  let built=false;
-  for(const make of jobs.values()){const t0=performance.now();await runSliced(make());if(performance.now()-t0>8)built=true}
-  return built;
  }
  /** One shared reverb per room setting for the whole session (created on first use). Many clips with the same room share one convolver, which keeps the CPU load low. */
  private revBusFor(rv:EffectState):GainNode{
@@ -1133,8 +1131,6 @@ export class AudioStudio{
  /** `seamless`: rebuild the graph (effect/pitch changes) WITHOUT a gap: the new graph starts in sync and the old one cross-fades out. */
  async play(tracks:Track[],onEnded?:()=>void,from=0,seamless=false){
   await this.ready();
-  // Impulses first, in small slices, while any running playback keeps going: the swap below starts from the CURRENT position, so waiting here costs no sync.
-  if(!this.native||this.native.failed||this.forceWeb||tracks.some(hasSend)||tracks.some(hasAutomation))await this.prewarmFx(tracks.flatMap(t=>trackClips(t).map(c=>(c.effects||t.effects) as Record<string,EffectState>)),tracks.some(hasSend)).catch(()=>false);
   const nm=this.native;
    this.beatPocketEnabled=false;   // the automatic EQ dip on the beat is off: nothing is processed unless the user adds it
   // Sends live in the Web Audio graph only (the native mixer plays pre-rendered per-layer stems), so a session that uses them plays through Web Audio.
@@ -1199,12 +1195,7 @@ export class AudioStudio{
   const hasRev=audible.some(t=>trackClips(t).some(c=>(c.effects||t.effects).reverb?.enabled));
   if(!swap){this.liveRevBuses=new Map();this.liveSpringBuses=new Map()}   // a seamless rebuild keeps the running reverb so adding an effect does not restart the convolver
   this.sends=audible.some(hasSend)?buildSendBuses(this.ctx,bus,this.revBusFor({preset:'Large hall',amount:55} as EffectState)):undefined;
-  // Hand-over between the old and the new graph. Both play the same dry audio in sync, so a linear cross-fade keeps the level constant. With a delay
-  // on, the old graph's repeats are still ringing and the new graph's delay line starts empty: a 20 ms cut chopped the repeats on every edit (heard as
-  // a stutter). A slightly longer cross-fade lets the old repeats die away while the new ones fill in. Reverb rooms already survive the swap.
-  const hasEcho=audible.some(t=>trackClips(t).some(c=>(c.effects||t.effects).echo?.enabled));
-  const xfade=hasEcho?.16:.02;
-  if(swap){bus.gain.setValueAtTime(0,this.ctx.currentTime);bus.gain.setValueAtTime(0,when);bus.gain.linearRampToValueAtTime(1,when+xfade)}
+  if(swap){bus.gain.setValueAtTime(0,this.ctx.currentTime);bus.gain.setValueAtTime(0,when);bus.gain.linearRampToValueAtTime(1,when+.02)}
   // every track gets a (possibly silent) source so mute/solo can be toggled live without a restart
   for(const t of tracks)this.addTrack(t,when,startFrom,audibleOf(t));
   {
@@ -1216,7 +1207,7 @@ export class AudioStudio{
   this.liveRevTail=reverbTail(tracks.filter(audibleOf))>0;
   this.playing=true;this.startAt=when-startFrom;this.duration=Math.max(...tracks.map(t=>trackSpan(t).end));
   this.endTimer=window.setTimeout(()=>{this.stop();onEnded?.()},Math.max(0,this.duration-startFrom+reverbTail(tracks.filter(audibleOf)))*1000+250);
-  if(old)this.retire(old,when,xfade);
+  if(old)this.retire(old,when);
   return true;
  }
  /** Level + pan of one live clip node: follows the automation lane when the track has one, otherwise the static fader. */
