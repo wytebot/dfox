@@ -18,3 +18,13 @@ Not verified on a device: needs a rebuild of the APK and a listening test on the
 # Crop (scissors)
 - Place the white line, tap the scissors (crop is ON, starting at that spot), then move the white line forward or back: once you let go, the section between the spot and the line is removed from every track at once and the gap closes. Repeat from the new spot as often as needed. Tap the scissors again to turn crop OFF: moving the line no longer crops anything. Each cut is one Undo step.
 - Volume/pan automation points are shifted with the cut. Clip pieces after the cut get new ids.
+
+# Reverb / delay stutter on vocals (round 2)
+- Cause found in code: changing reverb or echo re-renders that layer's stem offline (OfflineAudioContext). That render ran flat out while the song was
+  playing, so on a weak phone it competed with the audio thread and playback stuttered. `renderClipStem` now renders in 0.3 s slices and rests between
+  slices while anything is playing or recording (rest = slice time x 1.6 low tier / 1 mid / 0.5 high, 8-160 ms). With nothing playing it runs at full
+  speed. Trade-off: while playing, a new effect arrives a little later (the layer keeps its previous sound until the new stem is ready, then cross-fades).
+- Echo repeats are now counted in `reverbTail` (stem length, playback end and export length). Before, only reverb was, so long or high-feedback delays were
+  chopped at the end of the clip and playback stopped while repeats were still ringing. Tail = time to about -50 dB, capped at 8 s; echo sends count 1.6 s.
+- Echo preset times moved into one table (`ECHO_PRESET_MS`) shared by the chain and the tail maths. Sound is unchanged.
+- Not verified on a device: needs an APK rebuild and a listening test while playing and adding reverb / echo to a vocal.

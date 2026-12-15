@@ -169,3 +169,14 @@ Tests: `npm run test:effects` (mock-graph smoke test, `tests/test-new-effects.cj
 - Reworked effect-card strength mapping with a perceptual curve so short slider movements create a clearly audible increase instead of barely changing the sound.
 - Kept zero strength fully off and 100% at the card's authored maximum; reverb room-size character remains intact while its wet mix follows the stronger curve.
 - Added regression coverage for low, mid, full and zero strength, including Spring Reverb.
+
+## Beat-synced delay
+- Delay cards: Beat Sync 1/4, 1/8, Dotted 1/8, 1/16, Triplet and Ping-Pong. The delay time is worked out from the Studio tempo (the same BPM the metronome and grid use), so repeats land on the beat.
+- Changing the tempo re-times every synced delay automatically (one undo step; nothing happens when no delay is synced).
+- Divisions too long for the 1.4 s delay line (very slow tempos) are halved until they fit.
+
+## Robustness pass
+- Saving: the session-only crop data (`trimFull`) is stripped from the stored clip, so a cropped clip saves and reloads like any other (without it, the save would have tried to store a raw AudioBuffer). It also counts toward the undo-history memory budget.
+- Stem re-render rests between slices only while playing/recording and never while the app is in the background.
+- Crop: a clip can never be cut below a few milliseconds or past the end of its take.
+- New test: `npm run test:sync` (tempo maths, synced cards, delay tails). `test:effects`, `test:fades`, `test:fxcards`, `test:automation` still pass.
