@@ -180,3 +180,18 @@ Tests: `npm run test:effects` (mock-graph smoke test, `tests/test-new-effects.cj
 - Stem re-render rests between slices only while playing/recording and never while the app is in the background.
 - Crop: a clip can never be cut below a few milliseconds or past the end of its take.
 - New test: `npm run test:sync` (tempo maths, synced cards, delay tails). `test:effects`, `test:fades`, `test:fxcards`, `test:automation` still pass.
+
+## Instant effect changes (2026-12-15)
+- Effect Mix sliders now move the wet/dry gains in place on the live graph: no rebuild, no restart, heard as you drag (`updateLive` + wet/dry registry in `audio.ts`).
+- Any other effect change while playing hops onto the live Web Audio graph immediately instead of waiting for a native stem re-render, and rebuilds seamlessly after ~60 ms (was 900 ms for slider drags, 220 ms for toggles). Native playback takes over again 1.4 s after the controls rest (`beginLiveEdit`).
+- Live monitor chain rebuild during a drag: 120 ms -> 40 ms.
+
+## Reverb stutter pass (2026-12-15)
+- Reverb Mix and Amount now move in place on the live graph (no rebuild). The shared room is fixed per preset, so only the preset needs a new room.
+- Rebuild pause after a non-in-place change is 220 ms in Smooth mode / low tier (60 ms otherwise): one rebuild per burst of slider moves.
+- Smooth mode no longer hands playback back to native after an edit: the stable live graph keeps playing, so no stem render or switch-over can interrupt it.
+
+## Adaptive noise guard (2026-12-15)
+- New `dfox-voice-gate.worklet.js` (live monitor and web recording) and `src/voiceGate.ts` (finished native takes): a gate that learns the input's own noise floor (lowest level of the last ~3 s), opens ~12 dB above it and closes to -30 dB between words. Hiss ("sss"), breath and room "ahhh" noise are removed at any mic gain; the old fixed -42 dB threshold missed noise once the level was raised.
+- It runs ahead of the existing band-split hiss expander. Same Studio setting, now named "Noise guard". Applies the next time the mic starts or you record.
+- Synthetic test: noise from -55 to -35 dB dropped about 29 dB between phrases at every level, voice level unchanged.
