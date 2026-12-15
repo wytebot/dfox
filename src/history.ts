@@ -13,7 +13,7 @@ export function trimHistory(stack:Project[],current:Project):Project[]{
  const seen=new Set<AudioBuffer>();
  const bytesOf=(p:Project)=>{
   let n=0;
-  for(const t of p.tracks)for(const c of trackClips(t))for(const b of [c.buffer,c.dry,c.unpolished]){
+  for(const t of p.tracks)for(const c of trackClips(t))for(const b of [c.buffer,c.dry,c.unpolished,c.trimFull?.buffer]){
    if(b&&!seen.has(b)){seen.add(b);n+=b.length*b.numberOfChannels*4}
   }
   return n;
