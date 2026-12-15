@@ -152,3 +152,8 @@
 Studio Settings > Audio > "Effects performance: Auto / Smooth (slow phones)" (`getFxMode`/`setFxMode` in `perf.ts`, key `dfox.fx-mode`).
 Smooth forces the low tier (largest buffers, 1 shared reverb room with the shortest tail, 1 live convolver), tightens the live load budget (x0.6), also skips exciter/transient/bitcrusher and the private "Behind you" room convolver in the LIVE graph, waits up to 9 s for native stems before falling back to Web Audio, and renders stems with longer rests so playback is not starved. Export and the stems keep every effect.
 Not run on a device (no node_modules here): run `npm run build:strict` and test Reverb + Spring + Behind you on a slow phone with Smooth on.
+
+## Hiss guard (2026-12-15)
+Cause of the "shhh / untuned radio" noise: the mic is captured raw (noiseSuppression/autoGainControl off, native Oboe stream too) and nothing lowered its noise floor, so it was heard in the live monitor and in every take.
+Fix: `hissGuard()` in `audio.ts`, a downward expander on the band above ~2.8 kHz only (threshold about -42 dB, max -14 dB, out = low + (in - low) x gain, so the voice is untouched). It runs in `inputChain()` (live monitor and Web Audio recording) and, for native takes, offline via `hissGuardBuffer()` in `useStudio.ts` right after recording. Toggle: Studio Settings > Audio > "Hiss guard" (default on, key `dfox.hiss-guard`).
+Simulated here with plain JS biquads: hiss at -60..-45 dBFS drops 6-9 dB overall (more in the hiss band), a -30 and -22 dBFS voice changes 0.00 dB. Not run on a device: run `npm run build:strict` and record on a phone with and without the toggle.
