@@ -1,9 +1,9 @@
 // DFox service worker
 // - navigations: network first, fall back to the cached shell (so a new deploy is never hidden behind a stale index.html)
 // - same-origin assets: stale-while-revalidate (Vite hashes bundle names, images rarely change)
-const CACHE = 'dfox-shell-v8';
+const CACHE = 'dfox-shell-v9';
 // worklets are pre-cached so recording, live Auto Tune and the master limiter still load when the app starts offline
-const SHELL = ['/', '/manifest.webmanifest', '/icons/icon-192.png', '/audio-recorder.worklet.js', '/dfox-limiter.worklet.js', '/dfox-tuner.worklet.js'];
+const SHELL = ['/', '/manifest.webmanifest', '/icons/icon-192.png', '/audio-recorder.worklet.js', '/dfox-limiter.worklet.js', '/dfox-tuner.worklet.js', '/dfox-voice-gate.worklet.js'];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
