@@ -41,7 +41,7 @@ export type EqBand={type:'lowshelf'|'peaking'|'highshelf';freq:number;q:number;g
 export const DEFAULT_EQ_BANDS:EqBand[]=[{type:'lowshelf',freq:100,q:.7,gain:0},{type:'peaking',freq:400,q:1,gain:0},{type:'peaking',freq:3000,q:1,gain:0},{type:'highshelf',freq:10000,q:.7,gain:0}];
 /** `bands` drives the parametric EQ; `decayS`/`preDelayMs`/`damping` (0..100) override the reverb room preset (unset = preset). */
 export type EffectState = {enabled:boolean; amount:number; mix:number; preset:string; timeMs?:number; feedback?:number; strength?:number;retuneSpeedMs?:number;bands?:EqBand[];/** De-esser: explicit listening frequency (Hz), threshold (dB) and maximum gain reduction (dB at amount 50; the amount slider scales it). When freqHz is set the de-esser uses these instead of its preset. */freqHz?:number;thresholdDb?:number;reductionDb?:number;/** Auto-pan speed in cycles per second (set by the Panning card). */rateHz?:number;decayS?:number;preDelayMs?:number;damping?:number};
-export type AudioClip = {id:string;buffer:AudioBuffer;offsetMs:number;/** Non-destructive fade lengths in milliseconds, applied during live playback and every render path. */fadeInMs?:number;fadeOutMs?:number;effects?:Record<EffectKey,EffectState>;volume?:number;pan?:number;pitchSemitones?:number;dry?:AudioBuffer;/** Set by Auto Clean (session only): the take is already repaired, steadied and levelled. */cleaned?:boolean;/** Vocal polish: settings used (saved), level name (saved) and the pre-polish buffer for Undo (session only, like `dry`). */polish?:{clean:number;power:number;width:number};polishLevel?:'light'|'balanced'|'strong';unpolished?:AudioBuffer};
+export type AudioClip = {id:string;buffer:AudioBuffer;offsetMs:number;/** Non-destructive fade lengths in milliseconds, applied during live playback and every render path. */fadeInMs?:number;fadeOutMs?:number;/** Crop memory: the untrimmed source and where this clip's buffer starts inside it. Used ONLY to widen the crop again; playback and export read `buffer`, so cropped audio never plays or exports. Ignored if `buffer` is no longer `trimmed` (clip was edited since). */full?:{buffer:AudioBuffer;startSec:number;trimmed:AudioBuffer};effects?:Record<EffectKey,EffectState>;volume?:number;pan?:number;pitchSemitones?:number;dry?:AudioBuffer;/** Set by Auto Clean (session only): the take is already repaired, steadied and levelled. */cleaned?:boolean;/** Vocal polish: settings used (saved), level name (saved) and the pre-polish buffer for Undo (session only, like `dry`). */polish?:{clean:number;power:number;width:number};polishLevel?:'light'|'balanced'|'strong';unpolished?:AudioBuffer};
 export type Track = {id:string;name:string;kind:'vocal'|'beat'|'choir';color:string;buffer:AudioBuffer;clips?:AudioClip[];volume:number;pan:number;muted:boolean;solo:boolean;pitchSemitones?:number;voiceShift?:number;proTools?:string[];fxCards?:FxCard[];offsetMs?:number;effects:Record<EffectKey,EffectState>;/** Vocal tone plugins (Mud cut / Presence / Air), amounts 0..1, applied before the effects chain. */plugins?:PluginSettings;fxPresets?:string[];fxBase?:Record<EffectKey,EffectState>;manualFx?:EffectKey[];createdAt:number;/** Input trim in dB, applied before the effects chain (-24..+12). */trimDb?:number;/** Post-fader sends (0..100) to the shared reverb and echo buses. */sendReverb?:number;sendEcho?:number;/** Volume / pan lanes (time/value points). A lane with points replaces the static fader for that parameter. */automation?:TrackAutomation};
 export const hasSend=(t:Pick<Track,'sendReverb'|'sendEcho'>)=>(t.sendReverb||0)>0||(t.sendEcho||0)>0;
 export function trackClips(t:Track):AudioClip[]{return t.clips?.length?t.clips:[{id:`${t.id}:main`,buffer:t.buffer,offsetMs:t.offsetMs||0}]};
@@ -183,7 +183,8 @@ const REVERB_SPEC:Record<string,{t:number;pre:number;damp:number;early:number;de
 const springCache=new WeakMap<BaseAudioContext,Map<string,AudioBuffer>>();
 const PAR_SPEC:Record<string,{thr:number;ratio:number;att:number;rel:number}>={'New York punch':{thr:-36,ratio:12,att:.003,rel:.15},'Heavy parallel':{thr:-46,ratio:20,att:.001,rel:.25},'Smooth glue':{thr:-28,ratio:5,att:.012,rel:.3}};
 const SPRING_SPEC:Record<string,{decay:number;boing:number;dark:number}>={'Surf twang':{decay:2.2,boing:.75,dark:.35},'Dub tank':{decay:3.2,boing:.45,dark:.6},'Short spring':{decay:1.1,boing:.6,dark:.25}};
-export function springImpulse(ctx:BaseAudioContext,amount:number,preset:string):AudioBuffer{
+export function springImpulse(ctx:BaseAudioContext,amount:number,preset:string):AudioBuffer{return drain(springSteps(ctx,amount,preset))}
+function* springSteps(ctx:BaseAudioContext,amount:number,preset:string):Generator<void,AudioBuffer>{
  const sp=SPRING_SPEC[preset]||SPRING_SPEC['Surf twang'];
  const a=clamp(Number.isFinite(amount)?amount:0,0,100)/100,sr=ctx.sampleRate;
  const live=typeof OfflineAudioContext==='undefined'||!(ctx instanceof OfflineAudioContext),stem=!live&&stemRender&&perfTier()!=='high';
@@ -198,6 +199,7 @@ export function springImpulse(ctx:BaseAudioContext,amount:number,preset:string):
   const flutter=c?31:27,off=c?.0015:0;   // the second side is offset and detuned to decorrelate the channels
   let lp=0;
   for(let i=0;i<len;i++){
+   if((i&16383)===0)yield;
    const t=i/sr,tb=t-off;let v=0;
    if(tb>=0&&tb<.09){const phase=2*Math.PI*(180*tb+(820/38)*(1-Math.exp(-38*tb)));v+=sp.boing*Math.sin(phase)*Math.exp(-tb*30)}
    const env=Math.exp(-6.91*t/decay),k=clamp(.85-sp.dark*Math.min(1,t/decay)*.8,.05,.95);
@@ -207,10 +209,20 @@ export function springImpulse(ctx:BaseAudioContext,amount:number,preset:string):
    d[i]=v;peak=Math.max(peak,Math.abs(v));
   }
  }
- const g=peak>0?.9/peak:1;for(const d of chans)for(let i=0;i<d.length;i++)d[i]*=g;
+ const g=peak>0?.9/peak:1;for(const d of chans)for(let i=0;i<d.length;i++){if((i&32767)===0)yield;d[i]*=g}
  return rememberIr(cache,key,b);
 }
-function impulse(ctx:BaseAudioContext,amount:number,preset:string,over:{decayS?:number;preDelayMs?:number;damping?:number}={}){
+/** Impulse responses are long loops (up to ~3 s of stereo samples). Built in one go on the main thread they froze the UI and the scheduler for tens of
+ *  milliseconds, which is when a reverb or delay edit stuttered. They are written as generators that yield every ~16k samples: offline rendering drains
+ *  them at once (same result as before), while live playback builds them in small time slices BEFORE the graph needs them (see prewarmFx). */
+const drain=<T,>(g:Generator<void,T>):T=>{let r=g.next();while(!r.done)r=g.next();return r.value};
+async function runSliced<T>(g:Generator<void,T>,budgetMs=4):Promise<T>{
+ let r=g.next(),t=performance.now();
+ while(!r.done){if(performance.now()-t>budgetMs){await new Promise<void>(res=>setTimeout(res,0));t=performance.now()}r=g.next()}
+ return r.value;
+}
+function impulse(ctx:BaseAudioContext,amount:number,preset:string,over:{decayS?:number;preDelayMs?:number;damping?:number}={}){return drain(impulseSteps(ctx,amount,preset,over))}
+function* impulseSteps(ctx:BaseAudioContext,amount:number,preset:string,over:{decayS?:number;preDelayMs?:number;damping?:number}={}):Generator<void,AudioBuffer>{
  amount=Math.round(Math.max(0,Math.min(100,amount))/10)*10; // steps of 10: a slider drag reuses cached impulses instead of generating a new one per step
  const cache=impulseCache.get(ctx)||new Map<string,AudioBuffer>();if(!impulseCache.has(ctx))impulseCache.set(ctx,cache);
  const live=typeof OfflineAudioContext==='undefined'||!(ctx instanceof OfflineAudioContext),stem=!live&&stemRender&&perfTier()!=='high';
@@ -223,6 +235,7 @@ function impulse(ctx:BaseAudioContext,amount:number,preset:string,over:{decayS?:
   const d=b.getChannelData(c);let seed=(c+1)*2654435761>>>0;const rnd=()=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296*2-1};
   let lp=0;
   for(let i=pre;i<length;i++){
+   if((i&16383)===0)yield;
    const t=(i-pre)/sr,env=Math.exp(-6.91*t/decay);            // -60 dB at the decay time
    const fade=Math.min(1,t/.012);                            // soft onset keeps words intelligible
    // high frequencies decay faster: one-pole low-pass whose cutoff falls with time
@@ -853,6 +866,7 @@ export class AudioStudio{
   const req=this.monitorRequest;if(!req)return;
   const gen=++this.monitorGen;
   const fx=this.monitorFx(req.fx);
+  if(!raw)await this.prewarmFx([fx as Record<string,EffectState>]).catch(()=>false);
   const stream=await this.requestMic();
   const tunerOk=!raw&&!!req.tune&&(!!(fx.pitch?.enabled&&(fx.pitch.strength??0)>0)||!!req.tune.shift)?await this.prepareTuner():false;
   if(gen!==this.monitorGen||!this.monitorRequest)return;   // superseded by a newer edit, or monitoring was switched off
@@ -1041,6 +1055,21 @@ export class AudioStudio{
   };
   void tick();
  }
+ /** Builds, in small slices, the reverb / spring impulses the live graph is about to ask for (same settings `liveRoom` uses), so building the graph
+  *  finds them cached and never blocks on generating one. Every effect stays on: this only changes WHEN the impulse is computed. Resolves true if it had to build any. */
+ private async prewarmFx(fxs:Record<string,EffectState>[],sends=false){
+  const tier=perfTier(),amount=tier==='low'?40:tier==='mid'?52:62;
+  const jobs=new Map<string,()=>Generator<void,AudioBuffer>>();
+  for(const fx of fxs){
+   const rv=fx.reverb,sp=fx.spring;
+   if(rv?.enabled){const p=rv.preset in REVERB_SPEC?rv.preset:'Medium room';jobs.set('r:'+p,()=>impulseSteps(this.ctx,amount,p))}
+   if(sp?.enabled){const p=sp.preset in SPRING_SPEC?sp.preset:'Surf twang';jobs.set('s:'+p,()=>springSteps(this.ctx,amount,p))}
+  }
+  if(sends)jobs.set('r:Large hall',()=>impulseSteps(this.ctx,55,'Large hall'));
+  let built=false;
+  for(const make of jobs.values()){const t0=performance.now();await runSliced(make());if(performance.now()-t0>8)built=true}
+  return built;
+ }
  /** One shared reverb per room setting for the whole session (created on first use). Many clips with the same room share one convolver, which keeps the CPU load low. */
  private revBusFor(rv:EffectState):GainNode{
   const bus=liveRoom(this.ctx,this.liveRevBuses,this.bus!,rv,'reverb',liveRoomCap());
@@ -1104,6 +1133,8 @@ export class AudioStudio{
  /** `seamless`: rebuild the graph (effect/pitch changes) WITHOUT a gap: the new graph starts in sync and the old one cross-fades out. */
  async play(tracks:Track[],onEnded?:()=>void,from=0,seamless=false){
   await this.ready();
+  // Impulses first, in small slices, while any running playback keeps going: the swap below starts from the CURRENT position, so waiting here costs no sync.
+  if(!this.native||this.native.failed||this.forceWeb||tracks.some(hasSend)||tracks.some(hasAutomation))await this.prewarmFx(tracks.flatMap(t=>trackClips(t).map(c=>(c.effects||t.effects) as Record<string,EffectState>)),tracks.some(hasSend)).catch(()=>false);
   const nm=this.native;
    this.beatPocketEnabled=false;   // the automatic EQ dip on the beat is off: nothing is processed unless the user adds it
   // Sends live in the Web Audio graph only (the native mixer plays pre-rendered per-layer stems), so a session that uses them plays through Web Audio.
@@ -1168,7 +1199,12 @@ export class AudioStudio{
   const hasRev=audible.some(t=>trackClips(t).some(c=>(c.effects||t.effects).reverb?.enabled));
   if(!swap){this.liveRevBuses=new Map();this.liveSpringBuses=new Map()}   // a seamless rebuild keeps the running reverb so adding an effect does not restart the convolver
   this.sends=audible.some(hasSend)?buildSendBuses(this.ctx,bus,this.revBusFor({preset:'Large hall',amount:55} as EffectState)):undefined;
-  if(swap){bus.gain.setValueAtTime(0,this.ctx.currentTime);bus.gain.setValueAtTime(0,when);bus.gain.linearRampToValueAtTime(1,when+.02)}
+  // Hand-over between the old and the new graph. Both play the same dry audio in sync, so a linear cross-fade keeps the level constant. With a delay
+  // on, the old graph's repeats are still ringing and the new graph's delay line starts empty: a 20 ms cut chopped the repeats on every edit (heard as
+  // a stutter). A slightly longer cross-fade lets the old repeats die away while the new ones fill in. Reverb rooms already survive the swap.
+  const hasEcho=audible.some(t=>trackClips(t).some(c=>(c.effects||t.effects).echo?.enabled));
+  const xfade=hasEcho?.16:.02;
+  if(swap){bus.gain.setValueAtTime(0,this.ctx.currentTime);bus.gain.setValueAtTime(0,when);bus.gain.linearRampToValueAtTime(1,when+xfade)}
   // every track gets a (possibly silent) source so mute/solo can be toggled live without a restart
   for(const t of tracks)this.addTrack(t,when,startFrom,audibleOf(t));
   {
@@ -1180,7 +1216,7 @@ export class AudioStudio{
   this.liveRevTail=reverbTail(tracks.filter(audibleOf))>0;
   this.playing=true;this.startAt=when-startFrom;this.duration=Math.max(...tracks.map(t=>trackSpan(t).end));
   this.endTimer=window.setTimeout(()=>{this.stop();onEnded?.()},Math.max(0,this.duration-startFrom+reverbTail(tracks.filter(audibleOf)))*1000+250);
-  if(old)this.retire(old,when);
+  if(old)this.retire(old,when,xfade);
   return true;
  }
  /** Level + pan of one live clip node: follows the automation lane when the track has one, otherwise the static fader. */
