@@ -12,7 +12,8 @@ const changedFx=(a:Record<EffectKey,EffectState>,b:Record<EffectKey,EffectState>
 import {normalizeAutomation,hasAutomation} from './automation';
 import {encodeCompressed,m4aAvailable,CompressedFormat,CompressedKbps} from './compressedExport';
 import type {FxCard} from './fxCards';
-import {polishVocalBuffer,steadyVoiceBuffer,levelVoiceBuffer,RenderCancelled,analyseVoiceBuffer,autoDenoiseBuffer,matchedMicBuffer,RECORDING_DEFAULTS,syncDelayMs,blendBuffers,migrateEffects,AudioStudio,Track,AudioClip,defaultEffects,beatEffects,pitchShiftBuffer,retuneForStrength,RENDER_FX_KEYS,isEmptyTrack,presets,audioBufferToWavAsync,EffectKey,EffectState,harmonyVoiceBuffer,type HarmonyVoiceSpec,autoTuneBuffer,voiceOnsetSeconds,sliceFrom,trackSpan,fadeBuffer,denoiseBuffer,deEssBuffer,trackRate,trackClips,repairVoiceBufferAsync,cleanVoiceBufferAsync,limitBufferAsync,levelAndLimitBufferAsync,detectKeyAsync,measureBufferAsync,} from './audio';
+import {isHissGuard,isSmoothFx,perfTier} from './perf';
+import {hissGuardBuffer,polishVocalBuffer,steadyVoiceBuffer,levelVoiceBuffer,RenderCancelled,analyseVoiceBuffer,autoDenoiseBuffer,matchedMicBuffer,RECORDING_DEFAULTS,syncDelayMs,blendBuffers,migrateEffects,AudioStudio,Track,AudioClip,defaultEffects,beatEffects,pitchShiftBuffer,retuneForStrength,RENDER_FX_KEYS,isEmptyTrack,presets,audioBufferToWavAsync,EffectKey,EffectState,harmonyVoiceBuffer,type HarmonyVoiceSpec,autoTuneBuffer,voiceOnsetSeconds,sliceFrom,trackSpan,fadeBuffer,denoiseBuffer,deEssBuffer,trackRate,trackClips,repairVoiceBufferAsync,cleanVoiceBufferAsync,limitBufferAsync,levelAndLimitBufferAsync,detectKeyAsync,measureBufferAsync,} from './audio';
 import {saveProjectLocal,loadProjectsLocal,deleteProjectLocal,openStoredProject,clearAllLocalData} from './storage';
 import {trimHistory} from './history';
 import {MASTERING_PROFILES,type MasteringProfileId} from './masterBus';
@@ -276,7 +277,7 @@ useEffect(()=>{
   // Switching to another armed layer, or turning monitoring on, applies at once.
   const sameLayer=monitorApplied.current===monitorTrack.id;
   monitorApplied.current=monitorTrack.id;
-  const timer=window.setTimeout(apply,sameLayer?120:0);
+  const timer=window.setTimeout(apply,sameLayer?40:0);
   return()=>window.clearTimeout(timer);
 },[engine,monitorOn,autoCleanOn,monitorTrack?.id,monitorTrack?.effects,monitorTrack?.voiceShift,musicalKey,musicalScale]);
  // App went to the background (the engine already stopped playback/recording): sync the transport UI and save right away,
@@ -289,19 +290,37 @@ useEffect(()=>{
   engine.onBackground=()=>{setPlaying(false);setRecording(false);setPreviewTrackId(null);save()};
   return()=>{engine.onBackground=undefined;engine.onSave=undefined};
  },[engine]);
+ // Effects whose Mix slider moves in place on the live graph (wet/dry gains), so a Mix drag never rebuilds anything.
+ const LIVE_MIX=useMemo(()=>new Set(['highpass','gate','eq','bass','saturation','exciter','transient','bitcrusher','autopan','tremolo','flanger','phaser','stereo','lofitape','vinyl','autowah','spring','parallel','pitch','reverb','ringRobot','ringBell','ringTremor','sweepLow','sweepBand','sweepTide','voiceHigh','voiceBaby','voiceBehind']),[]);
+ const stripMix=(fx:Track['effects'])=>{const o:Record<string,unknown>={};for(const k of Object.keys(fx)){const v=(fx as Record<string,any>)[k];o[k]=LIVE_MIX.has(k)&&v&&typeof v==='object'?{...v,mix:0,...(k==='reverb'?{amount:0}:{})}:v}return o};
  const fxSig=useMemo(()=>project?JSON.stringify(project.tracks.map(t=>[t.id,t.effects,t.pitchSemitones,t.offsetMs,t.trimDb,t.plugins])):'',[project?.tracks]);
+ // Same without the controls that move in place (Mix, reverb Amount): a change here needs a graph rebuild, a change only in fxSig does not.
+ const fxCoreSig=useMemo(()=>project?JSON.stringify(project.tracks.map(t=>[t.id,stripMix(t.effects),t.pitchSemitones,t.offsetMs,t.trimDb,t.plugins])):'',[project?.tracks]);
  // Structure: which effects are on, pitch and nudge. These restart the graph quickly.
  const structSig=useMemo(()=>project?JSON.stringify(project.tracks.map(t=>[t.id,t.pitchSemitones,t.offsetMs,Object.entries(t.plugins||{}).filter(([,v])=>typeof v==='number'&&v>0).map(([k])=>k),(t.sendReverb||0)>0,(t.sendEcho||0)>0,hasAutomation(t),(['pitch','compressor','eq','echo','reverb','bass','chorus','gate','deesser','saturation','limiter','stereo','highpass','flanger','phaser','tremolo','bitcrusher','autopan','ringRobot','ringBell','ringTremor','lofitape','vinyl','sweepLow','sweepBand','sweepTide','voiceHigh','voiceBaby','voiceBehind','exciter','transient','autowah','spring','parallel'] as EffectKey[]).filter(k=>t.effects[k]?.enabled)])):'',[project?.tracks]);
- const lastStruct=useRef(structSig);
+ const lastStruct=useRef(structSig);const lastFx=useRef(fxSig);const lastCore=useRef(fxCoreSig);
+ const playActive=()=>previewTrackId?tracksRef.current.filter(t=>t.id===previewTrackId):tracksRef.current;
+ const onPlayEnd=()=>{setPlaying(false);setPreviewTrackId(null)};
  useEffect(()=>{
-  // Structural changes rebuild the graph quickly. Slider drags wait until the user lets go, so playback is not interrupted mid-drag.
-  const structural=lastStruct.current!==structSig;lastStruct.current=structSig;
-  if(!engine.playing||engine.recording)return;
+  // Effect changes apply while the control moves. Mix / reverb Amount move in place on the live graph (updateLive): no rebuild at all.
+  // Anything else hops onto the live Web Audio graph at once (no waiting for a native stem re-render) and rebuilds it seamlessly after a
+  // short pause (longer on weak phones and in Smooth mode, so a burst of moves costs one rebuild, not many).
+  // Native playback takes over again when the controls rest, except in Smooth mode: there the stable live graph keeps playing, so no stem
+  // render and no switch-over can interrupt the audio.
+  const structural=lastStruct.current!==structSig,changed=lastFx.current!==fxSig,core=lastCore.current!==fxCoreSig||structural;
+  lastStruct.current=structSig;lastFx.current=fxSig;lastCore.current=fxCoreSig;
+  if(!engine.playing||engine.recording||(!changed&&!structural))return;
+  const weak=isSmoothFx()||perfTier()==='low';
   const id=window.setTimeout(()=>{
-   if(engine.playing&&!engine.recording){const active=previewTrackId?tracksRef.current.filter(t=>t.id===previewTrackId):tracksRef.current;engine.play(active,()=>{setPlaying(false);setPreviewTrackId(null)},engine.position(),true).then(ok=>{if(!ok){setPlaying(false);setPreviewTrackId(null)}})}
-  },structural?220:900);
+   if(!engine.playing||engine.recording)return;
+   void (async()=>{
+    const hopped=await engine.beginLiveEdit(playActive(),onPlayEnd,()=>{if(isSmoothFx())return;void engine.play(playActive(),onPlayEnd,engine.position(),false).then(ok=>{if(!ok)onPlayEnd()})});
+    if(hopped||!core||!engine.playing||engine.recording||!engine.editHold)return;
+    engine.play(playActive(),onPlayEnd,engine.position(),true).then(ok=>{if(!ok)onPlayEnd()});
+   })();
+  },core?(weak?220:60):0);
   return()=>clearTimeout(id);
- },[engine,fxSig,structSig,previewTrackId]);
+ },[engine,fxSig,fxCoreSig,structSig,previewTrackId]);
  useEffect(()=>{
   if(screen==='studio')return;
   if(engine.recording){engine.stopRecord();setRecording(false)}
@@ -445,7 +464,8 @@ useEffect(()=>{
    await engine.record(async rawBuffer=>{
     try{
      // No automatic clean-up, levelling, limiting or tone shaping: the take lands exactly as recorded and the user adds effects by hand.
-     const repaired=rawBuffer;
+     // Native takes skip the Web Audio input chain, so they get the same hiss guard offline (web takes already had it while recording).
+     const repaired=engine.nativeTakeStart!==undefined&&isHissGuard()?await hissGuardBuffer(rawBuffer):rawBuffer;
      const levelAndLimit=(buf:AudioBuffer)=>buf;
      // PHASE 1 (fast): the take lands on the timeline straight away from the repaired, levelled recording.
      // Timeline position from the capture clock: sample 0 of the mic arrived at lastCaptureStartCtx,
