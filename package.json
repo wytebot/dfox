@@ -23,7 +23,8 @@
     "test:billing": "node --test tests/test-billing-server.mjs && DFOX_TEST_STORE=firestore node --test tests/test-billing-server.mjs",
     "test:harmony": "tsc --ignoreConfig src/audio.worker.ts --target es2020 --module commonjs --lib es2020,dom --strict --outDir /tmp/t && echo '{\"type\":\"commonjs\"}' > /tmp/t/package.json && node tests/test-harmony.cjs /tmp/t/audio.worker.js",
     "test:fxcards": "rm -rf /tmp/dfox-fx-test && tsc --noCheck src/fxCards.ts --target es2020 --module commonjs --moduleResolution node --lib es2020,dom --skipLibCheck --outDir /tmp/dfox-fx-test && node tests/test-fx-cards-base.cjs",
-    "test:fades": "tsc --noCheck src/audio.ts src/lib.ts --target es2020 --module commonjs --moduleResolution node --lib es2020,dom,dom.iterable --skipLibCheck --outDir /tmp/dfox-fade-test && echo '{\"type\":\"commonjs\"}' > /tmp/dfox-fade-test/package.json && sed -i 's#import\\.meta\\.env#({})#g; s#import\\.meta\\.url#\"file:///x\"#g' /tmp/dfox-fade-test/*.js && node tests/test-clip-fades.cjs"
+    "test:fades": "tsc --noCheck src/audio.ts src/lib.ts --target es2020 --module commonjs --moduleResolution node --lib es2020,dom,dom.iterable --skipLibCheck --outDir /tmp/dfox-fade-test && echo '{\"type\":\"commonjs\"}' > /tmp/dfox-fade-test/package.json && sed -i 's#import\\.meta\\.env#({})#g; s#import\\.meta\\.url#\"file:///x\"#g' /tmp/dfox-fade-test/*.js && node tests/test-clip-fades.cjs",
+    "test:sync": "tsc --noCheck src/audio.ts src/lib.ts src/fxCards.ts --target es2020 --module commonjs --moduleResolution node --lib es2020,dom,dom.iterable --skipLibCheck --outDir /tmp/t; echo '{\"type\":\"commonjs\"}' > /tmp/t/package.json; sed -i 's/import\\.meta\\.env/({})/g; s/import\\.meta\\.url/\"file:\\/\\/\\/x\"/g' /tmp/t/*.js; node tests/test-sync-delay.cjs"
   },
   "dependencies": {
     "@breezystack/lamejs": "^1.2.7",
