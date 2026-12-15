@@ -34,6 +34,10 @@ export function setFxMode(mode:FxMode){
  try{localStorage.setItem(FX_MODE_KEY,mode)}catch{}
 }
 export const isSmoothFx=()=>getFxMode()==='smooth';
+/** Hiss guard (Studio settings > Audio): on by default. Quiets mic hiss ("shhh" / untuned-radio noise) between words, live and in new takes. */
+const HISS_KEY='dfox.hiss-guard';
+export function isHissGuard():boolean{try{return localStorage.getItem(HISS_KEY)!=='0'}catch{return true}}
+export function setHissGuard(on:boolean){try{localStorage.setItem(HISS_KEY,on?'1':'0')}catch{/* storage unavailable */}}
 export function resetPerfTier(){cached=undefined}
 export function perfTier():PerfTier{
  if(isAudioSafeMode()||isSmoothFx())return 'low';
