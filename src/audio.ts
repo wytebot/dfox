@@ -8,7 +8,8 @@ import {meydaSource} from './meydaAdapter';
 import {estimateRoundTrip,loadRoundTrip,saveRoundTrip} from './latency';
 import {matchMic} from './micMatch';
 import {limitChannels,cleanVoiceChannels,repairVoiceChannels,detectKeyChannels} from './voiceDsp';
-import {perfTier,audioLatencyHint,nativePollMs,isSmoothFx} from './perf';
+import {voiceGateInPlace} from './voiceGate';
+import {perfTier,audioLatencyHint,nativePollMs,isSmoothFx,isHissGuard} from './perf';
 import {MasterBus,DEFAULT_MASTER_EQ,DEFAULT_LIMITER,limitOffline,type MasterEq,type MasteringProfile} from './masterBus';
 import {masterToTarget,type MasterResult} from './masterRender';
 import {MeterTap} from './meterTap';
@@ -126,8 +127,11 @@ export const presets:PresetDef[] = [
 ];
 /** latencySec: processing delay of the wet path (e.g. DynamicsCompressorNode's ~6 ms lookahead). The dry branch is delayed by the same
  *  amount when blended, so dry + wet stay phase-aligned and don't comb-filter. */
+/** Live wet/dry registry: while a live graph is built, every plain effect reports its wet and dry gains here so a Mix slider can move them in place (no rebuild, no restart). */
+let mixSink:((key:string,wet:GainNode,dry:GainNode)=>void)|undefined;let mixKey='';
 function effectMix(ctx:BaseAudioContext,last:AudioNode,node:AudioNode,state:EffectState,out?:AudioNode,latencySec=0):AudioNode {
  const wet=ctx.createGain(),dry=ctx.createGain(),sum=ctx.createGain();
+ if(mixSink&&mixKey&&latencySec===0)mixSink(mixKey,wet,dry);
  const mix=Math.max(0,Math.min(1,state.mix/100));wet.gain.value=mix;dry.gain.value=1-mix;
  last.connect(dry);
  if(latencySec>0&&mix<1){const dly=ctx.createDelay(Math.max(.05,latencySec*2));dly.delayTime.value=latencySec;dry.connect(dly);dly.connect(sum)}else dry.connect(sum);
@@ -236,6 +240,39 @@ function impulse(ctx:BaseAudioContext,amount:number,preset:string,over:{decayS?:
   for(let e=0;e<sp.early;e++){const pos=pre+Math.floor((.004+Math.abs(rnd())*.05+e*.006)*sr);if(pos<length)d[pos]+=(rnd()>0?1:-1)*(.9-e*.08)*(c===0?1:.92)}
  }
  return rememberIr(cache,cacheKey,b);
+}
+/** Hiss guard. The mic is captured raw (no phone noise suppression or auto-gain), so its noise floor is heard as a steady "shhh"
+ *  next to the voice, live and in takes. This is a downward expander on the HIGH band only (above ~2.8 kHz): the level of the whole
+ *  signal drives it, so when nobody is singing the hiss band is pulled down (max -14 dB) and the low band (voice body, room tone) is
+ *  untouched. out = low + (in - low) x gain, which is exactly the input when the gain is 1, so the voice itself is never altered.
+ *  One graph shared by the live monitor, Web Audio recording and the offline pass on native takes. */
+let hissCurve:Float32Array|undefined;
+function hissGuard(ctx:BaseAudioContext,input:AudioNode):{out:AudioNode;nodes:AudioNode[]}{
+ if(!hissCurve){
+  const N=4096,thrDb=-42,slope=1.5,floorDb=-14,c=new Float32Array(N);
+  for(let i=0;i<N;i++){const x=Math.abs(i*2/(N-1)-1),db=20*Math.log10(Math.max(x,1e-5)),g=Math.max(floorDb,Math.min(0,(db-thrDb)*slope));c[i]=dbToGain(g)}
+  hissCurve=c;
+ }
+ const low=bq(ctx,'lowpass',2800,.707),neg=ctx.createGain(),high=ctx.createGain(),G=ctx.createGain(),out=ctx.createGain();
+ const rect=ctx.createWaveShaper(),env=bq(ctx,'lowpass',25,.707),ws=ctx.createWaveShaper();
+ neg.gain.value=-1;G.gain.value=0;rect.curve=new Float32Array([1,0,1]);rect.oversample='none';ws.curve=hissCurve;ws.oversample='none';
+ input.connect(low);low.connect(out);                 // low band passes untouched
+ input.connect(high);low.connect(neg);neg.connect(high);high.connect(G);G.connect(out);   // high band = input - low, scaled by the expander
+ input.connect(rect);rect.connect(env);env.connect(ws);ws.connect(G.gain);
+ return {out,nodes:[low,neg,high,G,out,rect,env,ws]};
+}
+/** Offline hiss guard for a finished take (native recordings bypass the Web Audio input chain). Returns the take unchanged if anything fails. */
+export async function hissGuardBuffer(src:AudioBuffer):Promise<AudioBuffer>{
+ try{
+  // 1) adaptive noise gate (learns the floor, so it works at any recording gain), 2) the band-split hiss expander.
+  const gated=new AudioBuffer({length:src.length,numberOfChannels:src.numberOfChannels,sampleRate:src.sampleRate});
+  const chs:Float32Array[]=[];
+  for(let c=0;c<src.numberOfChannels;c++){const d=src.getChannelData(c).slice();gated.copyToChannel(d as Float32Array<ArrayBuffer>,c);chs.push(gated.getChannelData(c))}
+  voiceGateInPlace(chs,src.sampleRate);
+  const off=new OfflineAudioContext(gated.numberOfChannels,gated.length,gated.sampleRate),s=off.createBufferSource();s.buffer=gated;
+  const g=hissGuard(off,s);g.out.connect(off.destination);s.start(0);
+  return await off.startRendering();
+ }catch{return src}
 }
 /** Beats per repeat for each tempo-synced delay division. */
 export const SYNC_BEATS:Record<string,number>={'1/4':1,'1/8':.5,'1/8d':.75,'1/16':.25,'1/8t':1/3};
@@ -355,7 +392,8 @@ function tapSends(ctx:BaseAudioContext,from:AudioNode,t:Pick<Track,'sendReverb'|
 /** Master fader before the master bus; shared by the live graph and renderMix so they stay level-matched. */
 const MASTER_FADER=1;
 const mixTrim=(n:number)=>1/Math.sqrt(Math.max(1,(n+1)/2));
-export function connectTrackEffects(ctx:BaseAudioContext,source:AudioNode,fxIn:Record<EffectKey,EffectState>,when=0,stoppables:AudioScheduledSourceNode[]=[],plugins?:PluginSettings,onLiveReverb?:(tap:GainNode,rv:EffectState,kind?:'reverb'|'spring')=>void){
+export function connectTrackEffects(ctx:BaseAudioContext,source:AudioNode,fxIn:Record<EffectKey,EffectState>,when=0,stoppables:AudioScheduledSourceNode[]=[],plugins?:PluginSettings,onLiveReverb?:(tap:GainNode,rv:EffectState,kind?:'reverb'|'spring')=>void,onMix?:(key:string,wet:GainNode,dry:GainNode)=>void){
+ mixSink=onMix;mixKey='';
  // Keep every enabled effect in the chain. Performance-tier bypass is applied
  // only by `lite()` to selected expensive live-only effects; never erase user FX
  // globally, especially in OfflineAudioContext where full-quality export is built.
@@ -375,7 +413,7 @@ export function connectTrackEffects(ctx:BaseAudioContext,source:AudioNode,fxIn:R
   k==='ringRobot'||k==='ringBell'||k==='ringTremor'||k==='sweepLow'||
   k==='sweepBand'||k==='sweepTide'||k==='autowah'||k==='vocalDepth'
  );
- const add=(key:EffectKey,node:AudioNode,out?:AudioNode,latencySec=0)=>{if(fx[key]?.enabled)last=effectMix(ctx,last,node,fx[key],out,latencySec)};
+ const add=(key:EffectKey,node:AudioNode,out?:AudioNode,latencySec=0)=>{if(fx[key]?.enabled){mixKey=key;last=effectMix(ctx,last,node,fx[key],out,latencySec);mixKey=''}};
  // ---- High-pass: two cascaded 12 dB stages = 24 dB/oct, a proper studio low-cut ----
  if(fx.highpass.enabled){const p=fx.highpass.preset,a=fx.highpass.amount;let ch:ReturnType<typeof series>;if(p==='Plosive cleanup'||p==='Thin radio'){const f=p==='Plosive cleanup'?130+a*.6:300+a*1.2;ch=series(ctx,[bq(ctx,'highpass',f,.54),bq(ctx,'highpass',f,1.3)])}else{/* the ONE vocal high-pass: 12 dB/oct, ~65-85 Hz depending on amount */ch=series(ctx,[bq(ctx,'highpass',clamp(55+a*.5,55,90),.707)])}add('highpass',ch.input,ch.output)}
  // ---- Gate: downward expander (quiet noise is pulled down, anything above the threshold is untouched) ----
@@ -547,6 +585,7 @@ if(fx.gate.enabled&&fx.gate.amount>0){
   // Live playback: no per-track convolver. The dry path is attenuated here and the wet tap goes to the shared reverb bus (after the track fader).
   const mix=clamp(fx.reverb.mix/100,0,1),dry=ctx.createGain(),wetTap=ctx.createGain(),sum=ctx.createGain();
   dry.gain.value=1-mix;wetTap.gain.value=mix*(.65+fx.reverb.amount/180);
+  mixSink?.('reverb',wetTap,dry);   // Mix and Amount move these gains in place; the shared room itself is fixed per preset
   last.connect(dry);dry.connect(sum);last.connect(wetTap);onLiveReverb(wetTap,fx.reverb);last=sum;
  }else if(fx.reverb.enabled&&(!liveCtx||reverbLeft-->0)){const c=ctx.createConvolver();c.buffer=impulse(ctx,fx.reverb.amount,fx.reverb.preset,fx.reverb);const boost=ctx.createGain();boost.gain.value=1.7;const ch=series(ctx,[c,bq(ctx,'highpass',330,.7),bq(ctx,'lowpass',fx.reverb.preset==='Cathedral'||fx.reverb.preset==='Large hall'||fx.reverb.preset==='Long and narrow'?6500:8500,.7),boost]);add('reverb',ch.input,ch.output)}
  // ---- Stereo: decorrelated widening (works on mono vocals) with a mid/side width matrix ----
@@ -619,7 +658,7 @@ if(fx.gate.enabled&&fx.gate.amount>0){
   const d=dynamics(ctx,{thr:-1.5,ratio:20,knee:0,att:.001,rel:pr==='Transparent peak'?.14:.08,netDb:-.5});drive.connect(d.input);add('limiter',drive,d.output,.006)}
  return last;
 }
-type Live={gain:GainNode;pan:StereoPannerNode;clipVolume:number;clipPan:number;trim:GainNode;revFader?:GainNode;springFader?:GainNode;sendRev?:GainNode;sendEcho?:GainNode}[];
+type Live={clipId?:string;mixes?:Map<string,{wet:GainNode;dry:GainNode}>;gain:GainNode;pan:StereoPannerNode;clipVolume:number;clipPan:number;trim:GainNode;revFader?:GainNode;springFader?:GainNode;sendRev?:GainNode;sendEcho?:GainNode}[];
 /** Start a source so that timeline position `seek` (seconds) plays at `when`. Handles positive and negative nudge. */
 /** Starts a clip source; returns when it will start and end on the context clock, or false when the seek point is past its end. */
 function startSource(src:AudioBufferSourceNode,when:number,offsetMs:number,rate:number,seek=0):{t0:number;t1:number}|false{
@@ -753,7 +792,7 @@ export class AudioStudio{
  native?:NativeMixer;nativeActive=false;nativeTakeStart?:number;
  /** Number of stems the native engine is still preparing (0 = all ready). */
  onNativeStatus?:(pending:number)=>void;
- private nativeTracks:Track[]=[];private forceWeb=false;
+ private nativeTracks:Track[]=[];private forceWeb=false;editHold=false;private editTimer?:ReturnType<typeof setTimeout>;
  private nativeIdleClock=false;private nativeRec?:{onStop:(b:AudioBuffer)=>void|Promise<void>;onError?:(e:unknown)=>void};
  private nPos=0;private nPosAt=0;private nLevel=0;private nEnd?:()=>void;private nPolling=false;
  /** Fixed centre playhead: timeline position (s) while stopped, where recording started, and the active cursor. */
@@ -763,7 +802,7 @@ export class AudioStudio{
  /** True from the moment recording stops until the take is on the track, so the waveform stays visible while it is fetched. */
  savingTake=false;
  cursor(){return this.playing?this.position():this.headSec}
- async prepareRecorder(){if(!(this.ctx.audioWorklet&&typeof AudioWorkletNode!=='undefined'))return;try{this.workletLoad??=this.ctx.audioWorklet.addModule('/audio-recorder.worklet.js');await this.workletLoad}catch{this.workletLoad=undefined}}
+ async prepareRecorder(){await this.prepareGate();if(!(this.ctx.audioWorklet&&typeof AudioWorkletNode!=='undefined'))return;try{this.workletLoad??=this.ctx.audioWorklet.addModule('/audio-recorder.worklet.js');await this.workletLoad}catch{this.workletLoad=undefined}}
  /** Resolves once the AudioWorklet limiter replaced the stand-in compressor (or failed to load, in which case the stand-in stays). */
  limiterReady:Promise<boolean>=Promise.resolve(false);
  /** Loudness / limiter result of the most recent renderMix(), for the export UI. */
@@ -787,11 +826,23 @@ export class AudioStudio{
  }
  /** Studio input stage: DC/infra-rumble cut (single 12 dB/oct high-pass at 40 Hz: subsonic rumble/handling noise only, vocal chest weight untouched), hiss roll-off above 17 kHz.
   * Everything the mic hears goes through this BEFORE it is recorded or monitored, so the raw take is already clean. */
+ /** Loads the adaptive noise-gate worklet once. Until it is loaded (or where AudioWorklet is missing) the input chain simply runs without it. */
+ gateReady=false;private gateLoad?:Promise<void>;
+ async prepareGate(){
+  if(this.gateReady||!isHissGuard()||!(this.ctx.audioWorklet&&typeof AudioWorkletNode!=='undefined'))return;
+  try{this.gateLoad??=this.ctx.audioWorklet.addModule('/dfox-voice-gate.worklet.js');await this.gateLoad;this.gateReady=true}catch{this.gateLoad=undefined}
+ }
  inputChain(source:AudioNode){
   const hp=this.ctx.createBiquadFilter(),lp=this.ctx.createBiquadFilter();
   hp.type='highpass';hp.frequency.value=40;hp.Q.value=.707;
   lp.type='lowpass';lp.frequency.value=17000;lp.Q.value=.707;
   source.connect(hp);hp.connect(lp);
+  if(isHissGuard()){
+   // Adaptive gate first (learns the noise floor, so hiss / breath / room noise stays out at any gain), then the band-split hiss expander.
+   let head:AudioNode=lp;const extra:AudioNode[]=[];
+   if(this.gateReady){try{const gate=new AudioWorkletNode(this.ctx,'dfox-voice-gate');lp.connect(gate);head=gate;extra.push(gate)}catch{/* run without the gate */}}
+   const g=hissGuard(this.ctx,head);return {out:g.out,nodes:[hp,lp,...extra,...g.nodes] as AudioNode[]}
+  }
   return {out:lp as AudioNode,nodes:[hp,lp] as AudioNode[]};
  }
  /** Live (input monitor) level; 0 dB = the default .6 gain. Applies at once if monitoring is running. */
@@ -881,6 +932,7 @@ export class AudioStudio{
   const gen=++this.monitorGen;
   const fx=this.monitorFx(req.fx);
   const stream=await this.requestMic();
+  await this.prepareGate();
   const tunerOk=!raw&&!!req.tune&&(!!(fx.pitch?.enabled&&(fx.pitch.strength??0)>0)||!!req.tune.shift)?await this.prepareTuner():false;
   if(gen!==this.monitorGen||!this.monitorRequest)return;   // superseded by a newer edit, or monitoring was switched off
   this.releaseMonitorGraph();
@@ -1098,7 +1150,8 @@ export class AudioStudio{
    const src=this.ctx.createBufferSource();src.buffer=clip.buffer;src.playbackRate.value=rate;
    const trim=trimNode(this.ctx,track),edge=this.ctx.createGain(),clipFade=this.ctx.createGain();src.connect(edge);edge.connect(clipFade);clipFade.connect(trim);
    const revTaps:{tap:GainNode;rv:EffectState;kind:'reverb'|'spring'}[]=[];
-   const effected=connectTrackEffects(this.ctx,trim,clip.effects||track.effects,when,this.extras,track.plugins,this.bus?(tap,rv,kind)=>revTaps.push({tap,rv,kind:kind??'reverb'}):undefined);
+   const mixes=new Map<string,{wet:GainNode;dry:GainNode}>();
+   const effected=connectTrackEffects(this.ctx,trim,clip.effects||track.effects,when,this.extras,track.plugins,this.bus?(tap,rv,kind)=>revTaps.push({tap,rv,kind:kind??'reverb'}):undefined,(k,wet,dry)=>mixes.set(k,{wet,dry}));
     const processed=track.kind==='beat'&&this.beatPocketEnabled?applyBeatPocket(this.ctx,effected):effected;
    const gain=this.ctx.createGain();
    const pan=this.ctx.createStereoPanner();pan.pan.value=clip.pan??track.pan;
@@ -1119,7 +1172,7 @@ export class AudioStudio{
    const span=startSource(src,when,clip.offsetMs,rate,seek);
    if(!span){src.disconnect();continue}
    edgeFades(edge,span.t0,span.t1);scheduleClipFade(clipFade,clip,span.t0,span.t1,rate,Math.max(0,seek-clip.offsetMs/1000));
-   this.sources.push(src);liveNodes.push({gain,pan,clipVolume:clip.volume??1,clipPan:clip.pan??0,trim,revFader,springFader,sendRev:tap?.sr,sendEcho:tap?.se});
+   this.sources.push(src);liveNodes.push({clipId:clip.id,mixes,gain,pan,clipVolume:clip.volume??1,clipPan:clip.pan??0,trim,revFader,springFader,sendRev:tap?.sr,sendEcho:tap?.se});
    src.onended=()=>{this.sources=this.sources.filter(s=>s!==src)};
   }
   if(liveNodes.length)this.live.set(track.id,liveNodes);
@@ -1140,7 +1193,7 @@ export class AudioStudio{
   // Sends live in the Web Audio graph only (the native mixer plays pre-rendered per-layer stems), so a session that uses them plays through Web Audio.
   const sendsUsed=tracks.some(hasSend)||tracks.some(hasAutomation);   // automation, like sends, plays through Web Audio
   if(this.nativeActive&&sendsUsed){from=this.position();seamless=false;this.stop()}
-  if(nm&&!nm.failed&&!sendsUsed&&!this.forceWeb&&!this.beatPocketEnabled){
+  if(nm&&!nm.failed&&!sendsUsed&&!this.forceWeb&&!this.editHold&&!this.beatPocketEnabled){
    // Each stem that finishes rendering is folded into the running mix, so native playback never waits for the slowest layer.
    const join=()=>{if(this.nativeActive)void nm.applyMix(this.nativeTracks,this.duration+reverbTail(this.nativeTracks)).catch(()=>{})};
    if(this.nativeActive&&seamless){
@@ -1241,6 +1294,17 @@ export class AudioStudio{
    void this.native?.applyMix(this.nativeTracks,this.duration+reverbTail(this.nativeTracks)).catch(()=>{});
   },40);
  }
+ /** An effect control is moving while audio plays. Native playback plays pre-rendered stems, so a change would only be heard after a re-render.
+  * Hop onto the live Web Audio graph at the same position (no render wait) and stay there until the controls rest, then `onRest` hands back to native. */
+ async beginLiveEdit(tracks:Track[],onEnded:(()=>void)|undefined,onRest:()=>void,restMs=1400):Promise<boolean>{
+  if(this.recording)return false;
+  clearTimeout(this.editTimer);
+  this.editTimer=setTimeout(()=>{this.editHold=false;if(this.playing&&!this.recording)onRest()},restMs);
+  if(this.editHold)return false;
+  this.editHold=true;
+  if(this.nativeActive){const at=this.position();this.stop();await this.play(tracks,onEnded,at);return true}
+  return false;
+ }
  updateLive(tracks:Track[]){
   if(this.nativeActive){this.nativeTracks=tracks;this.scheduleNativeMix();return}
   if(!this.playing)return;
@@ -1248,7 +1312,9 @@ export class AudioStudio{
   for(const t of tracks){
    const n=this.live.get(t.id);if(!n)continue;
    const audible=!t.muted&&(!soloing||t.solo);
-   for(const node of n){node.trim.gain.setTargetAtTime(dbToGain(clamp(t.trimDb||0,-24,12)),this.ctx.currentTime,.02);node.sendRev?.gain.setTargetAtTime(clamp(t.sendReverb||0,0,100)/100*SEND_SCALE,this.ctx.currentTime,.03);node.sendEcho?.gain.setTargetAtTime(clamp(t.sendEcho||0,0,100)/100*SEND_SCALE,this.ctx.currentTime,.03);this.applyLiveLevel(node,t,audible)}
+   for(const node of n){node.trim.gain.setTargetAtTime(dbToGain(clamp(t.trimDb||0,-24,12)),this.ctx.currentTime,.02);node.sendRev?.gain.setTargetAtTime(clamp(t.sendReverb||0,0,100)/100*SEND_SCALE,this.ctx.currentTime,.03);node.sendEcho?.gain.setTargetAtTime(clamp(t.sendEcho||0,0,100)/100*SEND_SCALE,this.ctx.currentTime,.03);this.applyLiveLevel(node,t,audible);
+    const eff=(trackClips(t).find(c=>c.id===node.clipId)?.effects||t.effects) as Record<string,EffectState>;
+    if(node.mixes)for(const [k,m] of node.mixes){const v=eff[k];if(!v||!v.enabled)continue;const mx=clamp(v.mix/100,0,1),now=this.ctx.currentTime;m.wet.gain.setTargetAtTime(k==='reverb'?mx*(.65+v.amount/180):mx,now,.012);m.dry.gain.setTargetAtTime(1-mx,now,.012)}}
   }
  }
  stop(){
