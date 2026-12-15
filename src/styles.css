@@ -1116,7 +1116,6 @@ button,[role="button"],a,input,select,textarea{touch-action:manipulation}
 
 /* Timeline crop selection and one-tap track deletion. */
 .ruler-scale{position:relative;touch-action:pan-x}
-.ruler-scale.crop-selecting{cursor:crosshair;touch-action:none}
 .track-delete{width:24px;height:24px;border-radius:7px;display:grid;place-items:center;color:var(--text-3);background:transparent;touch-action:manipulation}
 .track-delete:hover,.track-delete:focus-visible{background:rgba(255,59,48,.14);color:#ff453a}
 .crop-mode-active{color:#58a6ff!important;background:rgba(88,166,255,.14)!important}
@@ -1126,46 +1125,33 @@ button,[role="button"],a,input,select,textarea{touch-action:manipulation}
 .pro-tag{font-size:9px;letter-spacing:.06em;color:#f5c542;font-style:normal;margin-left:4px;vertical-align:middle}
 
 /* One dual-ended, non-destructive fade control at the top of the selected clip. */
-
-/* ---- Clip fade: curve on the clip + docked In/Out panel ---- */
-.clip-fade-curves{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:3}
+.clip-fade-control{position:absolute;z-index:8;inset:0;pointer-events:none;overflow:hidden}
+.clip-fade-curves{position:absolute;inset:0;width:100%;height:100%;overflow:visible;filter:drop-shadow(0 1px 2px #000);pointer-events:none}
+.clip-fade-curves path{fill:none;stroke:#fff;stroke-width:1.6;vector-effect:non-scaling-stroke;stroke-linecap:round}
 .clip-fade-shade{fill:rgba(0,0,0,.38);stroke:none}
-.clip-fade-line{fill:none;stroke:rgba(255,255,255,.85);stroke-width:1.5;vector-effect:non-scaling-stroke;stroke-linecap:round}
-.fade-dock{flex:none;margin:0 12px 6px;padding:10px 14px 12px;border-radius:12px;background:#202020;color:#fff;box-shadow:0 8px 28px #000a;animation:fade .12s ease-out}
-.fade-head{display:flex;align-items:center;justify-content:space-between;font-size:13px;font-weight:700}
-.fade-head button{background:none;border:0;color:#4d8dff;font-size:13px;font-weight:700;padding:4px 2px}
-.fade-grid{display:grid;grid-template-columns:1fr 1fr;gap:18px;margin-top:6px}
-.fade-meta{display:flex;align-items:center;justify-content:space-between;font-size:11px;color:#cfcfcf}
-.fade-meta em{font-style:normal;color:#fff;font-weight:700;font-variant-numeric:tabular-nums}
-.fade-range{-webkit-appearance:none;appearance:none;width:100%;height:28px;margin:2px 0 0;background:transparent;touch-action:none}
-.fade-range::-webkit-slider-runnable-track{height:3px;border-radius:3px;background:#4a4a4a}
-.fade-range::-moz-range-track{height:3px;border-radius:3px;background:#4a4a4a}
-.fade-range::-webkit-slider-thumb{-webkit-appearance:none;width:20px;height:20px;margin-top:-8.5px;border-radius:50%;background:#fff;border:0;box-shadow:0 1px 5px #000a}
-.fade-range::-moz-range-thumb{width:20px;height:20px;border-radius:50%;background:#fff;border:0;box-shadow:0 1px 5px #000a}
-.fade-range:focus-visible{outline:2px solid #4d8dff;outline-offset:2px}
 
-/* ---- Crop editor: handles on the clip + overview strip ---- */
-.crop-editor{position:absolute;inset:0;z-index:20;display:flex;flex-direction:column;background:#000;padding:8px 0 10px;animation:fade .12s ease-out}
-.crop-head{display:flex;align-items:center;justify-content:space-between;padding:0 14px 6px;font-size:13px}
-.crop-head b{font-weight:700;letter-spacing:.04em}
-.crop-head button{background:none;border:0;color:#cfcfcf;font-size:13px;font-weight:600;padding:4px 2px}
-.crop-head button.done{color:#4d8dff;font-weight:700}
-.crop-stage-pad{position:relative;padding:22px 26px 0;flex:none}
-.crop-stage{position:relative;height:72px;border-radius:6px;background:rgba(47,123,255,.10);touch-action:none}
-.crop-wave{position:absolute;inset:0;border-radius:6px;overflow:hidden}
-.crop-wave canvas,.crop-wave>*{width:100%;height:100%;display:block}
-.crop-wave-ghost{opacity:.28}
-.crop-wave-keep{background:color-mix(in srgb,var(--clip,#2f7bff) 22%,#0b1630);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--clip,#2f7bff) 70%,transparent)}
-.crop-time{position:absolute;top:0;transform:translateX(-50%);font-size:11px;font-weight:700;color:#fff;font-variant-numeric:tabular-nums;pointer-events:none}
-.crop-handle{position:absolute;top:50%;width:16px;height:34px;margin:-17px 0 0 -8px;border-radius:99px;background:#fff;box-shadow:0 1px 6px #000b;touch-action:none;cursor:ew-resize;z-index:3}
-.crop-handle:before{content:'';position:absolute;inset:-10px -12px}
-.crop-handle:focus-visible{outline:2px solid #4d8dff;outline-offset:3px}
-.crop-strip-pad{padding:18px 26px 0;flex:none}
-.crop-strip{position:relative;height:30px;border-radius:5px;background:#10213f;touch-action:none}
-.crop-strip-keep{position:absolute;top:0;bottom:0;background:#2a4f8f;border-radius:4px}
-.crop-strip-keep:after{content:'';position:absolute;left:0;right:0;top:50%;height:2px;margin-top:-1px;background:#6fa3ff}
-.crop-handle-strip{width:4px;height:100%;top:0;margin:0 0 0 -2px;border-radius:2px}
-.crop-handle-strip:before{inset:0 -14px}
-.crop-hint{margin:14px 26px 0;font-size:11.5px;color:#8f8f8f;text-align:center}
-.record-btn.crop-dim{opacity:.35;pointer-events:none}
-.crop-mode-active{color:#58a6ff!important;background:rgba(88,166,255,.14)!important}
+/* Fade panel (clip menu > Fade): In / Out sliders in ms, sits right above the clip. */
+.fade-panel{position:fixed;left:8px;right:8px;z-index:60;background:#1b1b1d;border:1px solid rgba(255,255,255,.08);border-radius:12px;padding:8px 14px 12px;box-shadow:0 8px 28px #000a}
+.fade-head{display:flex;justify-content:space-between;align-items:center;font-size:13px;margin-bottom:4px}
+.fade-head b{font-weight:600}
+.fade-done{background:none;border:0;color:#4d9dff;font-weight:600;font-size:13px;padding:4px 2px;min-height:32px}
+.fade-cols{display:grid;grid-template-columns:1fr 1fr;gap:18px}
+.fade-col{display:grid;grid-template-columns:1fr auto;align-items:center;row-gap:2px}
+.fade-label{font-size:11px;color:var(--text-3)}
+.fade-val{font-size:12px;font-variant-numeric:tabular-nums;text-align:right}
+.fade-col input[type=range]{grid-column:1/-1;width:100%;min-height:30px;margin:0;accent-color:#fff}
+
+/* Crop: white end handle on every clip, dim tail that can be dragged back. */
+.timeline.crop-on .clip-handle{display:none}
+.clip-crop-handle{position:absolute;top:2px;bottom:2px;width:22px;margin-left:-11px;z-index:9;touch-action:none;cursor:ew-resize;display:flex;justify-content:center}
+.clip-crop-handle:before{content:'';width:6px;height:100%;border-radius:4px;background:#fff;box-shadow:0 0 6px #0009}
+.clip-crop-handle.dragging:before{background:#fff;box-shadow:0 0 0 2px rgba(255,255,255,.35)}
+.clip-crop-time{position:absolute;top:-2px;left:50%;transform:translate(-50%,-100%);font-size:10px;line-height:1;padding:3px 5px;border-radius:5px;background:#000c;color:#fff;font-variant-numeric:tabular-nums;white-space:nowrap;pointer-events:none;opacity:0}
+.clip-crop-handle.dragging .clip-crop-time{opacity:1}
+.clip-tail{position:absolute;top:10px;bottom:10px;overflow:hidden;opacity:.28;pointer-events:none;border-radius:0 8px 8px 0}
+.track-list .clip-tail{top:6px;bottom:6px}
+.clip-tail-wave{position:absolute;top:0;bottom:0}
+.clip-crop-mask{position:absolute;top:10px;bottom:10px;background:rgba(0,0,0,.55);z-index:8;pointer-events:none}
+.track-list .clip-crop-mask{top:6px;bottom:6px}
+
+.clip-head{border-radius:8px 0 0 8px}

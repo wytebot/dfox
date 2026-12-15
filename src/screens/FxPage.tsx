@@ -55,6 +55,12 @@ const GROUPS:{label:string;cards:FxCard[]}[]=[
    {id:'reverb',name:'Dreamy Wash',pro:true,desc:'Huge, soft and floating',kind:'effect',strength:100,mix:40,levels:{reverb:80},presets:{reverb:'Cathedral'}},
  ]},
  {label:'Delay',cards:[
+   {id:'delay',name:'Beat Sync 1/4',desc:'Repeats land on every beat of your tempo',kind:'effect',strength:100,mix:22,sync:'1/4',feedback:28,levels:{echo:45},presets:{echo:'8th note bounce'}},
+   {id:'delay',name:'Beat Sync 1/8',desc:'Repeats on the off-beats, locked to your tempo',kind:'effect',strength:100,mix:22,sync:'1/8',feedback:30,levels:{echo:45},presets:{echo:'8th note bounce'}},
+   {id:'delay',name:'Beat Sync Dotted 1/8',desc:'The classic swinging delay, locked to your tempo',kind:'effect',strength:100,mix:22,sync:'1/8d',feedback:32,levels:{echo:45},presets:{echo:'8th note bounce'}},
+   {id:'delay',name:'Beat Sync 1/16',desc:'Fast, tight repeats on the sixteenth grid',kind:'effect',strength:100,mix:20,sync:'1/16',feedback:26,levels:{echo:42},presets:{echo:'8th note bounce'}},
+   {id:'delay',name:'Beat Sync Triplet',desc:'Rolling triplet repeats, locked to your tempo',kind:'effect',strength:100,mix:22,sync:'1/8t',feedback:30,levels:{echo:45},presets:{echo:'8th note bounce'}},
+   {id:'delay',name:'Beat Sync Ping-Pong',desc:'Repeats bounce left and right in time with your tempo',kind:'effect',strength:100,mix:24,sync:'1/8',feedback:36,levels:{echo:50},presets:{echo:'Ping-pong'}},
    {id:'delay',name:'Slapback',desc:'One quick, close echo',kind:'effect',strength:100,mix:24,timeMs:110,feedback:12,levels:{echo:45},presets:{echo:'Slapback'}},
    {id:'delay',name:'8th Note',desc:'Steady rhythmic repeats',kind:'effect',strength:100,mix:22,timeMs:240,feedback:30,levels:{echo:45},presets:{echo:'8th note bounce'}},
    {id:'delay',name:'Dotted Quarter',desc:'Long, swinging repeats',kind:'effect',strength:100,mix:22,timeMs:360,feedback:34,levels:{echo:45},presets:{echo:'Dotted quarter'}},

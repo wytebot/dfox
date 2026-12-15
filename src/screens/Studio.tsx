@@ -1,15 +1,15 @@
 import {Fragment,useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react';
 import {cardChange,cardRemove,type FxCard} from '../fxCards';
-import type {CSSProperties,ReactNode,PointerEvent as ReactPointerEvent,KeyboardEvent as ReactKeyboardEvent} from 'react';
+import type {CSSProperties,ReactNode,PointerEvent as ReactPointerEvent} from 'react';
 import {perfTier,setAudioSafeMode,isAudioSafeMode,getLatencyMode,setLatencyMode,type LatencyMode,schedulerLookahead,maxDpr,uiStride,uiStress,reportFrame,resetFrameClock} from '../perf';
 import {PanPopup} from '../components/PanCard';
-import {SkipBack,ArrowLeft,ArrowRight,LoaderCircle,AudioLines,Download,Headphones,Layers,Menu,Mic2,MoreHorizontal,Music2,Pause,Play,Plus,RotateCcw,Save,Search,SlidersHorizontal,Sparkles,Volume2,VolumeX,Package,Copy,Move,Settings2,Clock3,Settings,AudioWaveform,Activity,ChevronDown,ArrowLeftRight,TrendingUp,Wand2,Trash2,Send,X,SlidersVertical,Scissors} from 'lucide-react';
+import {SkipBack,ArrowLeft,ArrowRight,LoaderCircle,AudioLines,Download,Headphones,Layers,Menu,Mic2,MoreHorizontal,Music2,Pause,Play,Plus,RotateCcw,Save,Search,SlidersHorizontal,Sparkles,Volume2,VolumeX,Package,Copy,Move,Settings2,Clock3,Settings,AudioWaveform,Activity,ChevronDown,ArrowLeftRight,TrendingUp,Wand2,Trash2,Send,X,SlidersVertical,Crop} from 'lucide-react';
 import type {Studio as StudioState} from '../useStudio';
 import {haptic} from '../haptics';
 import {IconButton,Sheet,Control,Toggle,Waveform,Picker} from '../components/ui';
 import MeterPanel from '../components/Meters';
 import AutomationEditor from '../components/Automation';
-import {EffectKey,EffectState,Track,presets,pitchSemitones,defaultEffects,retuneForStrength,trackSpan,trackClips,trackRate,isEmptyTrack,NUDGE_MIN,NUDGE_MAX,type EqBand,type AudioClip} from '../audio';
+import {EffectKey,EffectState,Track,presets,pitchSemitones,defaultEffects,retuneForStrength,trackSpan,trackClips,trackRate,isEmptyTrack,NUDGE_MIN,NUDGE_MAX,type EqBand} from '../audio';
 import {VOCAL_PLUGINS} from '../plugins';
 import {laneOf} from '../automation';
 import {EFFECT_ART,EFFECT_ORDER,EFFECT_TAB,EFFECT_PRESETS,EFFECT_TITLE,AMOUNT_LABEL,PRESET_AMOUNT,HARMONY_VOICES,MAX_HARMONY_VOICES,harmonyStackName,TRACK_COLORS,fmtTime,FX_GROUP,FX_CATEGORIES,categoryOf,presetImage,asScale,SUB_FX,subFxDef,subFxValue,activeSubFx,isSubFx,type SubFxKey} from '../lib';
@@ -84,81 +84,30 @@ function applyQuickVocalPack(s:StudioState,track:Track,name:string){
  s.notify(`${name} applied to ${track.name}`);
 }
 
-/** Fade lines drawn on the clip itself: the shaded corner is the part that is turned down, and it follows the sliders live. */
-function ClipFadeCurve({clip}:{clip:AudioClip}){
- const d=Math.max(.01,clip.buffer.duration)*1000,fi=Math.min(d,clip.fadeInMs||0),fo=Math.min(d-fi,clip.fadeOutMs||0);
- if(fi<=0&&fo<=0)return null;
- const a=fi/d*100,b=100-fo/d*100;
- return <svg className="clip-fade-curves" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
-  {fi>0&&<><path d={`M 0 0 L ${a} 0 L 0 100 Z`} className="clip-fade-shade"/><path d={`M 0 100 L ${a} 0`} className="clip-fade-line"/></>}
-  {fo>0&&<><path d={`M ${b} 0 L 100 0 L 100 100 Z`} className="clip-fade-shade"/><path d={`M ${b} 0 L 100 100`} className="clip-fade-line"/></>}
- </svg>;
+/** Passive fade curve drawn on the clip. It follows the In/Out sliders live; there is nothing to grab on the clip itself. */
+function ClipFadeCurve({clip}:{clip:import('../audio').AudioClip}){
+ const ms=Math.max(1,clip.buffer.duration*1000),fi=Math.max(0,Math.min(ms,clip.fadeInMs||0)),fo=Math.max(0,Math.min(ms-fi,clip.fadeOutMs||0));
+ if(!fi&&!fo)return null;
+ const l=fi/ms*100,r=100-fo/ms*100;
+ return <div className="clip-fade-control" aria-hidden="true"><svg className="clip-fade-curves" viewBox="0 0 100 100" preserveAspectRatio="none">
+  {fi>0&&<><polygon className="clip-fade-shade" points={`0,0 0,100 ${l},0`}/><path d={`M 0 100 L ${l} 0`}/></>}
+  {fo>0&&<><polygon className="clip-fade-shade" points={`100,0 100,100 ${r},0`}/><path d={`M ${r} 0 L 100 100`}/></>}
+ </svg></div>;
 }
 
-const FADE_MAX_MS=2000;
-const fadeLabel=(ms:number)=>ms<=0?'Off':`${Math.round(ms)}ms`;
-/** Fade panel docked above the toolbar: In and Out sliders (Off to 2000 ms) for the chosen clip. The Out slider runs from the right edge, like the clip's end. */
-function FadePanel({s,trackId,clipId,onClose}:{s:StudioState;trackId:string;clipId:string;onClose:()=>void}){
- const t=s.project?.tracks.find(x=>x.id===trackId),clip=t?trackClips(t).find(c=>c.id===clipId):undefined;
+/** Fade panel: In and Out sliders in milliseconds ("Off" at 0). Non-destructive, heard and drawn live; Done closes it. */
+function FadePanel({s,tool,onClose}:{s:StudioState;tool:{trackId:string;clipId:string;rect?:{left:number;top:number;width:number;height:number}};onClose:()=>void}){
+ const t=s.project?.tracks.find(x=>x.id===tool.trackId);
+ const clip=t?trackClips(t).find(c=>c.id===tool.clipId):undefined;
  if(!t||!clip)return null;
- const fi=clip.fadeInMs||0,fo=clip.fadeOutMs||0,cap=Math.max(1,Math.min(FADE_MAX_MS,Math.round(clip.buffer.duration*1000)));
- return <section className="fade-dock" role="group" aria-label="Clip fade">
-  <div className="fade-head"><b>Fade</b><button type="button" onClick={onClose}>Done</button></div>
-  <div className="fade-grid">
-   <div className="fade-col"><div className="fade-meta"><span>In</span><em>{fadeLabel(fi)}</em></div>
-    <input type="range" className="fade-range" min={0} max={cap} step={1} value={Math.min(fi,cap)} aria-label="Fade in" onPointerDown={()=>s.beginMixGesture()} onChange={e=>s.setClipFade(trackId,clipId,'in',Number(e.target.value))}/></div>
-   <div className="fade-col"><div className="fade-meta fade-meta-out"><em>{fadeLabel(fo)}</em><span>Out</span></div>
-    <input type="range" className="fade-range" min={0} max={cap} step={1} value={cap-Math.min(fo,cap)} aria-label="Fade out" onPointerDown={()=>s.beginMixGesture()} onChange={e=>s.setClipFade(trackId,clipId,'out',cap-Number(e.target.value))}/></div>
-  </div>
- </section>;
-}
-
-const cropTime=(sec:number)=>{const t=Math.max(0,sec),m=Math.floor(t/60);return `${m}:${(t-m*60).toFixed(1).padStart(4,'0')}`};
-/** Crop: drag the white handles to choose the part of the clip to keep. What is outside stays visible as a faint ghost until you finish.
- *  The same handles sit on the overview strip below. Finishing (Done, or the scissors again) trims the clip once, as a single Undo step. */
-function CropEditor({s,trackId,clipId,commitRef,onClose}:{s:StudioState;trackId:string;clipId:string;commitRef:{current:(()=>void)|null};onClose:()=>void}){
- const t=s.project?.tracks.find(x=>x.id===trackId),clip=t?trackClips(t).find(c=>c.id===clipId):undefined;
- // The untrimmed source (if this clip was cropped before) lets either end be widened again; only the kept range is ever played or exported.
- const full=clip&&clip.full&&clip.full.trimmed===clip.buffer?clip.full:null;
- const srcBuf=clip?(full?full.buffer:clip.buffer):null,dur=srcBuf?srcBuf.duration:0;
- const start0=full?full.startSec:0,end0=clip?start0+clip.buffer.duration:0;
- const rate=t&&clip?trackRate({...t,pitchSemitones:clip.pitchSemitones??t.pitchSemitones,effects:clip.effects||t.effects}):1;
- // The start handle can't go earlier than the timeline's beginning.
- const minA=clip?Math.max(0,start0-Math.max(0,clip.offsetMs)/1000*rate):0;
- const [a,setA]=useState(start0),[b,setB]=useState(end0),[active,setActive]=useState<'a'|'b'>('b');
- const stageRef=useRef<HTMLDivElement>(null),stripRef=useRef<HTMLDivElement>(null);
- const drag=useRef<{edge:'a'|'b';el:HTMLElement|null}|null>(null);
- const MIN=Math.min(.05,dur/2);
- commitRef.current=()=>{if(t&&clip&&(Math.abs(a-start0)>.002||Math.abs(b-end0)>.002))s.cropClip(trackId,clipId,a,b);onClose()};
- useEffect(()=>()=>{commitRef.current=null},[commitRef]);
- if(!t||!clip||!srcBuf||dur<=0)return null;
- const at=(clientX:number,el:HTMLElement|null)=>{if(!el)return 0;const r=el.getBoundingClientRect();return Math.max(0,Math.min(dur,(clientX-r.left)/Math.max(1,r.width)*dur))};
- const begin=(edge:'a'|'b',host:{current:HTMLElement|null})=>(e:ReactPointerEvent<HTMLElement>)=>{e.preventDefault();e.stopPropagation();e.currentTarget.setPointerCapture(e.pointerId);drag.current={edge,el:host.current};setActive(edge)};
- const move=(e:ReactPointerEvent<HTMLElement>)=>{const d=drag.current;if(!d)return;e.preventDefault();const x=at(e.clientX,d.el);if(d.edge==='a')setA(Math.max(minA,Math.min(x,b-MIN)));else setB(Math.min(dur,Math.max(x,a+MIN)))};
- const end=()=>{drag.current=null};
- const key=(edge:'a'|'b')=>(e:ReactKeyboardEvent)=>{if(e.key!=='ArrowLeft'&&e.key!=='ArrowRight')return;e.preventDefault();const step=(e.key==='ArrowRight'?1:-1)*.05;setActive(edge);if(edge==='a')setA(v=>Math.max(minA,Math.min(b-MIN,v+step)));else setB(v=>Math.min(dur,Math.max(a+MIN,v+step)))};
- const pa=a/dur*100,pb=b/dur*100,pct=active==='a'?pa:pb;
- const handles=(host:{current:HTMLElement|null},cls:string)=><>
-  <span className={`crop-handle ${cls} ${active==='a'?'on':''}`} role="slider" tabIndex={0} aria-label="Crop start" aria-valuemin={Math.round(minA*1000)} aria-valuemax={Math.round(b*1000)} aria-valuenow={Math.round(a*1000)} style={{left:`${pa}%`}} onPointerDown={begin('a',host)} onPointerMove={move} onPointerUp={end} onPointerCancel={end} onKeyDown={key('a')}/>
-  <span className={`crop-handle ${cls} ${active==='b'?'on':''}`} role="slider" tabIndex={0} aria-label="Crop end" aria-valuemin={Math.round(a*1000)} aria-valuemax={Math.round(dur*1000)} aria-valuenow={Math.round(b*1000)} style={{left:`${pb}%`}} onPointerDown={begin('b',host)} onPointerMove={move} onPointerUp={end} onPointerCancel={end} onKeyDown={key('b')}/>
- </>;
- return <div className="crop-editor" role="group" aria-label={`Crop ${t.name}`}>
-  <div className="crop-head"><button type="button" onClick={onClose}>Cancel</button><b>Crop</b><button type="button" className="done" onClick={()=>commitRef.current?.()}>Done</button></div>
-  <div className="crop-stage-pad">
-   <span className="crop-time" style={{left:`${Math.max(9,Math.min(91,pct))}%`}}>{cropTime(b-a)}</span>
-   <div className="crop-stage" ref={stageRef} style={{'--clip':t.color} as CSSProperties}>
-    <div className="crop-wave crop-wave-ghost"><Waveform buffer={srcBuf} color={t.color}/></div>
-    <div className="crop-wave crop-wave-keep" style={{clipPath:`inset(0 ${100-pb}% 0 ${pa}%)`}}><Waveform buffer={srcBuf} color={t.color}/></div>
-    {handles(stageRef,'crop-handle-stage')}
-   </div>
-  </div>
-  <div className="crop-strip-pad">
-   <div className="crop-strip" ref={stripRef}>
-    <i className="crop-strip-keep" style={{left:`${pa}%`,width:`${Math.max(0,pb-pa)}%`}}/>
-    {handles(stripRef,'crop-handle-strip')}
-   </div>
-  </div>
-  <p className="crop-hint">Drag either handle. Only the kept part plays and exports; you can widen it again later.</p>
+ const max=Math.max(10,Math.min(2000,Math.floor(clip.buffer.duration*1000))),fi=clip.fadeInMs||0,fo=clip.fadeOutMs||0;
+ const r=tool.rect,h=96,vh=typeof window==='undefined'?800:window.innerHeight;
+ let top=r?r.top-h-4:80;if(r&&top<64)top=Math.min(vh-h-12,r.top+r.height+4);
+ const row=(edge:'in'|'out',label:string,v:number)=><label className="fade-col"><span className="fade-label">{label}</span><output className="fade-val">{v>0?`${v}ms`:'Off'}</output>
+  <input type="range" min={0} max={max} step={1} value={Math.min(v,max)} aria-label={`Fade ${label.toLowerCase()} length`} onChange={e=>s.setClipFade(tool.trackId,tool.clipId,edge,Number(e.target.value))}/></label>;
+ return <div className="fade-panel" role="dialog" aria-label="Fade" style={{top:Math.max(12,top)}}>
+  <div className="fade-head"><b>Fade</b><button type="button" className="fade-done" onClick={onClose}>Done</button></div>
+  <div className="fade-cols">{row('in','In',fi)}{row('out','Out',fo)}</div>
  </div>;
 }
 
@@ -202,6 +151,8 @@ export default function Studio({s}:{s:StudioState}){
  const [tapTimes,setTapTimes]=useState<number[]>([]);
  const metroRef=useRef<{timer:number;next:number;beat:number}>({timer:0,next:0,beat:0});
  const persist=(key:string,value:string)=>{try{localStorage.setItem(key,value)}catch{s.notify('Could not persist this setting on this device')}};
+ // Beat-synced delays follow this tempo (the metronome and grid use it too).
+ useEffect(()=>{s.resyncDelays(bpm)},[bpm]);   // eslint-disable-line react-hooks/exhaustive-deps
  const snapTime=(sec:number)=>snapOn?Math.max(0,Math.round(sec*bpm/60*4)/(bpm/60*4)):Math.max(0,sec);
  const tapTempo=()=>{const now=performance.now(),recent=[...tapTimes.filter(t=>now-t<4000),now];setTapTimes(recent);if(recent.length>=2){const gaps=recent.slice(1).map((t,i)=>t-recent[i]).filter(x=>x>250&&x<2000);if(gaps.length){const next=Math.round(Math.max(40,Math.min(240,60000/(gaps.reduce((a,b)=>a+b,0)/gaps.length))));setBpm(next);persist('dfox.bpm',String(next))}}};
  useEffect(()=>{if(!(s.recording||s.playing)||metroVolume<=0){if(metroRef.current.timer)window.clearInterval(metroRef.current.timer);metroRef.current.timer=0;return}const ctx=s.engine.ctx;if(!ctx)return;let next=ctx.currentTime+.04;const interval=60/bpm,look=schedulerLookahead();const tick=()=>{const now=ctx.currentTime;while(next<now+look){const osc=ctx.createOscillator(),gain=ctx.createGain();osc.frequency.value=metroRef.current.beat%4===0?1200:850;gain.gain.setValueAtTime(Math.max(.0001,metroVolume/100*.12),next);gain.gain.exponentialRampToValueAtTime(.0001,next+.035);osc.connect(gain);gain.connect(ctx.destination);osc.start(next);osc.stop(next+.04);metroRef.current.beat++;next+=interval}};metroRef.current.timer=window.setInterval(tick,look>.2?50:25);return()=>{if(metroRef.current.timer)window.clearInterval(metroRef.current.timer);metroRef.current.timer=0}},[s.recording,s.playing,metroVolume,bpm,s.engine]);
@@ -210,13 +161,31 @@ export default function Studio({s}:{s:StudioState}){
  const [selectedLyricsSheetId,setSelectedLyricsSheetId]=useState('');
  const [selectedClipId,setSelectedClipId]=useState<string|undefined>(undefined);
  const [selectedClipIds,setSelectedClipIds]=useState<string[]>([]);
- const [cropTarget,setCropTarget]=useState<{trackId:string;clipId:string}|null>(null);
- const cropCommit=useRef<(()=>void)|null>(null);
- const [fadeEdit,setFadeEdit]=useState<{trackId:string;clipId:string}|null>(null);
+ const [cropMode,setCropMode]=useState(false);
+ // Crop: drag a clip's white edge handles. While dragging, `v` is the new clip length (right edge) or the new clip start time (left edge), in timeline seconds; it is applied when the finger lifts.
+ const [cropDrag,setCropDrag]=useState<{clipId:string;edge:'start'|'end';v:number}|null>(null);
+ const cropGesture=useRef<{edge:'start'|'end';x:number;sx:number;v0:number;min:number;max:number;v:number}|null>(null);
+ const cropDown=(e:ReactPointerEvent<HTMLDivElement>,edge:'start'|'end',trackId:string,clipId:string,v0:number,min:number,max:number)=>{
+  e.preventDefault();e.stopPropagation();
+  if(s.engine.playing||s.engine.recording){s.notify('Pause to crop clips');return}
+  e.currentTarget.setPointerCapture(e.pointerId);
+  cropGesture.current={edge,x:e.clientX,sx:timelineScrollRef.current?.scrollLeft||0,v0,min,max,v:v0};
+  setCropDrag({clipId,edge,v:v0});setSelectedClipId(clipId);s.setSelected(trackId);setClipMenu(null);
+ };
+ const cropMove=(e:ReactPointerEvent<HTMLDivElement>,clipId:string)=>{
+  const g=cropGesture.current;if(!g)return;e.preventDefault();e.stopPropagation();
+  const dx=(e.clientX-g.x)+((timelineScrollRef.current?.scrollLeft||0)-g.sx);
+  g.v=Math.max(g.min,Math.min(g.max,g.v0+dx/pxPerSecond));setCropDrag({clipId,edge:g.edge,v:g.v});
+ };
+ const cropUp=(e:ReactPointerEvent<HTMLDivElement>,trackId:string,clipId:string)=>{
+  e.stopPropagation();const g=cropGesture.current;cropGesture.current=null;setCropDrag(null);
+  if(!g||Math.abs(g.v-g.v0)<=.01)return;
+  if(g.edge==='end')s.cropClipEnd(trackId,clipId,g.v);else s.cropClipStart(trackId,clipId,g.v);
+ };
 
  const [clipMergeTrackId,setClipMergeTrackId]=useState<string|undefined>(undefined);
  const [clipMenu,setClipMenu]=useState<{trackId:string;clipId:string;rect:{left:number;top:number;width:number;height:number}}|null>(null);
- const [clipTool,setClipTool]=useState<{kind:'shift'|'fade'|'denoise'|'deess';trackId:string;clipId:string}|null>(null);
+ const [clipTool,setClipTool]=useState<{kind:'shift'|'fade'|'denoise'|'deess';trackId:string;clipId:string;rect?:{left:number;top:number;width:number;height:number}}|null>(null);
  const pinch=useRef<number|null>(null);
  const timelineWidth=Math.max(560,(len+20)*pxPerSecond);
  const tick=len<=40?5:len<=120?15:30;
@@ -261,7 +230,7 @@ export default function Studio({s}:{s:StudioState}){
   const ro=new ResizeObserver(f);ro.observe(el);return()=>ro.disconnect();
  },[p?.id,lyricsMode]);
  useEffect(()=>{
-  const e=s.engine;let raf=0,frameNo=0,lastHeadX=NaN,lastTxt='',lastMeter=-1,lastPeaks=-1,lastScroll=-1,lastW=0;
+  const e=s.engine;let raf=0,frameNo=0,lastHeadX=NaN,lastCropHead=-1,lastTxt='',lastMeter=-1,lastPeaks=-1,lastScroll=-1,lastW=0;
   const dprCap=maxDpr();
   resetFrameClock();
   // The playhead moves with a GPU transform (no layout per frame); `left` is pinned to 0 and the transform carries the offset.
@@ -339,7 +308,7 @@ export default function Studio({s}:{s:StudioState}){
   </section>
   {meterOpen&&<MeterPanel engine={s.engine}/>}
 
-  {!lyricsMode&&<section className={`timeline ${gridOn?'grid-visible':''}`} aria-label="Timeline" onTouchStart={e=>{if(e.touches.length===2)pinch.current=Math.abs(e.touches[0].clientX-e.touches[1].clientX)}} onTouchMove={e=>{if(e.touches.length===2&&pinch.current!==null){const d=Math.abs(e.touches[0].clientX-e.touches[1].clientX);if(Math.abs(d-pinch.current)>18){setPxPerSecond(v=>Math.max(20,Math.min(120,v*(d>pinch.current! ? 1.08:.92))));pinch.current=d}}}} onTouchEnd={()=>{pinch.current=null}} style={{'--info-w':'104px','--timeline-width':`${timelineWidth}px`,'--lead':`${lead}px`,'--grid-step':`${Math.max(4,pxPerSecond*60/bpm/4)}px`} as CSSProperties}>
+  {!lyricsMode&&<section className={`timeline ${gridOn?'grid-visible':''} ${cropMode?'crop-on':''}`} aria-label="Timeline" onTouchStart={e=>{if(e.touches.length===2)pinch.current=Math.abs(e.touches[0].clientX-e.touches[1].clientX)}} onTouchMove={e=>{if(e.touches.length===2&&pinch.current!==null){const d=Math.abs(e.touches[0].clientX-e.touches[1].clientX);if(Math.abs(d-pinch.current)>18){setPxPerSecond(v=>Math.max(20,Math.min(120,v*(d>pinch.current! ? 1.08:.92))));pinch.current=d}}}} onTouchEnd={()=>{pinch.current=null}} style={{'--info-w':'104px','--timeline-width':`${timelineWidth}px`,'--lead':`${lead}px`,'--grid-step':`${Math.max(4,pxPerSecond*60/bpm/4)}px`} as CSSProperties}>
    <div ref={headRef} className="playhead-fixed" aria-hidden="true" onPointerDown={e=>{if(s.engine.playing||s.engine.recording)return;e.preventDefault();e.stopPropagation();(e.currentTarget as HTMLDivElement).setPointerCapture(e.pointerId);dragHead.current=true;moveHead(e.clientX)}} onPointerMove={e=>{if(dragHead.current)moveHead(e.clientX)}} onPointerUp={()=>{dragHead.current=false}} onPointerCancel={()=>{dragHead.current=false}}/>
    <div className="timeline-x" ref={timelineScrollRef} onTouchMove={()=>{userScrollAt.current=performance.now();setClipMenu(m=>m?null:m)}} onWheel={()=>{userScrollAt.current=performance.now();setClipMenu(m=>m?null:m)}}>
    <div className="ruler" style={{width:timelineWidth+124+lead}}><div className="ruler-spacer"/><div className="ruler-scale" style={{width:timelineWidth}} onClick={e=>{if(s.engine.playing||s.engine.recording)return;const r=e.currentTarget.getBoundingClientRect();s.engine.headSec=snapTime((e.clientX-r.left)/pxPerSecond)}}>{ticks.map(t=><span key={t} style={{left:`${t*pxPerSecond}px`}}>{fmtTime(t,false)}</span>)}</div></div>
@@ -368,15 +337,34 @@ export default function Studio({s}:{s:StudioState}){
         <Waveform buffer={c.buffer} color={t.color}/>
         <ClipFadeCurve clip={c}/>
         {cur?.id===t.id&&selectedClipId===c.id&&<><span className="clip-handle clip-handle-left"/><span className="clip-handle clip-handle-right"/><span className="clip-selection-line"/></>}
-       </button><span className="clip clip-ghost" aria-hidden="true" style={{left:`calc(var(--lead, 0px) + ${clipStart*pxPerSecond}px)`,width:`${clipWidth}px`}}/></Fragment>;
+       </button><span className="clip clip-ghost" aria-hidden="true" style={{left:`calc(var(--lead, 0px) + ${clipStart*pxPerSecond}px)`,width:`${clipWidth}px`}}/>{cropMode&&(()=>{
+        const tf=c.trimFull&&c.trimFull.cur===c.buffer?c.trimFull:undefined;
+        const curT=c.buffer.duration/rate,startT=tf?tf.startSec/rate:0,fullT=tf?tf.buffer.duration/rate:curT,maxLen=fullT-startT;
+        const dEnd=cropDrag?.clipId===c.id&&cropDrag.edge==='end'?cropDrag:null,dStart=cropDrag?.clipId===c.id&&cropDrag.edge==='start'?cropDrag:null;
+        const len=dEnd?dEnd.v:curT,st=dStart?dStart.v:clipStart,hx=(clipStart+len)*pxPerSecond,hl=st*pxPerSecond;
+        const tailW=(maxLen-curT)*pxPerSecond,headW=startT*pxPerSecond;
+        const lead='var(--lead, 0px)';
+        return <>
+         {tf&&tailW>2&&<div className="clip-tail" aria-hidden="true" style={{left:`calc(${lead} + ${(clipStart+curT)*pxPerSecond}px)`,width:`${tailW}px`}}><div className="clip-tail-wave" style={{left:`${-(startT+curT)*pxPerSecond}px`,width:`${fullT*pxPerSecond}px`}}><Waveform buffer={tf.buffer} color={t.color}/></div></div>}
+         {tf&&headW>2&&<div className="clip-tail clip-head" aria-hidden="true" style={{left:`calc(${lead} + ${(clipStart-startT)*pxPerSecond}px)`,width:`${headW}px`}}><div className="clip-tail-wave" style={{left:0,width:`${fullT*pxPerSecond}px`}}><Waveform buffer={tf.buffer} color={t.color}/></div></div>}
+         {len<curT-.001&&<div className="clip-crop-mask" aria-hidden="true" style={{left:`calc(${lead} + ${hx}px)`,width:`${(curT-len)*pxPerSecond}px`}}/>}
+         {st>clipStart+.001&&<div className="clip-crop-mask" aria-hidden="true" style={{left:`calc(${lead} + ${clipStart*pxPerSecond}px)`,width:`${(st-clipStart)*pxPerSecond}px`}}/>}
+         <div className={`clip-crop-handle clip-crop-left ${dStart?'dragging':''}`} role="slider" tabIndex={0} aria-label={`Crop start of clip in ${t.name}`} aria-valuemin={0} aria-valuemax={Math.round((clipStart+curT)*10)/10} aria-valuenow={Math.round(st*10)/10} style={{left:`calc(${lead} + ${hl}px)`}}
+          onPointerDown={e=>cropDown(e,'start',t.id,c.id,clipStart,clipStart-startT,clipStart+Math.max(0,curT-.05))} onPointerMove={e=>cropMove(e,c.id)} onPointerUp={e=>cropUp(e,t.id,c.id)} onPointerCancel={()=>{cropGesture.current=null;setCropDrag(null)}} onClick={e=>e.stopPropagation()}>
+          <span className="clip-crop-time">{fmtTime(st,true).replace(/^0/,'')}</span>
+         </div>
+         <div className={`clip-crop-handle ${dEnd?'dragging':''}`} role="slider" tabIndex={0} aria-label={`Crop end of clip in ${t.name}`} aria-valuemin={0} aria-valuemax={Math.round(maxLen*10)/10} aria-valuenow={Math.round(len*10)/10} style={{left:`calc(${lead} + ${hx}px)`}}
+          onPointerDown={e=>cropDown(e,'end',t.id,c.id,curT,Math.min(.05,curT),maxLen)} onPointerMove={e=>cropMove(e,c.id)} onPointerUp={e=>cropUp(e,t.id,c.id)} onPointerCancel={()=>{cropGesture.current=null;setCropDrag(null)}} onClick={e=>e.stopPropagation()}>
+          <span className="clip-crop-time">{fmtTime(clipStart+len,true).replace(/^0/,'')}</span>
+         </div>
+        </>;
+       })()}</Fragment>;
       })}</div>
      </div></Fragment>;
     })}
 
    </div></div></div>
-   {cropTarget&&<CropEditor key={cropTarget.clipId} s={s} trackId={cropTarget.trackId} clipId={cropTarget.clipId} commitRef={cropCommit} onClose={()=>setCropTarget(null)}/>}
   </section>}
-  {fadeEdit&&!cropTarget&&<FadePanel s={s} trackId={fadeEdit.trackId} clipId={fadeEdit.clipId} onClose={()=>setFadeEdit(null)}/>}
 
   {lyricsMode?<section className="lyrics-dock-sheet" aria-label="Lyrics writing"><div className="lyrics-head"><div><b>Lyrics Studio</b><span>Write and follow along while recording</span></div><div className="lyrics-actions"><select aria-label="Select lyric sheet" value={activeLyricsSheet?.id||''} onChange={e=>{setSelectedLyricsSheetId(e.target.value);s.updateProject(p=>({...p,selectedLyricsSheetId:e.target.value}))}}>{lyricSheets.map(x=><option key={x.id} value={x.id}>{x.name}</option>)}</select><button type="button" aria-label="Create lyric sheet" onClick={()=>s.setModal({kind:'prompt',title:'New lyric sheet',placeholder:'Verse, Chorus, Bridge…',confirmLabel:'Create',onConfirm:name=>{const clean=name.trim().slice(0,40)||`Lyrics ${lyricSheets.length+1}`,id=`lyric-${Date.now()}`;s.updateProject(p=>({...p,lyricsSheets:[...(p.lyricsSheets||[]),{id,name:clean,content:''}],selectedLyricsSheetId:id}));setSelectedLyricsSheetId(id);setLyrics('')}})}><Plus size={17}/></button></div></div><textarea value={lyrics} onChange={e=>{setLyrics(e.target.value);if(activeLyricsSheet)s.updateProject(p=>({...p,lyricsSheets:(p.lyricsSheets||[]).map(x=>x.id===activeLyricsSheet.id?{...x,content:e.target.value}:x)}))}} placeholder={'Verse 1…\n\nChorus…\n\nVerse 2…'} /></section>:null}
   <section className="studio-toolbar" aria-label="Editing toolbar">
@@ -385,14 +373,12 @@ export default function Studio({s}:{s:StudioState}){
    <IconButton label="Play from beginning" onClick={()=>void s.playFromStart()}><SkipBack/></IconButton>
    <IconButton label={s.playing?'Pause tracks':'Play tracks'} pressed={s.playing} onClick={()=>void s.togglePlay()}>{s.playing?<Pause/>:<Play/>}</IconButton>
     <IconButton label="Mixer: Live and layer volume" pressed={mixerOpen} className="mixer-toggle" onClick={()=>setMixerOpen(v=>!v)}><SlidersVertical/></IconButton>
-   <IconButton label={cropTarget?'Finish crop':'Crop the selected clip'} pressed={!!cropTarget} className={cropTarget?'crop-mode-active':''} onClick={()=>{
-    if(cropTarget){cropCommit.current?.();return}
-    if(s.engine.playing||s.engine.recording){s.notify('Pause before cropping');return}
-    const tr=cur,list=tr?trackClips(tr).filter(c=>c.buffer.length>1):[];
-    const pick=list.find(c=>c.id===selectedClipId)||(list.length===1?list[0]:list.find(c=>{const st=c.offsetMs/1000,h=s.engine.headSec;return h>=st&&h<=st+c.buffer.duration}));
-    if(!tr||!pick){s.notify('Tap a clip first, then tap crop');return}
-    setClipMenu(null);setFadeEdit(null);setSelectedClipId(pick.id);setCropTarget({trackId:tr.id,clipId:pick.id});
-   }}><Scissors/></IconButton>
+   <IconButton label={cropMode?'Crop is on: drag the white handles at a clip\'s ends. Tap to turn off':'Crop: trim the start or end of a clip'} pressed={cropMode} className={cropMode?'crop-mode-active':''} onClick={()=>{
+    if(cropMode){setCropMode(false);setCropDrag(null);s.notify('Crop off');return}
+    if(s.engine.playing||s.engine.recording){s.notify('Stop playback before cropping');return}
+    setCropMode(true);setClipMenu(null);
+    s.notify('Crop on: drag the white handles at the start or end of a clip. Drag back out to restore.');
+   }}><Crop/></IconButton>
    {mixerOpen&&<MixerCard s={s} onClose={()=>setMixerOpen(false)}/>}
    {selectedClipIds.length>1&&cur&&clipMergeTrackId===cur.id&&<IconButton label={`Merge ${selectedClipIds.length} selected clips`} onClick={()=>{void s.mergeClips(cur.id,selectedClipIds);setSelectedClipIds([]);setClipMergeTrackId(undefined)}}><Layers/></IconButton>}
    {s.mergeSelection.length>1&&<IconButton label={`Merge ${s.mergeSelection.length} selected tracks`} onClick={()=>void s.mergeSelectedTracks()}><Layers/></IconButton>}
@@ -406,7 +392,7 @@ export default function Studio({s}:{s:StudioState}){
      s.setModal({kind:'confirm',title:`Remove ${names}?`,body:`${names} will be switched off on ${track.name}. You can add them back with +.`,confirmLabel:'Remove',danger:true,onConfirm:()=>{const subs=fxSel.filter(isSubFx),whole=fxSel.filter((k):k is EffectKey=>!isSubFx(k));if(whole.length)s.removeEffects(whole,track);if(subs.length)s.removeSubFx(subs,track);setFxSel([]);if(fxCard&&fxSel.some(x=>x===fxCard))setFxCard(null)}})}}/>:<div className="preset-fx-row" role="toolbar" aria-label="Effects"><button type="button" className="preset-fx-icon preset-fx-add" aria-label="Add effect to try on your voice" onClick={()=>{if(s.ensureVoiceTrack())setAddOpen(true)}}><Plus size={18}/></button><span className="fx-empty-hint">Add effects, then turn on Monitor to hear them live</span></div>}
    <button type="button" className="dock-btn" aria-label="Open FX" onClick={()=>{s.ensureVoiceTrack();s.setScreen('fx')}}><AudioLines/><small>FX</small></button>
    <button type="button" className={`dock-btn ${s.monitorOn?'active':''}`} aria-pressed={s.monitorOn} onClick={()=>void s.toggleMonitor()}><Headphones/><small>Monitor</small></button>
-   <button type="button" className={`record-btn ${s.recording?'recording':''} ${cropTarget?'crop-dim':''}`} aria-label={s.recording?'Stop recording':'Start recording'} aria-disabled={!!cropTarget} onClick={()=>{if(cropTarget)return;void s.toggleRecord()}}><span/></button>
+   <button type="button" className={`record-btn ${s.recording?'recording':''}`} aria-label={s.recording?'Stop recording':'Start recording'} onClick={()=>void s.toggleRecord()}><span/></button>
    {s.recording?<button type="button" className="add-beat-dock next-review" onClick={()=>void s.toggleRecord()}><b>Stop</b><span><Pause/></span></button>:hasTracks?<button type="button" className="add-beat-dock next-review" aria-label="Export track and review" title="Export track and review" onClick={()=>void s.previewMix()} disabled={s.previewBusy} aria-busy={s.previewBusy}><span>{s.previewBusy?<LoaderCircle className="processing-spin" size={18}/>:<ArrowRight/>}</span></button>:<button type="button" className="add-beat-dock" onClick={s.pickBeat}><b>Add Beat</b><span><Plus/></span></button>}
   </footer>
 
@@ -415,13 +401,14 @@ export default function Studio({s}:{s:StudioState}){
    <div className="studio-settings-group"><b>Timeline</b><Toggle on={gridOn} label="Display Grid" onChange={v=>{setGridOn(v);persist('dfox.grid',v?'1':'0')}}/><Toggle on={snapOn} label="Snap to Grid" onChange={v=>{setSnapOn(v);persist('dfox.snap',v?'1':'0')}}/></div>
    <div className="studio-settings-group"><b>Audio</b><Control label="Metronome volume" value={metroVolume} min={0} max={100} onChange={v=>{setMetroVolume(v);persist('dfox.metro-volume',String(v))}}/><p className="hint">Click plays during recording and playback. Set to 0 to mute.</p><Toggle on={wavDefault} label="Default export: WAV" onChange={v=>{setWavDefault(v);persist('dfox.wav-default',v?'1':'0');if(v)s.setExportFormat('wav')}}/><Toggle on={safeMode} label="Audio Safe Mode · larger buffers" onChange={v=>{setSafeMode(v);setAudioSafeMode(v);s.notify(v?'Audio Safe Mode enabled. Restart audio to apply.':'Audio Safe Mode disabled.')}}/><p className="hint">Turn on if audio glitches or distorts. It prioritizes stability and increases latency.</p><div className="latency-modes" role="radiogroup" aria-label="Audio latency">{([['lowest','Lowest latency'],['balanced','Balanced'],['stable','Most stable']] as [LatencyMode,string][]).map(([m,label])=><button key={m} type="button" role="radio" aria-checked={latencyMode===m} className={latencyMode===m?'on':''} disabled={safeMode} onClick={()=>chooseLatency(m)}>{label}</button>)}</div><p className="hint">Lowest latency suits wired headphones on fast phones. Choose Most stable if the sound clicks or drops out. Safe Mode overrides this setting.</p><label className="setting-row"><span>Default time shift <small>Manual input latency correction (ms)</small></span><input type="number" min="-300" max="300" value={latencyMs} onChange={e=>{const v=Math.max(-300,Math.min(300,Number(e.target.value)||0));setLatencyMs(v);s.engine.roundTripOverride=v/1000;persist('dfox.latency-ms',String(v))}}/></label><button className="btn subtle full" type="button" onClick={()=>{s.engine.roundTripOverride=latencyMs/1000;void s.calibrateTiming()}}>Run audio loopback calibration</button></div>
   </Sheet>}
-  {clipMenu&&<ClipMenu s={s} menu={clipMenu} onClose={()=>setClipMenu(null)} onTool={kind=>{if(kind==='fade'){setFadeEdit({trackId:clipMenu.trackId,clipId:clipMenu.clipId});setSelectedClipId(clipMenu.clipId)}else setClipTool({kind,trackId:clipMenu.trackId,clipId:clipMenu.clipId});setClipMenu(null)}} onRemoved={()=>{setSelectedClipId(undefined);setSelectedClipIds([])}} onMergePick={()=>{setSelectedClipId(clipMenu.clipId);setSelectedClipIds([clipMenu.clipId]);setClipMergeTrackId(clipMenu.trackId);setClipMenu(null);s.notify('Tap other clips on this track, then Merge')}}/>}
+  {clipMenu&&<ClipMenu s={s} menu={clipMenu} onClose={()=>setClipMenu(null)} onTool={kind=>{setClipTool({kind,trackId:clipMenu.trackId,clipId:clipMenu.clipId,rect:clipMenu.rect});setClipMenu(null)}} onRemoved={()=>{setSelectedClipId(undefined);setSelectedClipIds([])}} onMergePick={()=>{setSelectedClipId(clipMenu.clipId);setSelectedClipIds([clipMenu.clipId]);setClipMergeTrackId(clipMenu.trackId);setClipMenu(null);s.notify('Tap other clips on this track, then Merge')}}/>}
   {(()=>{const t=s.currentTrack,c=t?.fxCards?.find(x=>x.id===fxCard);if(!t||!c)return null;const close=()=>setFxCard(null);
    return c.kind==='pan'?<PanPopup s={s} track={t} card={c} onClose={close}/>:<CardPopup s={s} track={t} card={c} onClose={close}/>})()}
   {s.previewBusy&&<div className="processing-overlay" role="status" aria-live="polite"><div className="processing-card"><LoaderCircle className="processing-spin" size={32}/><b>Preparing your export…</b><span>Processing audio... {s.renderProgress}%</span><div className="processing-track" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={s.renderProgress}><i style={{width:`${s.renderProgress}%`,animation:'none'}}/></div><button type="button" className="btn subtle" onClick={s.cancelRender}>Cancel</button></div></div>}
   {s.beatBusy&&<div className="processing-overlay" role="status" aria-live="polite"><div className="processing-card"><LoaderCircle className="processing-spin" size={32}/><b>Getting your beat ready…</b><span>Decoding the beat and finding its key</span></div></div>}
   {addOpen&&s.currentTrack&&<AddEffectSheet s={s} track={s.currentTrack} onClose={()=>setAddOpen(false)}/>}
-  {clipTool&&<ClipToolSheet s={s} tool={clipTool} onClose={()=>setClipTool(null)}/>}
+  {clipTool&&clipTool.kind==='fade'&&<FadePanel s={s} tool={clipTool} onClose={()=>setClipTool(null)}/>}
+  {clipTool&&clipTool.kind!=='fade'&&<ClipToolSheet s={s} tool={clipTool} onClose={()=>setClipTool(null)}/>}
   {s.showChoir&&(()=>{
    const busy=s.harmonyBusy,usable=!!cur&&cur.kind!=='beat',n=s.harmonyCount,inKey=s.harmonyMode==='key';
    const countLabel=(k:number)=>k===1?'Double':k===2?'Triple':k===3?'Quad':`+${k}`;
@@ -680,6 +667,7 @@ function ClipToolSheet({s,tool,onClose}:{s:StudioState;tool:{kind:'shift'|'fade'
  const [ds,setDs]=useState(68);
  const [dsMode,setDsMode]=useState('Soft S control');
  if(!t||!clip)return null;
+ const dur=clip.buffer.duration;
  if(tool.kind==='shift')return <Sheet title="Time Shift" eyebrow={t.name} subtitle="Move this clip earlier or later without changing its audio." onClose={onClose}>
   <div className="card">
    <Control label="Shift" value={delta} min={-300} max={300} step={1} format={nudgeFmt} onChange={setDelta}/>

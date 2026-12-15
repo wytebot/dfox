@@ -44,7 +44,7 @@ export function saveProjectLocal(project:ProjectLike):Promise<StoredRow|undefine
   if(latest.get(project.id)!==version)return undefined;
   const meta={id:project.id,name:project.name,updated:project.updated,savedSettings:(project.savedSettings||[]) as TrackSettings[],musicalKey:project.musicalKey||'C',musicalScale:project.musicalScale||'Major',finished:!!project.finished,mix:project.mix};
   // A project whose audio is not loaded keeps its stored tracks: only the details (e.g. the name) change.
-  const tracks=project.stored?project.stored.tracks:await Promise.all(project.tracks.map(async t=>({...t,buffer:undefined,audio:undefined,clips:await Promise.all(trackClips(t).map(async c=>({...c,buffer:undefined,dry:undefined,unpolished:undefined,audio:await wavFor(c.buffer),effects:c.effects||undefined})))}))) as unknown as StoredTrack[];
+  const tracks=project.stored?project.stored.tracks:await Promise.all(project.tracks.map(async t=>({...t,buffer:undefined,audio:undefined,clips:await Promise.all(trackClips(t).map(async c=>({...c,buffer:undefined,dry:undefined,unpolished:undefined,trimFull:undefined,audio:await wavFor(c.buffer),effects:c.effects||undefined})))}))) as unknown as StoredTrack[];
   const row:StoredRow={...meta,tracks};
   await writeRow(row);
   return row;
@@ -52,7 +52,7 @@ export function saveProjectLocal(project:ProjectLike):Promise<StoredRow|undefine
 }
 
 /** What is stored in IndexedDB: tracks and clips with their audio as WAV blobs instead of decoded buffers. */
-type StoredClip=Omit<AudioClip,'buffer'|'dry'|'unpolished'>&{audio:Blob};
+type StoredClip=Omit<AudioClip,'buffer'|'dry'|'unpolished'|'trimFull'>&{audio:Blob};
 type StoredTrack=Omit<Track,'buffer'|'clips'>&{clips?:StoredClip[];audio?:Blob};
 export type StoredRow={mix?:{blob:Blob;ext:string};finished?:boolean;id:string;name:string;updated:number;tracks?:StoredTrack[];savedSettings?:TrackSettings[];musicalKey?:string;musicalScale?:string};
 
