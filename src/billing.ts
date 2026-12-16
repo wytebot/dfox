@@ -85,6 +85,56 @@ export async function beginCheckout(user:DfoxUser,plan:PlanId,prevExpiresAt=0,cu
   window.location.assign(url);
  }finally{checkoutBusy=false}
 }
+/** Card details as typed by the payer. They go to the server once and are not kept in the app. */
+export type CardInput={number:string;expiry_month:string;expiry_year:string;cvv:string};
+/** What the server says to do next. */
+export type CardStep=
+ |{step:'pin'}|{step:'otp'}|{step:'redirect';url:string}|{step:'pending'}
+ |{step:'paid';expiresAt:number|null}|{step:'failed';message:string};
+
+async function cardPost(user:DfoxUser,path:string,body:unknown):Promise<Record<string,unknown>>{
+ let res:Response;
+ try{res=await billingFetch(user,path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})}
+ catch(e){throw new Error((e as Error)?.name==='AbortError'?'The server took too long. Check your connection and try again.':'Could not reach the billing server. Check your connection and try again.')}
+ const data=await res.json().catch(()=>({})) as Record<string,unknown>;
+ if(!res.ok){
+  const m=typeof data.message==='string'&&data.message.trim()?data.message.trim().slice(0,200):res.status===401?'Please sign in again to continue.':res.status===429?'Too many attempts. Please wait a minute and try again.':'Could not process the payment. Please try again.';
+  throw new Error(m);
+ }
+ return data;
+}
+
+/** Turns a server step into the next screen. Pending or waiting states remember the order so Pro is confirmed when it lands. */
+function applyStep(user:DfoxUser,plan:PlanId,prevExpiresAt:number,reference:string,data:Record<string,unknown>):CardStep{
+ const st=String(data.step||'');
+ if(st==='paid'){writePending(user.uid,null);return{step:'paid',expiresAt:typeof data.expiresAt==='number'?data.expiresAt:null}}
+ if(st==='failed'){writePending(user.uid,null);return{step:'failed',message:typeof data.message==='string'?data.message:'The payment did not go through.'}}
+ writePending(user.uid,{plan,at:Date.now(),prevExpiresAt,ref:reference});
+ if(st==='redirect'&&typeof data.url==='string'){
+  const url=safeCheckoutUrl(data.url);
+  if(!url)throw new Error('The bank page link was not valid.');
+  window.location.assign(url);
+  return{step:'redirect',url};
+ }
+ if(st==='pin')return{step:'pin'};
+ if(st==='otp')return{step:'otp'};
+ return{step:'pending'};
+}
+
+/** Starts a card payment: sends the card once, then returns the next step (PIN, OTP, bank page, or the result). */
+export async function cardStart(user:DfoxUser,plan:PlanId,currency:PayCurrency,card:CardInput,prevExpiresAt=0):Promise<{reference:string;result:CardStep}>{
+ if(!PLANS.some(p=>p.id===plan))throw new Error('Choose a plan to continue.');
+ const data=await cardPost(user,'/api/billing/card/start',{plan,currency,card});
+ const reference=String(data.reference||'');
+ return{reference,result:applyStep(user,plan,prevExpiresAt,reference,data)};
+}
+
+/** Sends the PIN or OTP the payer typed, and returns the next step. */
+export async function cardAuthorize(user:DfoxUser,plan:PlanId,prevExpiresAt:number,reference:string,type:'pin'|'otp',value:string):Promise<CardStep>{
+ const data=await cardPost(user,'/api/billing/card/authorize',{reference,type,value});
+ return applyStep(user,plan,prevExpiresAt,reference,data);
+}
+
 /** Result of returning from the payment page, read from the redirect URL. The URL is only a hint to start checking: the server decides. */
 function readPaymentReturn():'failed'|'return'|null{
  try{
