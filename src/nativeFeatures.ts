@@ -7,7 +7,7 @@ import {Capacitor} from '@capacitor/core';
 import type {Studio} from './useStudio';
 import {haptic} from './haptics';
 
-const EDGE_PX=24,MIN_SWIPE=70,MAX_MS=650,EXIT_WINDOW_MS=2000;
+const EDGE_PX=24,MIN_SWIPE=110,MAX_MS=650,EXIT_WINDOW_MS=2000;
 
 /** Closes the top-most thing. Returns false when the app is at its root (library with nothing open). */
 export function handleBack(s:Studio):boolean{
@@ -78,7 +78,7 @@ export function useNativeFeatures(s:Studio){
   const end=(e:TouchEvent)=>{
    if(!live)return;live=false;
    const t=e.changedTouches[0],dx=t.clientX-x0,dy=t.clientY-y0;
-   if(Date.now()-t0>MAX_MS||Math.abs(dy)>Math.abs(dx)*0.6)return;
+   if(Date.now()-t0>MAX_MS||Math.abs(dy)>Math.abs(dx)*0.4)return;
    const cur=ref.current;
    if(cur.menu){if(inMenu&&dx<=-MIN_SWIPE){cur.setMenu(false);haptic.tap()}return}
    if(cur.modal||cur.showSearch||!edge||dx<MIN_SWIPE)return;
@@ -89,7 +89,8 @@ export function useNativeFeatures(s:Studio){
   };
   document.addEventListener('touchstart',start,{passive:true});
   document.addEventListener('touchend',end,{passive:true});
-  document.addEventListener('touchcancel',()=>{live=false},{passive:true});
-  return()=>{document.removeEventListener('touchstart',start);document.removeEventListener('touchend',end)};
+  const cancel=()=>{live=false};
+  document.addEventListener('touchcancel',cancel,{passive:true});
+  return()=>{document.removeEventListener('touchstart',start);document.removeEventListener('touchend',end);document.removeEventListener('touchcancel',cancel)};
  },[]);
 }

@@ -94,9 +94,9 @@ export class NativeMixer{
   // Only enabled effects matter, in a stable order. 'pitch' is skipped: it only changes playback rate, which rateOf already captures.
   const en=Object.keys(fx).filter(k=>k!=='pitch'&&fx[k]?.enabled).sort().map(k=>[k,fx[k]]);
   const pl=Object.entries(t.plugins||{}).filter(([,v])=>(v??0)>0).sort(([x],[y])=>x<y?-1:x>y?1:0);   // Mud cut / Presence / Air change the rendered stem too
-  const trim=t.trimDb||0,raw=Math.abs(rate-1)<1e-6&&Math.abs(trim)<1e-6&&!en.length&&!pl.length;
+  const trim=t.trimDb||0,raw=Math.abs(rate-1)<1e-6&&Math.abs(trim)<1e-6&&!en.length&&!pl.length&&!c.crop;
   const canon=(_k:string,v:unknown)=>v&&typeof v==='object'&&!Array.isArray(v)?Object.fromEntries(Object.entries(v as Record<string,unknown>).sort(([x],[y])=>x<y?-1:x>y?1:0)):v;
-  return{key:raw?`${id}|raw`:`${id}|${rate.toFixed(5)}|${trim.toFixed(2)}|${JSON.stringify(en,canon)}|${JSON.stringify(pl)}`,raw};
+  return{key:raw?`${id}|raw`:`${id}|${rate.toFixed(5)}|${trim.toFixed(2)}|${JSON.stringify(en,canon)}|${JSON.stringify(pl)}${c.crop?`|crop${c.crop.from}-${c.crop.to}`:''}`,raw};
  }
  /** 1-sample placeholder clips carry no audio and never get a native stem. */
  private liveClips(t:Track){return this.o.clipsOf(t).filter(c=>c.buffer.length>1)}
