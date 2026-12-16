@@ -752,7 +752,7 @@ export class AudioStudio{
   // Browsers may ignore the hint; Android native Oboe independently grows its output buffer after underruns.
   this.ctx=new AudioContext({latencyHint:audioLatencyHint()});
   try{(window as Window&{__dfoxAudioLatency?:number}).__dfoxAudioLatency=this.ctx.baseLatency||0}catch{}
-  if(nativeSupported())this.native=new NativeMixer({clipsOf:trackClips,rateOf:(t,c)=>trackRate({...t,pitchSemitones:c.pitchSemitones??t.pitchSemitones,effects:c.effects||t.effects}),renderStem:(c,t)=>this.renderClipStem(c,t),sampleRate:this.ctx.sampleRate});
+  if(nativeSupported())this.native=new NativeMixer({clipsOf:trackClips,rateOf:(t,c)=>trackRate({...t,pitchSemitones:c.pitchSemitones??t.pitchSemitones,effects:c.effects||t.effects}),renderStem:(c,t,sig)=>this.renderClipStem(c,t,sig),sampleRate:this.ctx.sampleRate});
   if(this.native)this.native.onStatus=n=>this.onNativeStatus?.(n);
   // Android can suspend audio when the app is backgrounded/foregrounded or the screen dims: recover instead of going silent.
   watchAppState(active=>this.handleAppState(active));
@@ -1057,7 +1057,7 @@ export class AudioStudio{
  }
  async importAudio(file:Blob){await this.ready();return this.ctx.decodeAudioData(await file.arrayBuffer())}
  /** Offline-render one clip through its effect chain (same graph as live playback and export) into a stem for the native mixer. */
- async renderClipStem(clip:AudioClip,track:Track){
+ async renderClipStem(clip:AudioClip,track:Track,signal?:AbortSignal){
   const rate=trackRate({...track,pitchSemitones:clip.pitchSemitones??track.pitchSemitones,effects:clip.effects||track.effects});
   const sr=clip.buffer.sampleRate||this.ctx.sampleRate,frames=Math.ceil((clip.buffer.duration/rate+Math.max(2.5,reverbTail([{...track,buffer:clip.buffer,clips:[clip]}])))*sr);
   if(!Number.isSafeInteger(frames)||frames>sr*8*60+sr*12)throw new Error('Layer too long to prepare');
@@ -1067,7 +1067,7 @@ export class AudioStudio{
   // audio thread on a weak phone and the song stutters. While anything is playing or recording, render in short slices and rest between them
   // (the render takes longer, playback stays smooth). With nothing playing it runs at full speed.
   const tier=perfTier(),share=isSmoothFx()?2.4:tier==='low'?1.6:tier==='mid'?1:.5;
-  return renderInChunks(off,{sliceSec:.3,rest:ms=>(this.playing||this.recording||this.nativeActive)&&!(typeof document!=='undefined'&&document.hidden)?Math.min(160,Math.max(8,ms*share)):0});   // never rest while the app is in the background (timers are throttled there)
+  return renderInChunks(off,{sliceSec:.3,signal,rest:ms=>(this.playing||this.recording||this.nativeActive)&&!(typeof document!=='undefined'&&document.hidden)?Math.min(160,Math.max(8,ms*share)):0});   // never rest while the app is in the background (timers are throttled there)
  }
  private async startNative(tracks:Track[],onEnded:(()=>void)|undefined,from:number){
   const nm=this.native!,soloing=tracks.some(t=>t.solo);

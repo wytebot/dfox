@@ -28,3 +28,11 @@ Not verified on a device: needs a rebuild of the APK and a listening test on the
   chopped at the end of the clip and playback stopped while repeats were still ringing. Tail = time to about -50 dB, capped at 8 s; echo sends count 1.6 s.
 - Echo preset times moved into one table (`ECHO_PRESET_MS`) shared by the chain and the tail maths. Sound is unchanged.
 - Not verified on a device: needs an APK rebuild and a listening test while playing and adding reverb / echo to a vocal.
+
+# Reverb stutter with several tracks (round 3)
+- Cause: when an edit supersedes a stem still rendering (e.g. dragging a reverb or echo control), the old offline render ran to the end
+  before it was discarded. With several tracks that stacked up as CPU work that competed with the audio thread during playback.
+- Change: NativeMixer now aborts the stem renders of superseded edits (`renderAbort`), and `renderClipStem` takes the abort signal. A
+  superseded render stops at its next 0.3 s slice boundary instead of finishing.
+- Not verified on a device. `tests/test-native-flow.cjs` already fails the same two checks on the unmodified code (keyHash and the mocked
+  fetch body), so it does not cover this change.

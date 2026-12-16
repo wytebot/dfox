@@ -66,7 +66,7 @@ function fingerprint(buf:AudioBuffer){
 }
 const isAbort=(e:unknown)=>e instanceof DOMException&&e.name==='AbortError';
 type Stem={id:number;key:string};
-type Opts={clipsOf:(t:Track)=>AudioClip[];rateOf:(t:Track,c:AudioClip)=>number;renderStem:(c:AudioClip,t:Track)=>Promise<AudioBuffer>;sampleRate:number};
+type Opts={clipsOf:(t:Track)=>AudioClip[];rateOf:(t:Track,c:AudioClip)=>number;renderStem:(c:AudioClip,t:Track,signal?:AbortSignal)=>Promise<AudioBuffer>;sampleRate:number};
 
 export class NativeMixer{
  private gen=0;   // bumped by every prepare(); a superseded render stops before its next clip
@@ -77,6 +77,8 @@ export class NativeMixer{
  /** Stems still being rendered/uploaded for the newest prepare(); drives the "Preparing n…" badge. */
  onStatus?:(pending:number)=>void;private pending=0;
  private upload?:{port:number;token:string};private httpBlocked=false;private cacheOk=true;private abortUpload?:AbortController;
+ /** Cancels the offline stem render still running for a superseded edit (it stops at the next slice, not after the whole clip). */
+ private renderAbort?:AbortController;
  private inFlight?:Promise<boolean>;private inFlightSig='';private latest:Track[]=[];private readyHooks=new Set<()=>void>();
  constructor(private o:Opts){this.sampleRate=o.sampleRate}
 
@@ -120,6 +122,7 @@ export class NativeMixer{
   // Edits that need no new stem (volume / pan / mute / solo), or that need exactly what is already rendering, must not cancel the render.
   if(this.inFlight&&(!sig||sig===this.inFlightSig))return join(this.inFlight);
   const my=++this.gen;this.abortUpload?.abort();   // a newer edit supersedes whatever is uploading
+  this.renderAbort?.abort();this.renderAbort=new AbortController();   // ...and stops rendering stems it no longer needs
   this.setPending(this.missingKeys(tracks).length);
   const run=async()=>{
    if(!await this.ensureStarted())return false;
@@ -152,7 +155,10 @@ export class NativeMixer{
    catch{this.cacheOk=false}   // older native build without the cache: render as usual
   }
   if(my!==this.gen)return false;
-  const src=k.raw?c.buffer:await this.o.renderStem(c,t);
+  const signal=this.renderAbort?.signal;
+  let src:AudioBuffer;
+  try{src=k.raw?c.buffer:await this.o.renderStem(c,t,signal)}
+  catch(e){if(signal?.aborted||my!==this.gen)return false;throw e}   // superseded mid-render: quietly drop it
   if(my!==this.gen)return false;
   const frames=src.length,L=src.getChannelData(0),R=src.numberOfChannels>1?src.getChannelData(1):L;
   let mono=src.numberOfChannels===1;
