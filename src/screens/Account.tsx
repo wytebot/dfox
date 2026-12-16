@@ -44,7 +44,6 @@ export function SignIn({s}:{s:Studio}){
 }
 export function Preview({s}:{s:Studio}){
  const coverInput=useRef<HTMLInputElement>(null);
- const active=s.masteringProfiles.find(p=>p.id===s.masteringProfile);
  const waveformBars=useMemo(()=>{
   const buffer=s.previewBuffer;if(!buffer)return[];
   const data=buffer.getChannelData(0),count=56,bars:number[]=[];
@@ -59,11 +58,6 @@ export function Preview({s}:{s:Studio}){
    <button type="button" className="review-cover-edit" aria-label="Edit cover artwork" onClick={()=>coverInput.current?.click()}><Pencil size={15}/></button>
    <label className="review-name-label">Track title<input maxLength={128} value={s.project?.name||''} onChange={e=>s.updateProject(p=>({...p,name:e.target.value.slice(0,128)}))} placeholder="Name your track"/><small>{(s.project?.name||'').length}/128</small></label>
   </section>
-  <section className="mastering-card">
-   <div className="mastering-card-head"><div><span className="eyebrow">MASTERING</span><b>{active?.id||'Studio Master'}</b><small>{active?.description||'Select a mastering profile'}</small></div><span className="mastering-lufs">{active?.targetLufs??-10.5} LUFS</span></div>
-   <div className="mastering-profile-list">{s.masteringProfiles.map(profile=><button type="button" key={profile.id} className={s.masteringProfile===profile.id?'selected':''} aria-pressed={s.masteringProfile===profile.id} disabled={s.previewBusy} onClick={()=>void s.selectMasteringProfile(profile.id)}><b>{profile.id}{profile.pro&&<em className="pro-tag"> PRO</em>}</b><small>{profile.targetLufs} LUFS</small></button>)}</div>
-   <small className="mastering-footnote">Changing a profile re-renders the mix so you can audition its actual sound.</small>
-  </section>
   {s.previewUrl&&<section className="review-player">
    <div className="review-waveform" aria-hidden="true">{waveformBars.map((height,i)=><i key={i} style={{height:`${height}%`}}/>)}</div>
    <audio controls preload="metadata" src={s.previewUrl}/>
@@ -75,7 +69,7 @@ export function Preview({s}:{s:Studio}){
   <button className="btn glass full" onClick={()=>s.setScreen('studio')}><ArrowLeft size={17}/> Back to Studio</button>
   <button className="btn glass full" disabled={s.stemBusy} onClick={()=>{void s.exportStems()}}><Layers size={16}/> {s.stemBusy?'Rendering stems…':'Export stems (ZIP)'}</button>
   {s.premiumUsage.length>0&&!s.isPro&&<button className="btn glass full" onClick={()=>s.setPaywall(true)}><Crown size={16}/> Unlock Pro to export</button>}
-  {s.previewBusy&&<div className="processing-overlay" role="status" aria-live="polite"><div className="processing-card"><LoaderCircle className="processing-spin" size={32}/><b>Please wait...</b><span>Processing audio... {s.renderProgress}%</span><div className="processing-track" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={s.renderProgress}><i style={{width:`${s.renderProgress}%`,animation:'none'}}/></div><small>Rendering your mastering profile</small><button type="button" className="btn subtle" onClick={s.cancelRender}>Cancel</button></div></div>}
+  {s.previewBusy&&<div className="processing-overlay" role="status" aria-live="polite"><div className="processing-card"><LoaderCircle className="processing-spin" size={32}/><b>Please wait...</b><span>Processing audio... {s.renderProgress}%</span><div className="processing-track" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={s.renderProgress}><i style={{width:`${s.renderProgress}%`,animation:'none'}}/></div><small>Rendering your mix</small><button type="button" className="btn subtle" onClick={s.cancelRender}>Cancel</button></div></div>}
  </main>;
 }
 export function Pro({s}:{s:Studio}){

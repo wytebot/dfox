@@ -13,10 +13,9 @@ import {normalizeAutomation,hasAutomation} from './automation';
 import {encodeCompressed,m4aAvailable,CompressedFormat,CompressedKbps} from './compressedExport';
 import type {FxCard} from './fxCards';
 import {isHissGuard,isSmoothFx,perfTier} from './perf';
-import {hissGuardBuffer,polishVocalBuffer,steadyVoiceBuffer,levelVoiceBuffer,RenderCancelled,analyseVoiceBuffer,autoDenoiseBuffer,matchedMicBuffer,RECORDING_DEFAULTS,syncDelayMs,blendBuffers,migrateEffects,AudioStudio,Track,AudioClip,defaultEffects,beatEffects,pitchShiftBuffer,retuneForStrength,RENDER_FX_KEYS,isEmptyTrack,presets,audioBufferToWavAsync,EffectKey,EffectState,harmonyVoiceBuffer,type HarmonyVoiceSpec,autoTuneBuffer,voiceOnsetSeconds,sliceFrom,trackSpan,fadeBuffer,denoiseBuffer,deEssBuffer,trackRate,trackClips,repairVoiceBufferAsync,cleanVoiceBufferAsync,limitBufferAsync,levelAndLimitBufferAsync,detectKeyAsync,measureBufferAsync,} from './audio';
+import {hissGuardBuffer,polishVocalBuffer,steadyVoiceBuffer,levelVoiceBuffer,RenderCancelled,analyseVoiceBuffer,autoDenoiseBuffer,matchedMicBuffer,RECORDING_DEFAULTS,syncDelayMs,blendBuffers,migrateEffects,AudioStudio,Track,AudioClip,defaultEffects,beatEffects,pitchShiftBuffer,retuneForStrength,RENDER_FX_KEYS,isEmptyTrack,presets,audioBufferToWavAsync,EffectKey,EffectState,harmonyVoiceBuffer,type HarmonyVoiceSpec,autoTuneBuffer,voiceOnsetSeconds,sliceFrom,clipWindow,trackSpan,fadeBuffer,denoiseBuffer,deEssBuffer,trackRate,trackClips,repairVoiceBufferAsync,cleanVoiceBufferAsync,limitBufferAsync,levelAndLimitBufferAsync,detectKeyAsync,measureBufferAsync,} from './audio';
 import {saveProjectLocal,loadProjectsLocal,deleteProjectLocal,openStoredProject,clearAllLocalData} from './storage';
 import {trimHistory} from './history';
-import {MASTERING_PROFILES,type MasteringProfileId} from './masterBus';
 import {LEGAL_INDEX,resolveLegal} from './legal/legalIndex';
 import {haptic,setHapticsEnabled,hapticsEnabled} from './haptics';
 import {asScale,errorMessage,errorName,finiteNumber,Project,Screen,TrackSettings,TRACK_COLORS,tips,uid,safeName,downloadBlob,EFFECT_NAMES,HARMONY_VOICES,MAX_HARMONY_VOICES,harmonyStackName,GENRE_EQ,GENRE_REVERB,GENRE_ECHO,GENRE_COMP,GENRE_SAT,GENRE_LIMIT,withSubFx,subFxDef,type SubFxKey} from './lib';
@@ -123,7 +122,6 @@ export function useStudio(){
  const [renderProgress,setRenderProgress]=useState(0);const renderAbort=useRef<AbortController|null>(null);
  const startRenderTask=()=>{renderAbort.current?.abort();const c=new AbortController();renderAbort.current=c;setRenderProgress(0);return{signal:c.signal,onProgress:(f:number)=>{if(renderAbort.current===c)setRenderProgress(Math.round(f*100))}}};
  const cancelRender=()=>{renderAbort.current?.abort()};
- const [masteringProfile,setMasteringProfile]=useState<MasteringProfileId>('Studio Master');
  const [m4aOk,setM4aOk]=useState(false);
  useEffect(()=>{let live=true;void m4aAvailable().then(ok=>{if(live)setM4aOk(ok)});return()=>{live=false}},[]);
  const [stemBusy,setStemBusy]=useState(false);
@@ -731,42 +729,25 @@ useEffect(()=>{
  const PREMIUM_EFFECTS:EffectKey[]=['pitch','limiter'];
  const renderedFx=new Set<EffectKey>(RENDER_FX_KEYS);
  const proTracks=project?.tracks.filter(t=>!isEmptyTrack(t))||[],beatCount=proTracks.filter(t=>t.kind==='beat').length,voiceCount=proTracks.filter(t=>t.kind!=='beat').length;
- const proMaster=MASTERING_PROFILES.find(p=>p.id===masteringProfile)?.pro;
- const premiumUsage:{track:string;effect:string}[]=[
-  ...(proMaster?[{track:'Mastering',effect:masteringProfile}]:[]),
+  const premiumUsage:{track:string;effect:string}[]=[
   ...(project?.tracks.flatMap(t=>[...PREMIUM_EFFECTS.filter(k=>t.effects[k]?.enabled).map(k=>({track:t.name,effect:EFFECT_NAMES[k]||k})),...(t.fxCards||[]).filter(c=>c.pro&&(c.kind!=='effect'||Object.keys(c.levels||{}).some(k=>renderedFx.has(k as EffectKey)))).map(c=>({track:t.name,effect:c.name})),...(t.proTools||[]).map(x=>({track:t.name,effect:x}))])||[]),
   ...(beatCount>1||voiceCount>1?[{track:'Layers',effect:`${beatCount} beat${beatCount===1?'':'s'} + ${voiceCount} voice layer${voiceCount===1?'':'s'} (free: 1 + 1)`}]:[]),
  ];
  /** Tracks that are audible in the mix (mute/solo respected); previews, WAV and stem exports all use this set. */
  const audibleTracks=()=>{const all=project?.tracks||[],solo=all.some(t=>t.solo);return all.filter(t=>!t.muted&&(!solo||t.solo))};
  /** Server check before an export, but never a dead button: if the server is slow or unreachable, fall back to the cached Pro state after 4 s. */
- const verifyProFast=()=>Promise.race([billing.verifyPro(),new Promise<boolean>(r=>window.setTimeout(()=>r(isPro),4000))]);
+ const verifyProFast=()=>Promise.race([billing.verifyPro(),new Promise<boolean>(r=>window.setTimeout(()=>r(false),8000))]);
  const previewMix=async()=>{
   if(!project?.tracks.length){notify('Nothing to preview yet');return}
   const active=audibleTracks();if(!active.length){notify('All tracks are muted');return}
-  const profile=MASTERING_PROFILES.find(p=>p.id===masteringProfile)||MASTERING_PROFILES[1];
   setPreviewBusy(true);
   try{
-   engine.setMasterProfile(profile);notify('Rendering and mastering preview…');
-   const rendered=await engine.renderMix(active,exportSampleRate,{targetLufs:profile.targetLufs,truePeakCeilingDbTP:profile.ceilingDbTP},startRenderTask());
+   notify('Rendering preview…');
+   const rendered=await engine.renderMix(active,exportSampleRate,{bypass:true},startRenderTask());
    const blob=await audioBufferToWavAsync(rendered,{bitDepth:exportBitDepth}),url=URL.createObjectURL(blob);
    setPreviewUrl(old=>{if(old)URL.revokeObjectURL(old);return url});setPreviewBlob(blob);setPreviewBuffer(rendered);setScreen('preview');haptic.success();
-   const m=engine.lastMaster;notify(m&&Number.isFinite(m.lufs)?`Review ready · ${m.lufs.toFixed(1)} LUFS, ${m.truePeakDbTP.toFixed(1)} dBTP${m.capped?' (loudness target limited by available headroom)':''}`:'Review is ready');
+   notify('Review is ready');
   }catch(e){if(e instanceof RenderCancelled){notify('Render cancelled')}else{haptic.error();notify('Preview rendering failed. Check available storage and try again.')}}
-  finally{setPreviewBusy(false)}
- };
- const selectMasteringProfile=async(id:MasteringProfileId)=>{
-  setMasteringProfile(id);const profile=MASTERING_PROFILES.find(p=>p.id===id);if(!profile)return;
-  engine.setMasterProfile(profile);
-  if(!project?.tracks.length||!previewBuffer)return;
-  const active=audibleTracks();if(!active.length)return;
-  setPreviewBusy(true);
-  try{
-   const rendered=await engine.renderMix(active,exportSampleRate,{targetLufs:profile.targetLufs,truePeakCeilingDbTP:profile.ceilingDbTP},startRenderTask());
-   const blob=await audioBufferToWavAsync(rendered,{bitDepth:exportBitDepth}),url=URL.createObjectURL(blob);
-   setPreviewUrl(old=>{if(old)URL.revokeObjectURL(old);return url});setPreviewBlob(blob);setPreviewBuffer(rendered);
-   const m=engine.lastMaster;notify(`${id} audition · ${m?.lufs.toFixed(1)??profile.targetLufs} LUFS`);
-  }catch(e){notify(e instanceof RenderCancelled?'Render cancelled':'Could not audition this mastering profile')}
   finally{setPreviewBusy(false)}
  };
  /** Native share sheet (Android/iOS WebView and modern browsers): sends the previewed mix as a WAV file. Same Pro gate as saving. */
@@ -796,7 +777,7 @@ useEffect(()=>{
    // The preview was rendered at the rate that was selected then; re-render when the selector has changed since.
    if(buffer.sampleRate!==exportSampleRate){
     const active=audibleTracks();if(!active.length){notify('All tracks are muted');return}
-    const profile=MASTERING_PROFILES.find(p=>p.id===masteringProfile)||MASTERING_PROFILES[1];engine.setMasterProfile(profile);notify(`Re-rendering at ${exportSampleRate/1000} kHz…`);buffer=await engine.renderMix(active,exportSampleRate,{targetLufs:profile.targetLufs,truePeakCeilingDbTP:profile.ceilingDbTP},startRenderTask());
+    notify(`Re-rendering at ${exportSampleRate/1000} kHz…`);buffer=await engine.renderMix(active,exportSampleRate,{bypass:true},startRenderTask());
    }
    const base=safeName(project?.name||'DFox mix');
    if(exportFormat==='wav'){
@@ -902,7 +883,7 @@ useEffect(()=>{
   return{...t,clips:clips.length>1||t.clips?clips:undefined,offsetMs:clips[0]?.offsetMs??t.offsetMs};
  });
  const trimTrack=(trackId:string,startSeconds:number,endSeconds:number,clipId?:string)=>{
-  const t=tracksRef.current.find(x=>x.id===trackId);if(!t)return;
+  const t0=tracksRef.current.find(x=>x.id===trackId);if(!t0)return;const t=commitTrackCrops(t0);
   const clips=trackClips(t),target=clips.find(c=>c.id===clipId)||clips[0];if(!target)return;
   const rate=trackRate({...t,pitchSemitones:target.pitchSemitones??t.pitchSemitones,effects:target.effects||t.effects}),src=target.buffer;
   const from=Math.max(0,Math.min(src.length-1,Math.floor(startSeconds*src.sampleRate))),to=Math.max(from+1,Math.min(src.length,Math.floor(endSeconds*src.sampleRate)));
@@ -913,47 +894,48 @@ useEffect(()=>{
  };
   /** Crop: drag a clip's end. Non-destructive while the take is open: the cut-off tail stays in `trimFull`, so the end can be dragged back out.
   *  `lengthSec` is the new clip length in timeline seconds. */
+ /** Crop is a window over the clip's full take: nothing is copied while dragging, so it cannot stall the app. */
+ const cropFade=(x:AudioClip,ms:number)=>{const fi=Math.min(x.fadeInMs||0,ms),fo=Math.min(x.fadeOutMs||0,Math.max(0,ms-fi));return{fadeInMs:x.fadeInMs?fi:x.fadeInMs,fadeOutMs:x.fadeOutMs?fo:x.fadeOutMs}};
+ /** Makes the crop real: copies just the kept part, once. Used before edits that change a clip's length (split, trim, bake). */
+ const commitCrop=(c:AudioClip):AudioClip=>{
+  if(!c.crop)return c;
+  const w=clipWindow(c);
+  if(w.from===0&&w.to===c.buffer.length)return{...c,crop:undefined};
+  const cut=(src:AudioBuffer)=>{const o=engine.ctx.createBuffer(src.numberOfChannels,w.to-w.from,src.sampleRate);for(let ch=0;ch<src.numberOfChannels;ch++)o.getChannelData(ch).set(src.getChannelData(ch).subarray(w.from,w.to));return o};
+  return{...c,buffer:cut(c.buffer),crop:undefined,
+   dry:c.dry&&c.dry.length===c.buffer.length?cut(c.dry):c.dry,
+   unpolished:c.unpolished&&c.unpolished.length===c.buffer.length?cut(c.unpolished):c.unpolished,
+   ...cropFade(c,(w.to-w.from)/w.sr*1000)};
+ };
+ const commitTrackCrops=(t:Track):Track=>{
+  if(!trackClips(t).some(c=>c.crop))return t;
+  const fix=(x:Track):Track=>{const cl=trackClips(x).map(commitCrop);return{...x,buffer:cl[0].buffer,clips:cl.length>1||x.clips?cl:undefined,offsetMs:cl[0].offsetMs}};
+  updateTrack(t.id,fix);
+  return fix(t);
+ };
  const cropClipEnd=(trackId:string,clipId:string,lengthSec:number)=>{
   const t=tracksRef.current.find(x=>x.id===trackId);if(!t)return;
   const clip=trackClips(t).find(c=>c.id===clipId);if(!clip)return;
   const rate=trackRate({...t,pitchSemitones:clip.pitchSemitones??t.pitchSemitones,effects:clip.effects||t.effects});
-  const tf=clip.trimFull&&clip.trimFull.cur===clip.buffer?clip.trimFull:undefined;
-  const full=tf?tf.buffer:clip.buffer,sr=full.sampleRate,from=tf?Math.floor(tf.startSec*sr):0;
-  if(from+128>full.length)return;
-  const to=Math.max(from+128,Math.min(full.length,from+Math.round(Math.max(0,lengthSec)*rate*sr)));
-  if(to-from===clip.buffer.length)return;
-  if(to-from<128){notify('A clip must remain at least a few milliseconds long');return}
-  const cut=(src:AudioBuffer,a:number,b:number)=>{const o=engine.ctx.createBuffer(src.numberOfChannels,b-a,src.sampleRate);for(let ch=0;ch<src.numberOfChannels;ch++)o.getChannelData(ch).set(src.getChannelData(ch).subarray(a,b));return o};
-  const b=cut(full,from,to),shrinking=to-from<clip.buffer.length;
-  patchClip(trackId,clipId,x=>{
-   const ms=b.duration*1000,fi=Math.min(x.fadeInMs||0,ms),fo=Math.min(x.fadeOutMs||0,Math.max(0,ms-fi));
-   return{...x,buffer:b,trimFull:{buffer:full,startSec:from/sr,cur:b},
-    dry:shrinking&&x.dry&&x.dry.length===clip.buffer.length?cut(x.dry,0,b.length):undefined,
-    unpolished:shrinking&&x.unpolished&&x.unpolished.length===clip.buffer.length?cut(x.unpolished,0,b.length):undefined,
-    fadeInMs:x.fadeInMs?fi:x.fadeInMs,fadeOutMs:x.fadeOutMs?fo:x.fadeOutMs};
-  });
+  const w=clipWindow(clip);
+  const to=Math.min(clip.buffer.length,Math.max(w.from+128,w.from+Math.round(Math.max(0,lengthSec)*rate*w.sr)));
+  if(to===w.to)return;
+  if(to-w.from<128){notify('A clip must remain at least a few milliseconds long');return}
+  patchClip(trackId,clipId,x=>({...x,crop:{from:w.from,to},...cropFade(x,(to-w.from)/w.sr*1000)}));
  };
- /** Crop, left edge: moves the clip's start. The audio stays where it is in time; the cut-off head stays in `trimFull` and can be dragged back.
-  *  `startSec` is the new clip start on the timeline. */
+ /** Crop, left edge: moves the clip's start. The audio stays where it is in time. `startSec` is the new clip start on the timeline. */
  const cropClipStart=(trackId:string,clipId:string,startSec:number)=>{
   const t=tracksRef.current.find(x=>x.id===trackId);if(!t)return;
   const clip=trackClips(t).find(c=>c.id===clipId);if(!clip)return;
   const rate=trackRate({...t,pitchSemitones:clip.pitchSemitones??t.pitchSemitones,effects:clip.effects||t.effects});
-  const tf=clip.trimFull&&clip.trimFull.cur===clip.buffer?clip.trimFull:undefined;
-  const full=tf?tf.buffer:clip.buffer,sr=full.sampleRate,from=tf?Math.floor(tf.startSec*sr):0,end=from+clip.buffer.length;
-  const nf=Math.max(0,Math.min(end-128,from+Math.round((startSec-clip.offsetMs/1000)*rate*sr)));
-  if(nf===from)return;
-  const cut=(src:AudioBuffer,a:number,b:number)=>{const o=engine.ctx.createBuffer(src.numberOfChannels,b-a,src.sampleRate);for(let ch=0;ch<src.numberOfChannels;ch++)o.getChannelData(ch).set(src.getChannelData(ch).subarray(a,b));return o};
-  const b=cut(full,nf,end),shrinking=nf>from,shift=(nf-from)/sr/rate*1000;
-  patchClip(trackId,clipId,x=>{
-   const ms=b.duration*1000,fi=Math.min(x.fadeInMs||0,ms),fo=Math.min(x.fadeOutMs||0,Math.max(0,ms-fi));
-   return{...x,buffer:b,offsetMs:x.offsetMs+shift,trimFull:{buffer:full,startSec:nf/sr,cur:b},
-    dry:shrinking&&x.dry&&x.dry.length===clip.buffer.length?cut(x.dry,nf-from,x.dry.length):undefined,
-    unpolished:shrinking&&x.unpolished&&x.unpolished.length===clip.buffer.length?cut(x.unpolished,nf-from,x.unpolished.length):undefined,
-    fadeInMs:x.fadeInMs?fi:x.fadeInMs,fadeOutMs:x.fadeOutMs?fo:x.fadeOutMs};
-  });
+  const w=clipWindow(clip);
+  const nf=Math.max(0,Math.min(w.to-128,w.from+Math.round((startSec-clip.offsetMs/1000)*rate*w.sr)));
+  if(nf===w.from)return;
+  const shift=(nf-w.from)/w.sr/rate*1000;
+  patchClip(trackId,clipId,x=>({...x,offsetMs:x.offsetMs+shift,crop:{from:nf,to:w.to},...cropFade(x,(w.to-nf)/w.sr*1000)}));
  };
- const splitTrack=(t:Track,atSeconds?:number,clipId?:string)=>{
+ const splitTrack=(t0:Track,atSeconds?:number,clipId?:string)=>{
+  const t=commitTrackCrops(t0);
   const clips=trackClips(t),target=clips.find(c=>c.id===clipId)||clips[0];if(!target)return;
   const rate=trackRate({...t,pitchSemitones:target.pitchSemitones??t.pitchSemitones,effects:target.effects||t.effects}),src=target.buffer;
   const head=engine.cursor(),inside=head>target.offsetMs/1000+.02&&head<target.offsetMs/1000+src.duration/rate-.02,splitAt=atSeconds??(inside?head:(target.offsetMs/1000+src.duration/(2*rate))),localSeconds=Math.max(0,splitAt-target.offsetMs/1000),cut=Math.max(1,Math.min(src.length-1,Math.floor(localSeconds*src.sampleRate*rate)));
@@ -977,11 +959,12 @@ useEffect(()=>{
  };
  const patchClip=(trackId:string,clipId:string,fn:(c:AudioClip)=>AudioClip)=>updateTrack(trackId,t=>{
   const clips=trackClips(t).map(c=>c.id===clipId?fn(c):c).sort((a,b)=>a.offsetMs-b.offsetMs);
-  return{...t,buffer:clips[0].buffer,clips:clips.length>1||t.clips?clips:undefined,offsetMs:clips[0].offsetMs};
+  const keep=clips.length>1||t.clips||Object.keys(clips[0]).some(k=>!['id','buffer','offsetMs'].includes(k));
+  return{...t,buffer:clips[0].buffer,clips:keep?clips:undefined,offsetMs:clips[0].offsetMs};
  });
  const findClip=(trackId:string,clipId:string)=>{const t=tracksRef.current.find(x=>x.id===trackId);return t?trackClips(t).find(c=>c.id===clipId):undefined};
  const shiftClip=(trackId:string,clipId:string,deltaMs:number)=>{patchClip(trackId,clipId,c=>({...c,offsetMs:Math.max(-1000,Math.min(600000,c.offsetMs+deltaMs))}));notify(deltaMs===0?'Clip timing unchanged':`Clip shifted ${deltaMs>0?'later':'earlier'} by ${Math.abs(Math.round(deltaMs))} ms`)};
- const setClipFade=(trackId:string,clipId:string,edge:'in'|'out',milliseconds:number)=>{const c=findClip(trackId,clipId);if(!c)return;const max=Math.max(0,c.buffer.duration*1000),other=edge==='in'?(c.fadeOutMs||0):(c.fadeInMs||0),value=Math.max(0,Math.min(max-other,Math.round(milliseconds)));patchClip(trackId,clipId,x=>({...x,[edge==='in'?'fadeInMs':'fadeOutMs']:value}));};
+ const setClipFade=(trackId:string,clipId:string,edge:'in'|'out',milliseconds:number)=>{const c=findClip(trackId,clipId);if(!c)return;const max=Math.max(0,clipWindow(c).seconds*1000),other=edge==='in'?(c.fadeOutMs||0):(c.fadeInMs||0),value=Math.max(0,Math.min(max-other,Math.round(milliseconds)));patchClip(trackId,clipId,x=>({...x,[edge==='in'?'fadeInMs':'fadeOutMs']:value}));};
  const denoiseClip=async(trackId:string,clipId:string,strength=.65)=>{const c=findClip(trackId,clipId);if(!c)return;notify('Reducing background noise…');try{const b=await denoiseBuffer(engine.ctx,c.buffer,Math.max(.05,Math.min(1,strength)));patchClip(trackId,clipId,x=>x.buffer===c.buffer?{...x,buffer:b}:x);markPro(trackId,'Denoise Voice');notify('Noise reduced on this clip')}catch{notify('Could not denoise this clip on this device')}};
  /** De-esser on one clip: tames harsh S and T sounds. The slider sets how much; the mode picks where it listens. */
  const deEssClip=async(trackId:string,clipId:string,amount=50,preset='Soft S control')=>{const c=findClip(trackId,clipId);if(!c)return;notify('Softening harsh S sounds…');try{const b=await deEssBuffer(engine.ctx,c.buffer,amount,preset);patchClip(trackId,clipId,x=>x.buffer===c.buffer?{...x,buffer:b}:x);notify('De-esser applied to this clip')}catch{notify('Could not de-ess this clip on this device')}};
@@ -1166,8 +1149,9 @@ useEffect(()=>{
   haptic.tap();notify('Vocal polish removed');
  };
  /** Bakes the track's tuning and voice shift into its clips. Takes the track as an argument, so a card can bake the new settings in the same tap. */
- const bakeTrack=async(src:Track,strength:number,retuneMs?:number)=>{
-  if(!src||src.kind==='beat'){notify('Select a vocal track first');return}
+ const bakeTrack=async(src0:Track,strength:number,retuneMs?:number)=>{
+  if(!src0||src0.kind==='beat'){notify('Select a vocal track first');return}
+  const src=commitTrackCrops(src0);
   const shift=src.voiceShift||0,run=++tuneRun.current;
   try{
    const processed:AudioClip[]=[];
@@ -1262,7 +1246,7 @@ useEffect(()=>{
   ...Object.keys(LEGAL).map(n=>({type:'Page' as const,name:n,detail:n==='FAQs'?'Help':'Legal',run:()=>showLegal(n)})),
  ];
 
- return{beatBusy,legalDoc,showLegal,closeLegal,deleteLocalData,deleteAccountAndData,renderProgress,cancelRender,engine,savingTake,user,authReady,authBusy,isPro,billing,signInGoogle,signOutGoogle,previewUrl,previewBlob,previewBuffer,haptics,toggleHaptics,exportBitDepth,setExportBitDepth,exportSampleRate,setExportSampleRate,exportFormat,setExportFormat,exportKbps,setExportKbps,exportBusy,previewBusy,masteringProfile,masteringProfiles:MASTERING_PROFILES,selectMasteringProfile,m4aOk,stemBusy,exportStems,premiumUsage,previewMix,exportMix,saveMix,shareMix,saveCurrentProject,polishTrack,undoPolish,polishBusy,canShareFiles,discardPreview,projects,project,screen,setScreen,menu,setMenu,selected,setSelected,armedTrackId,setArmedTrackId,recording,playing,preparingCount,monitorOn,modal,setModal,toast,query,setQuery,effectTab,setEffectTab,
+ return{beatBusy,legalDoc,showLegal,closeLegal,deleteLocalData,deleteAccountAndData,renderProgress,cancelRender,engine,savingTake,user,authReady,authBusy,isPro,billing,signInGoogle,signOutGoogle,previewUrl,previewBlob,previewBuffer,haptics,toggleHaptics,exportBitDepth,setExportBitDepth,exportSampleRate,setExportSampleRate,exportFormat,setExportFormat,exportKbps,setExportKbps,exportBusy,previewBusy,m4aOk,stemBusy,exportStems,premiumUsage,previewMix,exportMix,saveMix,shareMix,saveCurrentProject,polishTrack,undoPolish,polishBusy,canShareFiles,discardPreview,projects,project,screen,setScreen,menu,setMenu,selected,setSelected,armedTrackId,setArmedTrackId,recording,playing,preparingCount,monitorOn,modal,setModal,toast,query,setQuery,effectTab,setEffectTab,
   showEffects,setShowEffects,previewTrackId,showChoir,setShowChoir,harmonyCount,setHarmonyCount,harmonyMode,setHarmonyMode,harmonyBusy,showSearch,setShowSearch,showTuneSettings,setShowTuneSettings,musicalKey,musicalScale,setMusicalKey,setMusicalScale,loaded,fileRef,currentTrack,notify,run,autoKeyClip,paywall,setPaywall,
   saveFromStudio,newProject,openProject,goLibrary,renameProject,deleteProject,projectActions,saveTrackSettings,saveAllSettings,restoreTrackSettings,deleteSavedSettings,resetTrackSettings,resetAllTracks,
   toggleRecord,autoClean,autoCleanOn,setAutoCleanOn,addVoiceTrack,bakeTrack,addLayer,armTrack,togglePlay,playFromStart,autoBalance,toggleMonitor,ensureVoiceTrack,liveDb,setLiveDb,beginMixGesture,setTrackVolume,autoMixLevels,undo,redo,importFile,pickBeat,beatRef,exportProject,importProject,onFilePicked,setFx,updateTrack,updateProject,removeTrack,trackActions,previewTrack,mergeSelection,toggleMergeSelection,mergeSelectedTracks,trackClipboard,clipClipboard,copyClip,pasteClip,deleteClip,mergeClips,shiftClip,setClipFade,cropClipEnd,cropClipStart,resyncDelays,denoiseClip,deEssClip,pasteTrack,moveTrack,reorderTrack,applyPreset,addFxPreset,removeFxPreset,addEffect,removeEffects,setSubFx,addSubFx,removeSubFx,calibrateTiming,autoPolish,applyAudioEdit,splitTrack,moveClip,trimTrack,makeChoir,autoTune,searchItems};

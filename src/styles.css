@@ -1207,3 +1207,8 @@ button,[role="button"],a,input,select,textarea{touch-action:manipulation}
 .cc-pay{width:100%;min-width:0;}
 @media(max-width:360px){.sheet{padding-left:16px;padding-right:16px}.cc-grid-2{gap:10px}.cc-field input{padding-left:11px;padding-right:11px;font-size:15px}}
 
+
+/* Effect tiles: icon above the effect name. */
+.preset-fx-icon:not(.preset-fx-add){width:60px;height:56px}
+.preset-fx-icon .preset-fx-art{position:absolute;top:8px;left:50%;transform:translateX(-50%);color:var(--accent)}
+.preset-fx-icon span{overflow:hidden;text-overflow:ellipsis;text-align:center;padding-inline:3px}
