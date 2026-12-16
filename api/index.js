@@ -96,7 +96,7 @@ export function createHandler({ getBilling, verifyIdToken, env = process.env }) 
     try {
       const path = new URL(req.url, 'http://localhost').pathname.replace(/^\/api\//, '').replace(/\/$/, '');
       const method = String(req.method || 'GET').toUpperCase();
-      const appRoute = path === 'billing/checkout' || path === 'billing/status';
+      const appRoute = path === 'billing/checkout' || path === 'billing/status' || path === 'billing/card/start' || path === 'billing/card/authorize';
       if (appRoute) applyCors(req, res, env);
       if (appRoute && method === 'OPTIONS') { res.statusCode = 204; return res.end(); }
 
@@ -111,6 +111,21 @@ export function createHandler({ getBilling, verifyIdToken, env = process.env }) 
         if (method !== 'GET') return send(res, 405, { message: 'Method not allowed.' }, { Allow: 'GET, OPTIONS' });
         const user = await authenticate(req);
         return send(res, 200, await (await getBilling()).status(user.uid));
+      }
+      if (path === 'billing/card/start') {
+        if (method !== 'POST') return send(res, 405, { message: 'Method not allowed.' }, { Allow: 'POST, OPTIONS' });
+        const user = await authenticate(req);
+        const body = await readJson(req);
+        // Card fields go straight to the provider. They are not logged, echoed or stored.
+        return send(res, 200, await (await getBilling()).cardStart({
+          uid: user.uid, email: user.email || '', name: user.name || '', plan: body.plan, currency: body.currency, card: body.card,
+        }));
+      }
+      if (path === 'billing/card/authorize') {
+        if (method !== 'POST') return send(res, 405, { message: 'Method not allowed.' }, { Allow: 'POST, OPTIONS' });
+        const user = await authenticate(req);
+        const body = await readJson(req);
+        return send(res, 200, await (await getBilling()).cardAuthorize({ uid: user.uid, reference: body.reference, type: body.type, value: body.value }));
       }
       if (path === 'billing/wybuild-confirmation') {
         if (method !== 'POST') return send(res, 405, { message: 'Method not allowed.' }, { Allow: 'POST' });
@@ -137,14 +152,18 @@ function parseServiceAccount(raw) {
 }
 
 async function realDeps() {
-  const [{ initializeApp, getApps, cert }, { getAuth }, { getFirestore }, { firestoreStore }, { createFlutterwave }] = await Promise.all([
+  const [{ initializeApp, getApps, cert }, { getAuth }, { getFirestore }, { firestoreStore }, { createFlutterwave }, { createFlutterwaveV4 }] = await Promise.all([
     import('firebase-admin/app'), import('firebase-admin/auth'), import('firebase-admin/firestore'),
-    import('../server/stores.js'), import('../server/flutterwave.js'),
+    import('../server/stores.js'), import('../server/flutterwave.js'), import('../server/flutterwave-v4.js'),
   ]);
   const sa = parseServiceAccount(process.env.FIREBASE_SERVICE_ACCOUNT_JSON);
   if (sa.project_id !== 'dfox-61') console.error(`FIREBASE_SERVICE_ACCOUNT_JSON is for project "${sa.project_id}", but the app signs in with "dfox-61": every ID token will be rejected.`);
   const app = getApps()[0] || initializeApp({ credential: cert(sa), projectId: sa.project_id });
-  const billing = createBilling({ store: firestoreStore(getFirestore(app)), flw: createFlutterwave(process.env) });
+  // Card flow (v4) and the hosted-page checkout (v3, legacy) share one billing object. Card routes need the v4 settings.
+  const v3 = createFlutterwave(process.env);
+  const v4 = createFlutterwaveV4(process.env);
+  const flw = { ...v3, ...v4, configured: v4.configured, verifyByReference: v3.verifyByReference, createCheckout: v3.createCheckout };
+  const billing = createBilling({ store: firestoreStore(getFirestore(app)), flw });
   return { getBilling: async () => billing, verifyIdToken: (t) => getAuth(app).verifyIdToken(t) };
 }
 

@@ -22,6 +22,8 @@ export class BillingError extends Error {
   constructor(status, message, code) { super(message); this.name = 'BillingError'; this.status = status; this.code = code; }
 }
 
+const luhn = (n) => { let sum = 0; let alt = false; for (let i = n.length - 1; i >= 0; i--) { let d = Number(n[i]); if (alt) { d *= 2; if (d > 9) d -= 9; } sum += d; alt = !alt; } return sum % 10 === 0; };
+
 export const usdNgnRate = (env) => { const n = Number(env.USD_NGN_RATE); return Number.isFinite(n) && n > 0 ? n : 1500; };
 export const planAmountNgn = (plan, rate) => Math.round(PLANS[plan].usd * rate);
 export const CURRENCIES = ['NGN', 'USD'];
@@ -92,6 +94,117 @@ export function createBilling({ store, flw, env = process.env, now = Date.now })
       await store.releaseOpen(slot, reference).catch(() => {});
       throw new BillingError(502, 'Could not start the payment. Please try again in a moment.', 'PROVIDER');
     }
+  }
+
+
+  /* ------------------------------ card flow (Flutterwave v4) ------------------------------ */
+
+  /** Card fields are checked here and then only passed to the provider. They are never written to the store or logs. */
+  function cleanCard(c) {
+    const bad = (m) => { throw new BillingError(400, m, 'BAD_CARD'); };
+    const number = String(c?.number ?? '').replace(/[\s-]/g, '');
+    if (!/^\d{12,19}$/.test(number) || !luhn(number)) bad('Check the card number and try again.');
+    const month = String(c?.expiry_month ?? '').trim();
+    if (!/^(0?[1-9]|1[0-2])$/.test(month)) bad('Check the expiry month.');
+    let year = String(c?.expiry_year ?? '').trim();
+    if (/^\d{2}$/.test(year)) year = `20${year}`;
+    if (!/^\d{4}$/.test(year)) bad('Check the expiry year.');
+    const now0 = new Date(now());
+    if (Number(year) < now0.getUTCFullYear() || (Number(year) === now0.getUTCFullYear() && Number(month) < now0.getUTCMonth() + 1)) bad('This card has expired.');
+    const cvv = String(c?.cvv ?? '').trim();
+    if (!/^\d{3,4}$/.test(cvv)) bad('Check the security code (CVV).');
+    return { number, month: month.padStart(2, '0'), year, cvv };
+  }
+
+  /** Map the provider's charge state to what the app should show next. */
+  function stepFor(charge) {
+    const na = charge.nextAction?.type;
+    if (na === 'requires_pin') return { step: 'pin' };
+    if (na === 'requires_otp') return { step: 'otp' };
+    if (na === 'redirect_url' && /^https:\/\//i.test(charge.nextAction.url)) return { step: 'redirect', url: charge.nextAction.url };
+    return { step: 'pending' };
+  }
+
+  /** Apply the charge's state: settle if final, otherwise say which step the payer is on. */
+  async function afterCharge(reference, charge) {
+    const st = String(charge.status || '').toLowerCase();
+    if (st === 'succeeded' || TERMINAL_FAILURES.includes(st)) {
+      const r = await settle({ id: charge.id, reference, status: st, amount: charge.amount, currency: charge.currency, customerEmail: charge.customerEmail });
+      if (r.granted || r.duplicate) return { reference, step: 'paid', expiresAt: r.expiresAt ?? null };
+      return { reference, step: 'failed', message: 'The payment did not go through. Try again or use another card.' };
+    }
+    return { reference, ...stepFor(charge) };
+  }
+
+  async function cardStart({ uid, email, name, plan, currency, card }) {
+    if (typeof plan !== 'string' || !Object.hasOwn(PLANS, plan)) throw new BillingError(400, 'Choose a plan to continue.', 'BAD_PLAN');
+    const cur = String(currency || 'NGN').toUpperCase();
+    if (!CURRENCIES.includes(cur)) throw new BillingError(400, 'Choose dollars or naira to continue.', 'BAD_CURRENCY');
+    if (!email) throw new BillingError(400, 'Your Google account has no email address, which payments need.', 'NO_EMAIL');
+    const appUrl = String(env.APP_URL || '').replace(/\/$/, '');
+    if (!/^https:\/\//i.test(appUrl) || !flw.configured) throw new BillingError(503, 'Billing is not set up on the server yet.', 'NOT_CONFIGURED');
+    const c = cleanCard(card); // validation happens before any money moves
+
+    const t0 = now();
+    if (!(await store.hit(`card-${uid}`, CHECKOUTS_PER_MINUTE, 60_000, t0))) throw new BillingError(429, 'Too many attempts. Please wait a minute and try again.', 'RATE');
+
+    const amount = planAmount(plan, cur, rate());
+    const reference = newReference(t0);
+    const slot = `${uid}_${plan}_${cur}_card`;
+    const claim = await store.tx(async (t) => {
+      const open = await t.getOpen(slot);
+      if (open && t0 - open.createdAt < STARTING_MS) return { busy: true };
+      t.setOrder(reference, {
+        reference, uid, plan, usd: PLANS[plan].usd, rate: rate(), amount, currency: cur, email, method: 'card',
+        status: 'pending', providerChargeId: null, checkoutUrl: null, createdAt: t0, lastCheckedAt: 0,
+      });
+      t.setOpen(slot, { reference, createdAt: t0, amount, checkoutUrl: null });
+      return { fresh: true };
+    });
+    if (claim.busy) throw new BillingError(429, 'A payment is already being started. Please wait a moment.', 'BUSY');
+
+    let charge;
+    try {
+      const customerId = await flw.createCustomer({ email, name, reference });
+      const paymentMethodId = await flw.createCardPaymentMethod({ card: c, reference });
+      charge = await flw.createCharge({
+        customerId, paymentMethodId, amount, currency: cur, reference,
+        redirectUrl: `${appUrl}/?billing=return`, meta: { app: 'dfox', plan },
+      });
+      if (!charge?.id) throw new Error('charge came back without an id');
+    } catch (e) {
+      // Log the provider's message only. Never the card.
+      console.error('DFox card start failed', reference, e?.status || '', e?.message || e);
+      await store.patchOrder(reference, { status: 'failed_to_start', failedAt: now() }).catch(() => {});
+      await store.releaseOpen(slot, reference).catch(() => {});
+      const declined = e?.status >= 400 && e?.status < 500;
+      throw new BillingError(declined ? 400 : 502, declined ? 'The card details were not accepted. Check them and try again.' : 'Could not start the payment. Please try again in a moment.', declined ? 'CARD_REJECTED' : 'PROVIDER');
+    }
+    await store.patchOrder(reference, { providerChargeId: charge.id, chargeStatus: charge.status });
+    return afterCharge(reference, charge);
+  }
+
+  async function cardAuthorize({ uid, reference, type, value }) {
+    const ref = String(reference || '').trim();
+    if (!REF_RE.test(ref)) throw new BillingError(400, 'Invalid reference.', 'BAD_REFERENCE');
+    const order = await store.getOrder(ref);
+    if (!order || order.uid !== uid || order.method !== 'card') throw new BillingError(404, 'Payment not found.', 'NOT_FOUND');
+    if (order.status !== 'pending') throw new BillingError(409, 'This payment is already finished.', 'FINISHED');
+    if (!order.providerChargeId) throw new BillingError(409, 'This payment has not started yet.', 'NOT_STARTED');
+    const v = String(value ?? '').trim();
+    if (type === 'pin' && !/^\d{4}$/.test(v)) throw new BillingError(400, 'Enter your 4-digit card PIN.', 'BAD_PIN');
+    if (type === 'otp' && !/^\d{4,8}$/.test(v)) throw new BillingError(400, 'Enter the code you were sent.', 'BAD_OTP');
+    if (type !== 'pin' && type !== 'otp') throw new BillingError(400, 'Unknown step.', 'BAD_STEP');
+
+    let charge;
+    try { charge = await flw.authorizeCharge(order.providerChargeId, { type, value: v }); }
+    catch (e) {
+      console.error('DFox authorize failed', ref, type, e?.status || '', e?.message || e);
+      if (e?.status >= 500) throw new BillingError(502, 'Could not confirm that just now. Please try again.', 'PROVIDER');
+      throw new BillingError(400, type === 'pin' ? 'That PIN was not accepted. Check it and try again.' : 'That code was not accepted. Check it and try again.', 'AUTH_REJECTED');
+    }
+    if (charge.reference && charge.reference !== ref) throw new BillingError(409, 'Payment mismatch. Please contact support.', 'MISMATCH');
+    return afterCharge(ref, charge);
   }
 
   /** Why a succeeded charge may NOT extend Pro for this order, or null when everything lines up. */
@@ -170,13 +283,16 @@ export function createBilling({ store, flw, env = process.env, now = Date.now })
     if (!flw.configured) return;
     const t0 = now();
     for (const o of await store.listPendingOrders(uid, 5)) {
-      if (!o.checkoutUrl || t0 - o.createdAt > PENDING_WINDOW_MS || t0 - (o.lastCheckedAt || 0) < RECONCILE_GAP_MS) continue;
+      const viaCharge = !!o.providerChargeId;
+      if (!viaCharge && !o.checkoutUrl) continue;
+      if (t0 - o.createdAt > PENDING_WINDOW_MS || t0 - (o.lastCheckedAt || 0) < RECONCILE_GAP_MS) continue;
       await store.patchOrder(o.reference, { lastCheckedAt: t0 });
-      const c = await flw.verifyByReference(o.reference);
+      // Card orders: re-read the charge by its chg_ id. Hosted orders (legacy): by reference.
+      const c = viaCharge ? await flw.getCharge(o.providerChargeId) : await flw.verifyByReference(o.reference);
       if (!c) continue;
       if (c.reference !== o.reference) { console.error('DFox reconcile: transaction/reference mismatch', o.reference); continue; }
       if (!['successful', 'succeeded'].includes(String(c.status).toLowerCase())) continue;
-      await settle({ id: c.id, reference: c.reference, status: c.status, amount: Number(c.amount), currency: c.currency, customerEmail: '' });
+      await settle({ id: c.id, reference: c.reference, status: c.status, amount: Number(c.amount), currency: c.currency, customerEmail: c.customerEmail || '' });
     }
   }
 
@@ -194,5 +310,5 @@ export function createBilling({ store, flw, env = process.env, now = Date.now })
     };
   }
 
-  return { checkout, settle, lookup, status, reconcile };
+  return { checkout, cardStart, cardAuthorize, settle, lookup, status, reconcile };
 }
