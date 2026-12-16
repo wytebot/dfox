@@ -4,7 +4,7 @@
 # v58: Native FCM build-finished notifications with authenticated workflow callback and log deep links.
 # v57: API 36 auto-alignment, bundletool AAB validation, API 35 smoke test, strict APK signature checks.
 # v54: Kotlin MainActivity support for WyBuild-generated Capacitor plugins; retains committed native Android projects.
-# v53: Committed android/ projects with native NDK/CMake code (Onion Oboe engine): merge capacitor.config.ts, install NDK/CMake, verify the .so is in the APK.
+# v53: Committed android/ projects with native NDK/CMake code (DFox Oboe engine): merge capacitor.config.ts, install NDK/CMake, verify the .so is in the APK.
 # v51: prefer Vercel Production config, then matching GitHub repository secrets, then repository variables and project fallbacks.
 # v50: Pull production client/API configuration from Vercel when credentials are configured; set Vite + Next aliases; fix runtime-config root path; correct analyzer scan and standalone WyBuild auth warning.
 # v49: auto-wire layer - selected native features take effect through standard web APIs (share, downloads, notifications, vibrate, online status, deep links, swipe-back) even when the site has no WyBuildNative code.
@@ -546,7 +546,7 @@ jobs:
           fs.writeFileSync(entryPath, entryHtml);
           const generatedCapConfig = { appId, appName: String(cfg.name || cfg.launcherName || new URL(cfg.webUrl).hostname).slice(0,50), webDir, backgroundColor: cfg.backgroundColor || '#ffffff', server: { androidScheme: 'https' }, android: { allowMixedContent: false, captureInput: true, webContentsDebuggingEnabled: String(process.env.WYBUILD_WEBVIEW_DEBUG || '').toLowerCase() === 'true' }, plugins: { FirebaseAuthentication: { providers: ['google.com'] }, SplashScreen: { launchShowDuration: 500, backgroundColor: cfg.backgroundColor || '#ffffff', showSpinner: false }, StatusBar: { backgroundColor: cfg.themeColor || '#0f172a' } } };
           // Capacitor's CLI prefers capacitor.config.ts/js over capacitor.config.json, so a committed TS config would silently replace
-          // this verified config (wrong webDir/appId, no bridge checks). Merge the project's plugin settings (for example Onion's
+          // this verified config (wrong webDir/appId, no bridge checks). Merge the project's plugin settings (for example DFox's
           // FirebaseAuthentication skipNativeAuth/authDomain), then move the original out of the way.
           const projectCapConfigs = ['capacitor.config.ts', 'capacitor.config.js', 'capacitor.config.mjs', 'capacitor.config.cjs'].filter((f) => fs.existsSync(f));
           const isPlainObject = (v) => v && typeof v === 'object' && !Array.isArray(v);
@@ -917,7 +917,7 @@ jobs:
         if: ${{ env.WYBUILD_ENGINE == 'capacitor' }}
         run: |
           set -euo pipefail
-          # Projects can commit their own native code inside android/ (for example Onion's Oboe audio engine in
+          # Projects can commit their own native code inside android/ (for example DFox's Oboe audio engine in
           # app/src/main/cpp). Detect it, make sure the NDK + CMake exist, and tell the finalizer which NDK to pin.
           HAS_NATIVE=false
           if grep -qs 'externalNativeBuild' android/app/build.gradle; then HAS_NATIVE=true; fi
@@ -1094,7 +1094,7 @@ jobs:
                   sys.exit('::error::Packaged asset ' + ref + ' is an HTML page, not a script or stylesheet.')
           if not any(r.endswith(('.js', '.mjs')) for r in refs):
               sys.exit('::error::Packaged index.html loads no JavaScript; the app UI would never render.')
-          # Projects with their own native code (Onion's Oboe engine) must really ship it. Without the library the app
+          # Projects with their own native code (DFox's Oboe engine) must really ship it. Without the library the app
           # still runs, but silently on browser audio, which is where the stutter comes from.
           native_list = os.path.join(os.environ.get('GITHUB_WORKSPACE', '.'), '.wybuild-out', 'native-libs.txt')
           if os.path.isfile(native_list):
