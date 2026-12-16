@@ -49,7 +49,7 @@ test('oauth token is fetched once and reused until near expiry', async () => {
   assert.match(String(log[0].init.body), /grant_type=client_credentials/);
 });
 
-test('valid webhook is re-verified and forwarded to DFox with the shared secret', async () => {
+test('valid webhook is re-verified and forwarded to Onion with the shared secret', async () => {
   const { fetchImpl, log } = stubFetch();
   const h = createFlutterwaveWebhook({ env: ENV, fetchImpl });
   const body = event();
@@ -81,7 +81,7 @@ test('the body alone cannot grant: amount/status come from the re-fetched charge
   assert.equal(sent.amount, 1);
 });
 
-test('non-charge events and non-DFox references are acknowledged, not forwarded', async () => {
+test('non-charge events and non-Onion references are acknowledged, not forwarded', async () => {
   const { fetchImpl, log } = stubFetch({ charge: { id: 'chg_1', reference: 'wybuild-123', status: 'succeeded', amount: 5, currency: 'NGN' } });
   const h = createFlutterwaveWebhook({ env: ENV, fetchImpl });
   const t = event({ type: 'transfer.completed' });
