@@ -159,13 +159,14 @@ export function createFlutterwaveV4(env = process.env, fetchImpl = globalThis.fe
     },
 
     /** Card payment method from plaintext fields, encrypted per field here. The plaintext is not kept. */
-    async createCardPaymentMethod({ card, reference }) {
+    async createCardPaymentMethod({ card, customerId, reference }) {
       const k = encKey();
       const nonce = makeNonce();
       const d = await call('/payment-methods', {
         method: 'POST', idempotencyKey: idempotencyKey(),
         body: {
           type: 'card',
+          ...(customerId ? { customer_id: String(customerId) } : {}),
           card: {
             nonce,
             encrypted_card_number: encryptField(card.number, k, nonce),

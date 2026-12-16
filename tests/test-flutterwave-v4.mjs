@@ -7,7 +7,7 @@ import { createFlutterwaveWebhook } from '../wybuild/api/flutterwave-webhook.js'
 
 const HASH = 'h'.repeat(40);
 const sign = (body, key = HASH) => createHmac('sha256', key).update(body).digest('base64');
-const REF = 'dfox_abcdef12-0123456789abcdef01234567';
+const REF = 'dfox-abcdef12-0123456789abcdef01234567';
 const ENV = {
   FLW_CLIENT_ID: 'cid', FLW_CLIENT_SECRET: 'csec', FLW_SECRET_HASH: HASH, FLW_V4_BASE_URL: 'https://flw.example/v4',
   FLW_TOKEN_URL: 'https://idp.example/token', DFOX_PAYMENT_CONFIRM_URL: 'https://dfox.example/api/billing/wybuild-confirmation',
@@ -112,7 +112,8 @@ test('v4 POST idempotency keys are unique ASCII alphanumeric values', async () =
   };
   const flw = createFlutterwaveV4(env, fetchImpl);
   const customerId = await flw.createCustomer({ email: 'payer@example.com', name: 'Test User', reference: REF });
-  const paymentMethodId = await flw.createCardPaymentMethod({ card: { number: '4242424242424242', month: '10', year: '2030', cvv: '123' }, reference: REF });
+  const paymentMethodId = await flw.createCardPaymentMethod({ customerId, card: { number: '4242424242424242', month: '10', year: '2030', cvv: '123' }, reference: REF });
+  assert.equal(JSON.parse(calls.find(x => x.url.endsWith('/payment-methods')).init.body).customer_id, customerId);
   await flw.createCharge({ customerId, paymentMethodId, amount: 750, currency: 'NGN', reference: REF, redirectUrl: 'https://dfox.example/?billing=return' });
   const keys = calls.map(x => x.init.headers['X-Idempotency-Key']);
   assert.equal(keys.length, 3);

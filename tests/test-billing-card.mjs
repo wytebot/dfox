@@ -51,7 +51,7 @@ test('start creates customer, card method and charge, asks for the PIN, and stor
   const r = rig();
   const out = await start(r);
   assert.equal(out.step, 'pin');
-  assert.match(out.reference, /^dfox_/);
+  assert.match(out.reference, /^dfox-/);
   assert.equal(r.provider.pm[0].number, '4111111111111111');
   const order = await r.store.getOrder(out.reference);
   assert.equal(order.providerChargeId, 'chg_1');

@@ -1,6 +1,6 @@
 /**
  * DFox billing server: one Vercel function, routed by vercel.json (/api/* -> this file).
- *   POST /api/billing/checkout              app -> creates a dfox_… order + Flutterwave hosted checkout link (NGN or USD cards), returns { checkoutUrl, txRef }
+ *   POST /api/billing/checkout              app -> creates a dfox-… order + Flutterwave hosted checkout link (NGN or USD cards), returns { checkoutUrl, txRef }
  *   POST /api/billing/wybuild-confirmation  WyBuild -> { action: 'lookup' | 'settle' } for payments on the shared webhook
  *   GET  /api/billing/status                app -> { active, plan, expiresAt, serverTime, usdNgnRate }
  * Contract: BILLING-SERVER.md and the DFox section of WyBuild's FLUTTERWAVE-WEBHOOK-SETUP.md.

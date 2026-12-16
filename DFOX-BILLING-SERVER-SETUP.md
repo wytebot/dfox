@@ -1,6 +1,6 @@
 # DFox billing server
 
-Receiving side of the shared Flutterwave webhook. WyBuild stays the only webhook registered in Flutterwave; it verifies each `dfox_…` charge with Flutterwave and forwards the result here.
+Receiving side of the shared Flutterwave webhook. WyBuild stays the only webhook registered in Flutterwave; it verifies each `dfox-…` charge with Flutterwave and forwards the result here.
 
 ```
 api/index.js           one Vercel function, routed by vercel.json (/api/* -> api/index.js)
@@ -57,7 +57,7 @@ Live sandbox pass before release: pay the daily plan once, then confirm (1) WyBu
 
 - Nothing ran against real Firestore or Flutterwave (no network in the build environment). The `POST /v3/payments` body follows Flutterwave's current docs; `GET /v3/transactions/verify_by_reference` and its "no transaction found" answer follow them as I know them. The sandbox payment above is the proof, in both NGN and USD.
 - Dollar cards need USD collection enabled on the Flutterwave account, and Flutterwave must accept a $0.50 charge (the daily plan). If either is refused, checkout returns 502 and the log shows the provider message.
-- Flutterwave allows one webhook URL per account and WyBuild owns it, and WyBuild verifies v4 `chg_…` charges only. Hosted-checkout payments are therefore confirmed by the status check (the app polls it after the payer returns), not by the webhook. Expect WyBuild to log a failed lookup for `dfox_…` references; that does not block Pro.
+- Flutterwave allows one webhook URL per account and WyBuild owns it, and WyBuild verifies v4 `chg_…` charges only. Hosted-checkout payments are therefore confirmed by the status check (the app polls it after the payer returns), not by the webhook. Expect WyBuild to log a failed lookup for `dfox-…` references; that does not block Pro.
 - A payment finished after the 25-minute page session or the 30-minute reconcile window is not picked up automatically and needs a manual look.
 
 ## App-side gaps (not changed)

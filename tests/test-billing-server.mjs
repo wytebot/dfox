@@ -52,7 +52,7 @@ const status = (r, tok = 'tok-alice') => app(r, tok, { path: '/api/billing/statu
 const confirm = (r, body, secret = SECRET) => call(r.handler, { method: 'POST', path: '/api/billing/wybuild-confirmation', headers: { 'x-wybuild-webhook-secret': secret }, body: { source: 'wybuild-flutterwave-v4', ...body } });
 const settleBody = (ref, over = {}) => ({ action: 'settle', id: 'chg_1', reference: ref, status: 'succeeded', amount: 750, currency: 'NGN', customerEmail: '', ...over });
 
-test('checkout: server-priced NGN order, https url, dfox_ reference WyBuild will match', async () => {
+test('checkout: server-priced NGN order, https url, dfox- reference WyBuild will match', async () => {
   const r = rig();
   const c = await checkout(r, 'tok-alice', 'monthly', { amount: 1, uid: 'bob' });
   assert.equal(c.status, 200);

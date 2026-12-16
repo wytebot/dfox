@@ -11,7 +11,7 @@ import { createFlutterwaveV4, verifyWebhookSignature, missingFlwSettings } from 
 
 export const config = { api: { bodyParser: false } };
 
-const DFOX_REF = /^dfox_[A-Za-z0-9-]{8,100}$/;
+const DFOX_REF = /^dfox[-_][A-Za-z0-9-]{8,100}$/;
 
 /** Pure core (testable). Returns { status, body } for the HTTP layer to send. */
 export function createFlutterwaveWebhook({ env = process.env, fetchImpl = globalThis.fetch, flw = createFlutterwaveV4(env, fetchImpl) } = {}) {

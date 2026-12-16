@@ -8,7 +8,7 @@ export const PLANS = {
   yearly: { usd: 34, days: 365 },
 };
 const DAY_MS = 86_400_000;
-export const REF_RE = /^dfox_[A-Za-z0-9-]{8,100}$/;
+export const REF_RE = /^dfox[-_][A-Za-z0-9-]{8,100}$/; // accept legacy stored refs; new v4 refs use hyphens only
 export const TERMINAL_FAILURES = ['failed', 'cancelled', 'canceled', 'declined', 'expired', 'rejected', 'voided'];
 
 const OPEN_ORDER_MS = 10 * 60_000; // a still-pending checkout for the same plan is reused for this long
@@ -30,7 +30,7 @@ export const CURRENCIES = ['NGN', 'USD'];
 /** The charge amount for a plan: dollar price as is, or the naira equivalent at the server's rate. */
 export const planAmount = (plan, currency, rate) => (currency === 'USD' ? PLANS[plan].usd : planAmountNgn(plan, rate));
 /** dfox_ + 8 base36 time chars + - + 24 hex = 38 chars: inside Flutterwave's 6-42 limit and WyBuild's dfox_ matcher. */
-const newReference = (t) => `dfox_${t.toString(36).padStart(8, '0').slice(-8)}-${randomBytes(12).toString('hex')}`;
+const newReference = (t) => `dfox-${t.toString(36).padStart(8, '0').slice(-8)}-${randomBytes(12).toString('hex')}`;
 
 /**
  * Billing rules. Pro is only ever written by settle(), which is reached from exactly two places:
@@ -174,7 +174,7 @@ export function createBilling({ store, flw, env = process.env, now = Date.now })
         await store.setCustomerId(uid, customerId, email);
       }
       providerStep = 'card tokenization';
-      const paymentMethodId = await flw.createCardPaymentMethod({ card: c, reference });
+      const paymentMethodId = await flw.createCardPaymentMethod({ card: c, customerId, reference });
       providerStep = 'charge creation';
       charge = await flw.createCharge({
         customerId, paymentMethodId, amount, currency: cur, reference,
