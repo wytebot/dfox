@@ -99,7 +99,7 @@ export function CardCheckout({s,plan,currency,onClose}:{s:Studio;plan:PlanId;cur
  const summary=()=>(
   <section className="cc-summary">
    <div>
-    <span className="cc-kicker">DFox Pro · {p.name}</span>
+    <span className="cc-kicker">Onion Pro · {p.name}</span>
     <b>{price}</b>
     <small>{p.period} access · one-time payment</small>
    </div>
@@ -160,7 +160,7 @@ export function CardCheckout({s,plan,currency,onClose}:{s:Studio;plan:PlanId;cur
    {stage==='done'&&<section className="cc-centered cc-done">
     <span className="cc-hero-icon cc-ok"><CheckCircle2 size={26}/></span>
     <h3>Payment received</h3>
-    <p className="cc-sub">Pro is now active on your account. Thanks for supporting DFox.</p>
+    <p className="cc-sub">Pro is now active on your account. Thanks for supporting Onion.</p>
     <button type="button" className="btn primary full cc-pay" onClick={onClose}>Done</button>
    </section>}
   </div>

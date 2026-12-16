@@ -1,5 +1,5 @@
 /**
- * DFox vocal polish stages. All functions take and return plain Float32Array
+ * Onion vocal polish stages. All functions take and return plain Float32Array
  * channels so they can run in a worker or in Node tests, with no AudioContext.
  *
  * Chain (in order): DC removal -> hysteresis clean -> parallel compression ->

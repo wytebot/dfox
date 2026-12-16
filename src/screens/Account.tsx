@@ -21,7 +21,7 @@ export function PaywallCard({s}:{s:Studio}){
  const [cur,setCur]=useState<PayCurrency>('USD');
  const rate=s.billing.rate;
  const go=(plan:PlanId)=>setChosen(plan);
- return <>{chosen&&<CardCheckout s={s} plan={chosen} currency={cur} onClose={()=>setChosen(null)}/>}<Sheet title="Unlock Pro to export" eyebrow="DFox Pro" subtitle="Everything stays free to try while you create. Exporting or sharing a mix that uses Pro features needs Pro." onClose={()=>s.setPaywall(false)}>
+ return <>{chosen&&<CardCheckout s={s} plan={chosen} currency={cur} onClose={()=>setChosen(null)}/>}<Sheet title="Unlock Pro to export" eyebrow="Onion Pro" subtitle="Everything stays free to try while you create. Exporting or sharing a mix that uses Pro features needs Pro." onClose={()=>s.setPaywall(false)}>
   <PendingPayment s={s}/>
   <section className="pro-feature-list paywall-used"><b><Crown size={16}/> Pro features in this mix</b>
    {s.premiumUsage.length?s.premiumUsage.map((x,i)=><div key={i}><span>{x.track}</span><strong>{x.effect}</strong></div>):<p>No Pro features are active.</p>}
@@ -77,7 +77,7 @@ export function Pro({s}:{s:Studio}){
  const [cur,setCur]=useState<PayCurrency>('USD');
  const rate=s.billing.rate;
  const start=(plan:PlanId)=>setChosen(plan);
- return <>{chosen&&<CardCheckout s={s} plan={chosen} currency={cur} onClose={()=>setChosen(null)}/>}<main className="page pro-page"><header className="topbar"><button className="btn subtle sm" onClick={()=>s.setScreen('settings')}><ArrowLeft size={16}/> Back</button><b className="bar-title">DFox Pro</b><span/></header>
+ return <>{chosen&&<CardCheckout s={s} plan={chosen} currency={cur} onClose={()=>setChosen(null)}/>}<main className="page pro-page"><header className="topbar"><button className="btn subtle sm" onClick={()=>s.setScreen('settings')}><ArrowLeft size={16}/> Back</button><b className="bar-title">Onion Pro</b><span/></header>
  <section className="pro-hero"><Crown size={30}/><span className="eyebrow">UNLOCK YOUR FULL SOUND</span><h1>Make every take count.</h1><p>Try premium processing in your mix. Upgrade when you're ready to export it.</p></section>
  <section className="pro-includes"><b>What Pro includes</b><ul>
   <li>Unlimited beats and voice layers (free: 1 beat + 1 voice)</li>

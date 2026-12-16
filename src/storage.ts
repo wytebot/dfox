@@ -95,7 +95,7 @@ export function deleteProjectLocal(id:string){
  });
 }
 
-/** Erases everything DFox keeps on this device: the project database, every `dfox.*` setting (including cached Pro status) and cached app files. */
+/** Erases everything Onion keeps on this device: the project database, every `dfox.*` setting (including cached Pro status) and cached app files. */
 export async function clearAllLocalData():Promise<void>{
  await new Promise<void>((resolve,reject)=>{
   const r=indexedDB.deleteDatabase(DB);

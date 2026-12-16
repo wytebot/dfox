@@ -1,5 +1,5 @@
 /**
- * DFox vocal plugins.
+ * Onion vocal plugins.
  *
  * A plugin is a small, self-contained processing stage with a fixed id, a
  * human-readable name, and a `build` function that returns a graph of Web Audio

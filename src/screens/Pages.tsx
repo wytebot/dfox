@@ -30,7 +30,7 @@ export function SettingsPage({s}:{s:Studio}){
    {icon:<Headphones/>,label:'Audio & latency',onClick:info('Audio & latency','Use wired headphones for the lowest monitoring delay. Android devices and Bluetooth routes differ in latency. Pick a supported input and close other apps that use the microphone.')},
    {icon:<span/>,label:`Haptic feedback: ${s.haptics?'On':'Off'}`,onClick:()=>s.toggleHaptics()},
    {icon:<span/>,label:'Calibrate mic timing',onClick:()=>void s.calibrateTiming()},
-   {icon:<Crown/>,label:'DFox Pro',onClick:()=>s.setScreen('pro')},
+   {icon:<Crown/>,label:'Onion Pro',onClick:()=>s.setScreen('pro')},
    {icon:<FolderOpen/>,label:'Storage & backups',onClick:info('Storage & backups','Projects and recordings are stored locally. Keep free space for recording and exports, and export editable archives for manual backup.')},
    {icon:<HelpCircle/>,label:'Tutorials & help',onClick:()=>s.setScreen('help')},
   ]}/>

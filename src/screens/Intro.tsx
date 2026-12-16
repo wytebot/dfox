@@ -20,13 +20,13 @@ export default function Intro(){
  useEffect(()=>{if(!open)return;const id=window.setInterval(()=>setStep(n=>(n+1)%STEPS.length),2800);return()=>window.clearInterval(id)},[open]);
  if(!open)return null;
  const finish=()=>{mark();setLeaving(true);window.setTimeout(()=>setOpen(false),520)};
- return <div className={`intro ${leaving?'leaving':''}`} role="dialog" aria-modal="true" aria-label="Welcome to DFox">
+ return <div className={`intro ${leaving?'leaving':''}`} role="dialog" aria-modal="true" aria-label="Welcome to Onion">
   <div className="intro-aurora" aria-hidden="true"><i/><i/><i/></div>
   <button type="button" className="intro-skip" onClick={finish}>Skip</button>
   <div className="intro-center">
    <div className="intro-logo"><AudioWaveform size={30}/></div>
    <span className="intro-eyebrow">WELCOME TO</span>
-   <h1 className="intro-title">DFox <em>Music Studio</em></h1>
+   <h1 className="intro-title">Onion <em>Music Studio</em></h1>
    <div className="intro-wave" aria-hidden="true">{BARS.map((b,i)=><span key={i} style={{'--h':`${b.h}%`,'--d':`${b.d}s`} as CSSProperties}/>)}</div>
    <p className="intro-tag">Record. Shape. Release.</p>
    <div className="intro-steps">

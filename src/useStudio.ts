@@ -330,12 +330,12 @@ useEffect(()=>{
  const run=(_key:string,action:()=>void)=>{action()};
  const showLegal=(name:string)=>{const id=resolveLegal(name);if(id)setLegalDoc(id)};
  const closeLegal=()=>setLegalDoc(null);
- /** Wipes everything DFox stored on this device (projects, recordings, settings, cached Pro status). */
- const deleteLocalData=()=>setModal({kind:'confirm',title:'Delete all data on this device?',body:'Every project, recording, imported beat, setting and cached Pro status stored by DFox on this device will be erased. This cannot be undone. Export anything you want to keep first.',confirmLabel:'Delete everything',danger:true,onConfirm:()=>{void (async()=>{try{if(engine.recording)engine.stopRecord();if(engine.playing)engine.stop();await clearAllLocalData();notify('All DFox data on this device was deleted');window.setTimeout(()=>window.location.reload(),900)}catch{notify('Could not delete everything. Clear the app data in your device settings.')}})()}});
+ /** Wipes everything Onion stored on this device (projects, recordings, settings, cached Pro status). */
+ const deleteLocalData=()=>setModal({kind:'confirm',title:'Delete all data on this device?',body:'Every project, recording, imported beat, setting and cached Pro status stored by Onion on this device will be erased. This cannot be undone. Export anything you want to keep first.',confirmLabel:'Delete everything',danger:true,onConfirm:()=>{void (async()=>{try{if(engine.recording)engine.stopRecord();if(engine.playing)engine.stop();await clearAllLocalData();notify('All Onion data on this device was deleted');window.setTimeout(()=>window.location.reload(),900)}catch{notify('Could not delete everything. Clear the app data in your device settings.')}})()}});
  /** Permanent account deletion (Play requires it in-app): server records, the sign-in, then local data. */
  const deleteAccountAndData=()=>{
-  if(!user){setModal({kind:'info',title:'Sign in first',body:'To delete your DFox account, sign in with Google first (Menu > Sign in with Google). To erase only the data stored on this device, use "Delete data on this device".'});return}
-  setModal({kind:'confirm',title:'Delete your account and data?',body:'This permanently deletes your DFox sign-in and the Pro entitlement linked to it, and erases the data stored on this device. Unused Pro time is not refunded. This cannot be undone.',confirmLabel:'Delete my account',danger:true,onConfirm:()=>{void (async()=>{
+  if(!user){setModal({kind:'info',title:'Sign in first',body:'To delete your Onion account, sign in with Google first (Menu > Sign in with Google). To erase only the data stored on this device, use "Delete data on this device".'});return}
+  setModal({kind:'confirm',title:'Delete your account and data?',body:'This permanently deletes your Onion sign-in and the Pro entitlement linked to it, and erases the data stored on this device. Unused Pro time is not refunded. This cannot be undone.',confirmLabel:'Delete my account',danger:true,onConfirm:()=>{void (async()=>{
    setAuthBusy(true);
    try{await deleteAccount();await clearAllLocalData();notify('Your account and data were deleted');window.setTimeout(()=>window.location.reload(),900)}
    catch(e){notify(errorMessage(e,'Could not delete your account. Please try again, or email support.'))}
@@ -756,9 +756,9 @@ useEffect(()=>{
   if(!previewBlob){notify('Create a preview before sharing');return}
   if(premiumUsage.length&&!(await verifyProFast())){if(isPro)notify('Pro could not be verified. Reconnect or renew and try again.');else setPaywall(true);return}
   try{
-   const file=new File([previewBlob],`${safeName(project?.name||'DFox mix')}.wav`,{type:'audio/wav'});
+   const file=new File([previewBlob],`${safeName(project?.name||'Onion mix')}.wav`,{type:'audio/wav'});
    if(typeof navigator.canShare==='function'&&!navigator.canShare({files:[file]})){notify('Sharing files is not supported here. Use Save instead.');return}
-   await navigator.share({files:[file],title:project?.name||'DFox mix'});haptic.success();
+   await navigator.share({files:[file],title:project?.name||'Onion mix'});haptic.success();
   }catch(e){if(errorName(e)!=='AbortError'){haptic.error();notify('Could not open the share sheet. Use Save instead.')}}
  };
  /** Download writes the file to the device. Save files it under Finished in the library (no download). Both share one encode path and one Pro gate. */
@@ -779,7 +779,7 @@ useEffect(()=>{
     const active=audibleTracks();if(!active.length){notify('All tracks are muted');return}
     notify(`Re-rendering at ${exportSampleRate/1000} kHz…`);buffer=await engine.renderMix(active,exportSampleRate,{bypass:true},startRenderTask());
    }
-   const base=safeName(project?.name||'DFox mix');
+   const base=safeName(project?.name||'Onion mix');
    if(exportFormat==='wav'){
     const output=await audioBufferToWavAsync(buffer,{bitDepth:exportBitDepth});await deliver(output,'wav',`${base}.wav`,`${exportBitDepth}-bit / ${exportSampleRate/1000} kHz WAV saved to your device`);
    }else{
@@ -836,7 +836,7 @@ useEffect(()=>{
   try{
    const zip=await (await loadZip()).loadAsync(file);
    const m:ArchiveManifest=JSON.parse(await zip.file('project.json')!.async('text'));
-   if(m.format!=='DFoxProject'||!Array.isArray(m.tracks))throw new Error('Not a DFox archive');
+   if(m.format!=='DFoxProject'||!Array.isArray(m.tracks))throw new Error('Not an Onion archive');
    const tracks:Track[]=[];
    for(const [i,t] of m.tracks.entries()){
     const clipDefs:ArchiveClip[]=Array.isArray(t.clips)?t.clips:([{audio:t.audio,offsetMs:t.offsetMs||0}]);
@@ -847,7 +847,7 @@ useEffect(()=>{
    }
    const p:Project={id:uid(),name:String(m.name||'Imported project'),updated:Date.now(),tracks,savedSettings:Array.isArray(m.savedSettings)?m.savedSettings:[],musicalKey:m.musicalKey||'C',musicalScale:asScale(m.musicalScale),lyricsSheets:Array.isArray(m.lyricsSheets)?m.lyricsSheets:[],selectedLyricsSheetId:m.selectedLyricsSheetId,coverArt:typeof m.coverArt==='string'&&m.coverArt.length<4_200_000?m.coverArt:undefined};
    setProject(p);setSelected(tracks[0]?.id||null);setScreen('studio');notify('Project restored');
-  }catch{notify('That DFox archive could not be restored')}
+  }catch{notify('That Onion archive could not be restored')}
  };
  const onFilePicked=(f?:File)=>{if(!f)return;if(f.name.toLowerCase().endsWith('.dfox'))void importProject(f);else void importFile(f)};
 

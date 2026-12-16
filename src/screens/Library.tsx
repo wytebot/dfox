@@ -36,9 +36,9 @@ export default function Library({s}:{s:Studio}){
  const list=inTab.filter(p=>p.name.toLowerCase().includes(q));
  return <main className="page library">
   <header className="topbar">
-   <div className="brand"><div className="brand-mark"><AudioWaveform/></div><div><b>DFox</b><small>Vocal production studio</small></div></div>
+   <div className="brand"><div className="brand-mark"><AudioWaveform/></div><div><b>Onion</b><small>Vocal production studio</small></div></div>
    <div className="row gap-8">
-    <IconButton label="Search DFox" onClick={()=>s.setShowSearch(true)}><Search/></IconButton>
+    <IconButton label="Search Onion" onClick={()=>s.setShowSearch(true)}><Search/></IconButton>
     <IconButton label="Open menu" onClick={()=>s.setMenu(true)}><Menu/></IconButton>
    </div>
   </header>
