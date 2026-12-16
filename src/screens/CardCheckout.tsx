@@ -1,5 +1,5 @@
-import {useState,type FormEvent} from 'react';
-import {LoaderCircle,ShieldCheck,Crown} from 'lucide-react';
+import {useState,type FormEvent,type ChangeEvent,type ReactNode} from 'react';
+import {LoaderCircle,ShieldCheck,Lock,CreditCard,KeyRound,Smartphone,CheckCircle2,Crown} from 'lucide-react';
 import type {Studio} from '../useStudio';
 import {errorMessage} from '../lib';
 import {PLANS,fmtUsd,fmtNgn,cardStart,cardAuthorize,type PlanId,type PayCurrency,type CardInput,type CardStep} from '../billing';
@@ -7,6 +7,10 @@ import {Sheet} from '../components/ui';
 
 type Stage='card'|'pin'|'otp'|'busy'|'done';
 const EMPTY:CardInput={number:'',expiry_month:'',expiry_year:'',cvv:''};
+
+/** Groups the card number in fours as it is typed. Spaces are stripped again before sending. */
+const groupCard=(v:string)=>v.replace(/\D/g,'').slice(0,19).replace(/(\d{4})(?=\d)/g,'$1 ');
+const digitsOnly=(v:string,max:number)=>v.replace(/\D/g,'').slice(0,max);
 
 /** Card, PIN and OTP entry for one plan. The server decides every step; the app only shows what it is told. */
 export function CardCheckout({s,plan,currency,onClose}:{s:Studio;plan:PlanId;currency:PayCurrency;onClose:()=>void}){
@@ -51,36 +55,107 @@ export function CardCheckout({s,plan,currency,onClose}:{s:Studio;plan:PlanId;cur
    .catch(x=>{setErr(errorMessage(x,'Could not confirm. Try again.')); setStage(type)});
  };
 
- const field=(k:keyof CardInput,label:string,props:Record<string,string|number>)=>(
-  <label className="card-field"><span>{label}</span><input {...props} value={card[k]} onChange={e=>setCard({...card,[k]:e.target.value})}/></label>
+ const setField=(k:keyof CardInput)=>(e:ChangeEvent<HTMLInputElement>)=>{
+  const v=k==='number'?groupCard(e.target.value):k==='expiry_year'?digitsOnly(e.target.value,4):k==='cvv'?digitsOnly(e.target.value,4):digitsOnly(e.target.value,2);
+  setCard({...card,[k]:v});
+ };
+
+ // Plain render helpers (not nested components): nested components are recreated each render and would drop input focus.
+ const field=(k:keyof CardInput,label:string,extra?:ReactNode,span=false)=>(
+  <label className={`cc-field${span?' cc-span':''}`} key={k}>
+   <span className="cc-label">{label}</span>
+   <input value={card[k]} onChange={setField(k)} required {...inputProps(k)}/>
+   {extra}
+  </label>
  );
 
- return <Sheet title={`Pay for ${p.name}`} eyebrow="DFox Pro" subtitle={`${price} · ${p.period} access · one-time payment`} onClose={onClose}>
-  {!user&&<p className="hint">Sign in with Google to pay.</p>}
-  {stage==='card'&&<form className="card-form" onSubmit={submitCard}>
-   {field('number','Card number',{inputMode:'numeric',autoComplete:'cc-number',placeholder:'0000 0000 0000 0000',maxLength:23,required:true})}
-   <div className="row gap-8">
-    {field('expiry_month','Month',{inputMode:'numeric',autoComplete:'cc-exp-month',placeholder:'MM',maxLength:2,required:true})}
-    {field('expiry_year','Year',{inputMode:'numeric',autoComplete:'cc-exp-year',placeholder:'YYYY',maxLength:4,required:true})}
-    {field('cvv','CVV',{inputMode:'numeric',autoComplete:'cc-csc',placeholder:'123',maxLength:4,required:true})}
+ const inputProps=(k:keyof CardInput)=>{
+  switch(k){
+   case 'number':return{inputMode:'numeric' as const,autoComplete:'cc-number',placeholder:'0000 0000 0000 0000',maxLength:23,'aria-label':'Card number'};
+   case 'expiry_month':return{inputMode:'numeric' as const,autoComplete:'cc-exp-month',placeholder:'MM',maxLength:2,'aria-label':'Expiry month'};
+   case 'expiry_year':return{inputMode:'numeric' as const,autoComplete:'cc-exp-year',placeholder:'YYYY',maxLength:4,'aria-label':'Expiry year'};
+   case 'cvv':return{inputMode:'numeric' as const,autoComplete:'cc-csc',placeholder:'123',maxLength:4,'aria-label':'Security code'};
+  }
+ };
+
+ const steps=(current:'card'|'pin'|'otp')=>{
+  const list:{id:'card'|'pin'|'otp';label:string}[]=[{id:'card',label:'Card'},{id:'pin',label:'PIN'},{id:'otp',label:'Confirm'}];
+  const at=list.findIndex(x=>x.id===current);
+  return <ol className="cc-steps" aria-label="Payment steps">{list.map((x,i)=>
+   <li key={x.id} className={i<at?'done':i===at?'current':''}><span>{i<at?'✓':i+1}</span>{x.label}</li>)}</ol>;
+ };
+
+ const summary=()=>(
+  <section className="cc-summary">
+   <div>
+    <span className="cc-kicker">DFox Pro · {p.name}</span>
+    <b>{price}</b>
+    <small>{p.period} access · one-time payment</small>
    </div>
-   {err&&<p className="hint" role="alert">{err}</p>}
-   <button type="submit" className="btn primary full" disabled={!user}><Crown size={16}/> Pay {price}</button>
-   <p className="hint"><ShieldCheck size={14}/> Your card is sent once over an encrypted connection and is never saved. Pro activates after the server confirms the payment.</p>
-  </form>}
-  {stage==='pin'&&<form className="card-form" onSubmit={submitCode('pin')}>
-   <p>Enter your card PIN to continue.</p>
-   <label className="card-field"><span>Card PIN</span><input type="password" inputMode="numeric" autoComplete="off" maxLength={4} value={code} onChange={e=>setCode(e.target.value.replace(/\D/g,''))} required/></label>
-   {err&&<p className="hint" role="alert">{err}</p>}
-   <button type="submit" className="btn primary full">Confirm PIN</button>
-  </form>}
-  {stage==='otp'&&<form className="card-form" onSubmit={submitCode('otp')}>
-   <p>Enter the one-time code your bank sent you.</p>
-   <label className="card-field"><span>One-time code</span><input inputMode="numeric" autoComplete="one-time-code" maxLength={8} value={code} onChange={e=>setCode(e.target.value.replace(/\D/g,''))} required/></label>
-   {err&&<p className="hint" role="alert">{err}</p>}
-   <button type="submit" className="btn primary full">Confirm code</button>
-  </form>}
-  {stage==='busy'&&<section className="pro-pending" role="status" aria-live="polite"><b><LoaderCircle size={15} className="processing-spin"/> {waiting}</b></section>}
-  {stage==='done'&&<section className="pro-active"><b><Crown size={16}/> Pro is active</b><p>Thanks. Your plan is now unlocked.</p><button type="button" className="btn primary full" onClick={onClose}>Done</button></section>}
+   <Lock size={18} aria-hidden="true"/>
+  </section>
+ );
+
+ const errorBox=()=>err?<p className="cc-error" role="alert">{err}</p>:null;
+
+ return <Sheet title="Secure card payment" eyebrow="Checkout" onClose={onClose}>
+  <div className="cc">
+   {!user&&<p className="cc-error" role="alert">Sign in with Google to pay.</p>}
+
+   {stage==='card'&&<>
+    {summary()}
+    <form className="cc-form" onSubmit={submitCard}>
+     {field('number','Card number',<CreditCard size={18} className="cc-field-icon" aria-hidden="true"/>,true)}
+     <div className="cc-grid-2">
+      {field('expiry_month','Expiry month')}
+      {field('expiry_year','Expiry year')}
+     </div>
+     <div className="cc-grid-2">
+      {field('cvv','Security code')}
+      <div className="cc-cvv-hint"><small>3 or 4 digits on the back (or front for Amex)</small></div>
+     </div>
+     {errorBox()}
+     <button type="submit" className="btn primary full cc-pay" disabled={!user}><Crown size={16}/> Pay {price}</button>
+    </form>
+    <TrustFooter/>
+   </>}
+
+   {stage==='pin'&&<form className="cc-form cc-centered" onSubmit={submitCode('pin')}>
+    {steps('pin')}
+    <span className="cc-hero-icon"><KeyRound size={22}/></span>
+    <h3>Enter your card PIN</h3>
+    <p className="cc-sub">Your bank asked for your 4-digit card PIN to approve this payment.</p>
+    <input className="cc-code" type="password" inputMode="numeric" autoComplete="off" maxLength={4} aria-label="Card PIN" value={code} onChange={e=>setCode(digitsOnly(e.target.value,4))} required/>
+    {errorBox()}
+    <button type="submit" className="btn primary full cc-pay" disabled={code.length!==4}>Confirm PIN</button>
+   </form>}
+
+   {stage==='otp'&&<form className="cc-form cc-centered" onSubmit={submitCode('otp')}>
+    {steps('otp')}
+    <span className="cc-hero-icon"><Smartphone size={22}/></span>
+    <h3>Enter your one-time code</h3>
+    <p className="cc-sub">Your bank sent a code to your phone. Enter it to finish.</p>
+    <input className="cc-code" inputMode="numeric" autoComplete="one-time-code" maxLength={8} aria-label="One-time code" value={code} onChange={e=>setCode(digitsOnly(e.target.value,8))} required/>
+    {errorBox()}
+    <button type="submit" className="btn primary full cc-pay" disabled={code.length<4}>Confirm code</button>
+   </form>}
+
+   {stage==='busy'&&<section className="cc-centered cc-busy" role="status" aria-live="polite">
+    <LoaderCircle size={30} className="processing-spin"/>
+    <h3>{waiting}</h3>
+    <p className="cc-sub">This usually takes a few seconds. Keep this screen open.</p>
+   </section>}
+
+   {stage==='done'&&<section className="cc-centered cc-done">
+    <span className="cc-hero-icon cc-ok"><CheckCircle2 size={26}/></span>
+    <h3>Payment received</h3>
+    <p className="cc-sub">Pro is now active on your account. Thanks for supporting DFox.</p>
+    <button type="button" className="btn primary full cc-pay" onClick={onClose}>Done</button>
+   </section>}
+  </div>
  </Sheet>;
+}
+
+function TrustFooter(){
+ return <footer className="cc-trust"><ShieldCheck size={15} aria-hidden="true"/><span>Encrypted end to end. Card details are never saved. Payments are processed by Flutterwave.</span></footer>;
 }

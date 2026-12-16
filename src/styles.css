@@ -1155,3 +1155,55 @@ button,[role="button"],a,input,select,textarea{touch-action:manipulation}
 .track-list .clip-crop-mask{top:6px;bottom:6px}
 
 .clip-head{border-radius:8px 0 0 8px}
+
+
+/* DFox Pro checkout refresh */
+.cc{display:flex;flex-direction:column;gap:16px;padding:4px 0 24px;width:100%;max-width:100%;min-width:0;box-sizing:border-box;overflow-x:clip}
+.cc-summary{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:16px 18px;border-radius:var(--r-md);background:linear-gradient(135deg,var(--surface-2),var(--surface));border:1px solid var(--border)}
+.cc-summary>div{display:flex;flex-direction:column;gap:2px;min-width:0}
+.cc-summary b{font-size:26px;letter-spacing:-.01em;color:var(--text)}
+.cc-summary small{color:var(--text-2);font-size:12px}
+.cc-summary>svg{color:var(--ok);flex:none}
+.cc-kicker{font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--accent)}
+.cc-steps{list-style:none;display:flex;gap:10px;justify-content:center;margin:0;padding:0;font-size:12px;color:var(--text-3)}
+.cc-steps li{display:flex;align-items:center;gap:6px}
+.cc-steps li span{width:20px;height:20px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;font-size:11px;border:1px solid var(--border-strong)}
+.cc-steps li.current{color:var(--text)}
+.cc-steps li.current span{border-color:var(--accent);background:var(--accent-soft);color:var(--text)}
+.cc-steps li.done{color:var(--ok)}
+.cc-steps li.done span{border-color:var(--ok);color:var(--ok)}
+.cc-form{display:flex;flex-direction:column;gap:14px;min-width:0}
+.cc-grid-2{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px;min-width:0}
+.cc-field{display:flex;flex-direction:column;gap:6px;position:relative;min-width:0}
+.cc-field.cc-span{grid-column:1/-1}
+.cc-label{font-size:12px;font-weight:600;color:var(--text-2);letter-spacing:.01em}
+.cc-field input{width:100%;min-width:0;height:50px;padding:0 14px;border-radius:var(--r-sm);border:1px solid var(--border-strong);background:var(--surface-2);color:var(--text);font:500 16px var(--font);font-variant-numeric:tabular-nums;letter-spacing:.04em;outline:none;transition:border-color .15s,box-shadow .15s}
+.cc-field input::placeholder{color:var(--text-3);letter-spacing:.02em}
+.cc-field input:focus{border-color:var(--accent);box-shadow:var(--ring)}
+.cc-field:has(.cc-field-icon) input{padding-right:46px}
+.cc-field-icon{position:absolute;right:14px;bottom:16px;color:var(--text-3);pointer-events:none}
+.cc-cvv-hint{display:flex;align-items:flex-end;min-width:0}
+.cc-cvv-hint small{font-size:12px;line-height:1.4;color:var(--text-3)}
+.cc-error{margin:0;padding:10px 12px;border-radius:var(--r-sm);background:rgba(255,59,48,.1);border:1px solid rgba(255,59,48,.35);color:#ffb4ad;font-size:13px;line-height:1.45}
+.cc-pay{height:52px;font-size:15px;margin-top:4px}
+.cc-pay:disabled{opacity:.5}
+.cc-trust{display:flex;gap:8px;align-items:flex-start;color:var(--text-3);font-size:12px;line-height:1.5;justify-content:center;text-align:left}
+.cc-trust svg{color:var(--ok);flex:none;margin-top:2px}
+.cc-centered{align-items:center;text-align:center}
+.cc-centered h3{margin:6px 0 0;font-size:19px;letter-spacing:-.01em;color:var(--text)}
+.cc-sub{margin:0;color:var(--text-2);font-size:14px;line-height:1.5;max-width:300px}
+.cc-hero-icon{width:52px;height:52px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;background:var(--accent-soft);color:var(--accent);margin-top:6px}
+.cc-hero-icon.cc-ok{background:rgba(62,207,142,.14);color:var(--ok)}
+.cc-code{width:100%;max-width:240px;height:58px;text-align:center;font:600 26px var(--mono);letter-spacing:.42em;padding-left:.42em;border-radius:var(--r-sm);border:1px solid var(--border-strong);background:var(--surface-2);color:var(--text);outline:none}
+.cc-code:focus{border-color:var(--accent);box-shadow:var(--ring)}
+.cc-busy,.cc-done{padding:28px 0 8px;gap:10px}
+.cc-busy svg{color:var(--accent)}
+.cc-done .cc-pay{margin-top:12px;max-width:320px}
+/* Checkout must never create horizontal scrolling on narrow mobile viewports. */
+.sheet{box-sizing:border-box;width:100%;max-width:720px;min-width:0;overflow-x:hidden;padding-left:20px;padding-right:20px;padding-bottom:calc(20px + env(safe-area-inset-bottom));}
+.sheet-head,.sheet-head>div,.cc,.cc-form,.cc-field,.cc-grid-2{min-width:0;max-width:100%;}
+.cc-grid-2{grid-template-columns:minmax(0,1fr) minmax(0,1fr);}
+.cc-field input{box-sizing:border-box;max-width:100%;}
+.cc-pay{width:100%;min-width:0;}
+@media(max-width:360px){.sheet{padding-left:16px;padding-right:16px}.cc-grid-2{gap:10px}.cc-field input{padding-left:11px;padding-right:11px;font-size:15px}}
+
