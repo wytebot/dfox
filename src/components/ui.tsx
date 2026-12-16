@@ -1,5 +1,5 @@
 import {memo,useEffect,useRef,useState} from 'react';
-import type {CSSProperties,PointerEvent as ReactPointerEvent,ReactNode} from 'react';
+import type {CSSProperties,ReactNode} from 'react';
 import {X,Check} from 'lucide-react';
 import {getPeaks} from '../audio';
 import {maxDpr} from '../perf';
@@ -13,14 +13,11 @@ export function useEscape(onEscape:()=>void,active=true){
  },[onEscape,active]);
 }
 
-/** Touch/pen taps run on finger-down instead of waiting for finger-up, so the button reacts at once. Mouse and keyboard still use click.
- *  Only for buttons that stay on screen after they run (a button that vanishes would let the follow-up click hit what is underneath). */
+/** Use the browser's single synthesized click for touch, pen, mouse and keyboard.
+ * Running on pointer-down as well as click can execute one physical tap twice when
+ * React replaces the handler during the pointer interaction. */
 export function fastTap(run:()=>void){
- let at=0;
- return{
-  onPointerDown:(e:ReactPointerEvent<HTMLElement>)=>{if(e.pointerType==='mouse'||!e.isPrimary||e.button>0)return;at=performance.now();run()},
-  onClick:()=>{if(performance.now()-at<900){at=0;return}run()},
- };
+ return {onClick:run};
 }
 
 export function IconButton({label,onClick,children,className='',pressed,fast=false}:{label:string;onClick:()=>void;children:ReactNode;className?:string;pressed?:boolean;fast?:boolean}){

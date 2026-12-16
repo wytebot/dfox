@@ -1,4 +1,4 @@
-import {useState,type FormEvent,type ChangeEvent,type ReactNode} from 'react';
+import {useRef,useState,type FormEvent,type ChangeEvent,type ReactNode} from 'react';
 import {LoaderCircle,ShieldCheck,Lock,CreditCard,KeyRound,Smartphone,CheckCircle2,Crown} from 'lucide-react';
 import type {Studio} from '../useStudio';
 import {errorMessage} from '../lib';
@@ -20,6 +20,7 @@ export function CardCheckout({s,plan,currency,onClose}:{s:Studio;plan:PlanId;cur
  const [code,setCode]=useState('');
  const [err,setErr]=useState('');
  const [waiting,setWaiting]=useState('');
+ const requestLock=useRef(false);
  const p=PLANS.find(x=>x.id===plan)!;
  const price=currency==='USD'?fmtUsd(p.usd):fmtNgn(p.usd,s.billing.rate);
  const user=s.user;
@@ -39,20 +40,30 @@ export function CardCheckout({s,plan,currency,onClose}:{s:Studio;plan:PlanId;cur
 
  const submitCard=(e:FormEvent)=>{
   e.preventDefault();
-  if(!user)return;
+  if(!user||requestLock.current)return;
+  const digits=card.number.replace(/\D/g,'');
+  const month=Number(card.expiry_month);
+  const rawYear=card.expiry_year.trim();
+  const year=rawYear.length===2?2000+Number(rawYear):Number(rawYear);
+  const now=new Date();
+  if(digits.length<12||digits.length>19||month<1||month>12||!/^\d{2}(?:\d{2})?$/.test(rawYear)||year<now.getFullYear()||(year===now.getFullYear()&&month<now.getMonth()+1)||!/^\d{3,4}$/.test(card.cvv)){
+   setErr('Check the card number, expiry date (MM/YY), and security code.');return;
+  }
+  requestLock.current=true;
   setErr(''); setStage('busy'); setWaiting('Checking your card…');
   cardStart(user,plan,currency,card,s.billing.expiresAt)
-   .then(({reference,result})=>{setCard(EMPTY);apply(result,reference)})
-   .catch(x=>{setErr(errorMessage(x,'Could not start payment')); setStage('card')});
+   .then(({reference,result})=>{requestLock.current=false;setCard(EMPTY);apply(result,reference)})
+   .catch(x=>{requestLock.current=false;setErr(errorMessage(x,'Could not start payment')); setStage('card')});
  };
 
  const submitCode=(type:'pin'|'otp')=>(e:FormEvent)=>{
   e.preventDefault();
-  if(!user)return;
+  if(!user||requestLock.current)return;
+  requestLock.current=true;
   setErr(''); setStage('busy'); setWaiting(type==='pin'?'Checking your PIN…':'Checking your code…');
   cardAuthorize(user,plan,s.billing.expiresAt,ref,type,code)
-   .then(r=>apply(r,ref))
-   .catch(x=>{setErr(errorMessage(x,'Could not confirm. Try again.')); setStage(type)});
+   .then(r=>{requestLock.current=false;apply(r,ref)})
+   .catch(x=>{requestLock.current=false;setErr(errorMessage(x,'Could not confirm. Try again.')); setStage(type)});
  };
 
  const setField=(k:keyof CardInput)=>(e:ChangeEvent<HTMLInputElement>)=>{
@@ -73,7 +84,7 @@ export function CardCheckout({s,plan,currency,onClose}:{s:Studio;plan:PlanId;cur
   switch(k){
    case 'number':return{inputMode:'numeric' as const,autoComplete:'cc-number',placeholder:'0000 0000 0000 0000',maxLength:23,'aria-label':'Card number'};
    case 'expiry_month':return{inputMode:'numeric' as const,autoComplete:'cc-exp-month',placeholder:'MM',maxLength:2,'aria-label':'Expiry month'};
-   case 'expiry_year':return{inputMode:'numeric' as const,autoComplete:'cc-exp-year',placeholder:'YYYY',maxLength:4,'aria-label':'Expiry year'};
+   case 'expiry_year':return{inputMode:'numeric' as const,autoComplete:'cc-exp-year',placeholder:'YY',maxLength:4,'aria-label':'Expiry year (YY or YYYY)'};
    case 'cvv':return{inputMode:'numeric' as const,autoComplete:'cc-csc',placeholder:'123',maxLength:4,'aria-label':'Security code'};
   }
  };
@@ -115,7 +126,7 @@ export function CardCheckout({s,plan,currency,onClose}:{s:Studio;plan:PlanId;cur
       <div className="cc-cvv-hint"><small>3 or 4 digits on the back (or front for Amex)</small></div>
      </div>
      {errorBox()}
-     <button type="submit" className="btn primary full cc-pay" disabled={!user}><Crown size={16}/> Pay {price}</button>
+     <button type="submit" className="btn primary full cc-pay" disabled={!user||stage!=='card'}><Crown size={16}/> Pay {price}</button>
     </form>
     <TrustFooter/>
    </>}
