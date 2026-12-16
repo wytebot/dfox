@@ -15,8 +15,11 @@
 import { createCipheriv, createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 
 export class FlwError extends Error {
-  constructor(status, message) { super(message); this.name = 'FlwError'; this.status = status; }
+  constructor(status, message, code = '') { super(message); this.name = 'FlwError'; this.status = status; this.code = code; }
 }
+
+/** Flutterwave v4 requires a fresh, ASCII-alphanumeric idempotency key (12–255 chars) per POST. */
+function idempotencyKey() { return randomBytes(16).toString('hex'); }
 
 const DEFAULT_TOKEN_URL = 'https://idp.flutterwave.com/realms/flutterwave/protocol/openid-connect/token';
 const TIMEOUT_MS = 15_000;
@@ -100,7 +103,11 @@ export function createFlutterwaveV4(env = process.env, fetchImpl = globalThis.fe
       method, headers, body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(TIMEOUT_MS),
     });
     const d = await r.json().catch(() => ({}));
-    if (!r.ok) throw new FlwError(r.status, d?.message || `Flutterwave error (${r.status})`);
+    if (!r.ok) {
+      const message = d?.error?.message || d?.message || d?.error?.detail || `Flutterwave error (${r.status})`;
+      const code = d?.error?.code || d?.code || '';
+      throw new FlwError(r.status, String(message).slice(0, 240), String(code).slice(0, 80));
+    }
     return d?.data ?? d;
   }
 
@@ -111,7 +118,7 @@ export function createFlutterwaveV4(env = process.env, fetchImpl = globalThis.fe
     async createCustomer({ email, name, reference }) {
       const parts = String(name || '').trim().split(/\s+/);
       const d = await call('/customers', {
-        method: 'POST', idempotencyKey: `${reference}-customer`,
+        method: 'POST', idempotencyKey: idempotencyKey(),
         body: { email, name: { first: parts[0] || 'DFox', last: parts.slice(1).join(' ') || 'Customer' } },
       });
       if (!d?.id) throw new FlwError(502, 'Flutterwave did not return a customer id');
@@ -123,7 +130,7 @@ export function createFlutterwaveV4(env = process.env, fetchImpl = globalThis.fe
       const k = encKey();
       const nonce = makeNonce();
       const d = await call('/payment-methods', {
-        method: 'POST', idempotencyKey: `${reference}-card`,
+        method: 'POST', idempotencyKey: idempotencyKey(),
         body: {
           type: 'card',
           card: {
@@ -141,7 +148,7 @@ export function createFlutterwaveV4(env = process.env, fetchImpl = globalThis.fe
 
     async createCharge({ customerId, paymentMethodId, amount, currency, reference, redirectUrl, meta }) {
       const d = await call('/charges', {
-        method: 'POST', idempotencyKey: `${reference}-charge`,
+        method: 'POST', idempotencyKey: idempotencyKey(),
         body: { customer_id: customerId, payment_method_id: paymentMethodId, amount, currency, reference, redirect_url: redirectUrl, meta },
       });
       return normalizeCharge(d);

@@ -164,9 +164,12 @@ export function createBilling({ store, flw, env = process.env, now = Date.now })
     if (claim.busy) throw new BillingError(429, 'A payment is already being started. Please wait a moment.', 'BUSY');
 
     let charge;
+    let providerStep = 'customer creation';
     try {
       const customerId = await flw.createCustomer({ email, name, reference });
+      providerStep = 'card tokenization';
       const paymentMethodId = await flw.createCardPaymentMethod({ card: c, reference });
+      providerStep = 'charge creation';
       charge = await flw.createCharge({
         customerId, paymentMethodId, amount, currency: cur, reference,
         redirectUrl: `${appUrl}/?billing=return`, meta: { app: 'dfox', plan },
@@ -174,16 +177,16 @@ export function createBilling({ store, flw, env = process.env, now = Date.now })
       if (!charge?.id) throw new Error('charge came back without an id');
     } catch (e) {
       // Log the provider's message only. Never the card.
-      console.error('DFox card start failed', reference, e?.status || '', e?.message || e);
+      console.error('DFox card start failed', reference, providerStep, e?.status || '', e?.code || '', e?.message || e);
       await store.patchOrder(reference, { status: 'failed_to_start', failedAt: now() }).catch(() => {});
       await store.releaseOpen(slot, reference).catch(() => {});
       const declined = e?.status >= 400 && e?.status < 500;
       // Show the provider's reason (for example an expiry or currency problem) so the payer knows what to fix.
       // Long digit runs are removed in case a provider message echoes card data.
       const reason = String(e?.message || '').replace(/\d{12,}/g, '').replace(/\s+/g, ' ').trim().slice(0, 160);
-      const base = 'The card details were not accepted.';
+      const base = 'Flutterwave could not complete this card payment.';
       throw new BillingError(declined ? 400 : 502,
-        declined ? (reason ? `${base} ${reason}. Check them and try again.` : `${base} Check them and try again.`)
+        declined ? (reason ? `${base} ${reason} (during ${providerStep}). Check the details or try another card.` : `${base} Conflict during ${providerStep}. Please wait briefly and try again.`)
                  : 'Could not start the payment. Please try again in a moment.',
         declined ? 'CARD_REJECTED' : 'PROVIDER');
     }

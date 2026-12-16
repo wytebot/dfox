@@ -98,3 +98,38 @@ test('provider outage returns 500 so Flutterwave retries', async () => {
   const body = event();
   assert.equal((await h(body, { 'flutterwave-signature': sign(body) })).status, 500);
 });
+
+test('v4 POST idempotency keys are unique ASCII alphanumeric values', async () => {
+  const calls = [];
+  const env = { ...ENV, FLW_ENCRYPTION_KEY: Buffer.alloc(32, 7).toString('base64') };
+  const fetchImpl = async (url, init = {}) => {
+    if (url.startsWith('https://idp.example')) return new Response(JSON.stringify({ access_token: 'tok', expires_in: 600 }), { status: 200 });
+    calls.push({ url, init });
+    const data = url.endsWith('/customers') ? { id: 'cus_123' }
+      : url.endsWith('/payment-methods') ? { id: 'pmd_123' }
+      : { id: 'chg_123', status: 'pending', reference: REF, amount: 750, currency: 'NGN' };
+    return new Response(JSON.stringify({ data }), { status: 201 });
+  };
+  const flw = createFlutterwaveV4(env, fetchImpl);
+  const customerId = await flw.createCustomer({ email: 'payer@example.com', name: 'Test User', reference: REF });
+  const paymentMethodId = await flw.createCardPaymentMethod({ card: { number: '4242424242424242', month: '10', year: '2030', cvv: '123' }, reference: REF });
+  await flw.createCharge({ customerId, paymentMethodId, amount: 750, currency: 'NGN', reference: REF, redirectUrl: 'https://dfox.example/?billing=return' });
+  const keys = calls.map(x => x.init.headers['X-Idempotency-Key']);
+  assert.equal(keys.length, 3);
+  assert.equal(new Set(keys).size, 3);
+  for (const key of keys) assert.match(key, /^[A-Za-z0-9]{12,255}$/);
+});
+
+test('v4 provider error reads nested Flutterwave error.message and code', async () => {
+  const fetchImpl = async (url) => {
+    if (url.startsWith('https://idp.example')) return new Response(JSON.stringify({ access_token: 'tok', expires_in: 600 }), { status: 200 });
+    return new Response(JSON.stringify({ status: 'failed', error: { code: '40901', message: 'Request conflicts with another request' } }), { status: 409 });
+  };
+  const flw = createFlutterwaveV4(ENV, fetchImpl);
+  await assert.rejects(() => flw.createCustomer({ email: 'payer@example.com', name: 'Test User', reference: REF }), e => {
+    assert.equal(e.status, 409);
+    assert.equal(e.code, '40901');
+    assert.equal(e.message, 'Request conflicts with another request');
+    return true;
+  });
+});
