@@ -1,6 +1,6 @@
 {
  "config": {
-  "app": "DFox",
+  "app": "Onion",
   "developer": "REPLACE_WITH_DEVELOPER_LEGAL_NAME",
   "email": "REPLACE_WITH_SUPPORT_EMAIL",
   "website": "REPLACE_WITH_WEBSITE_URL",
@@ -63,7 +63,7 @@
      ]
     },
     {
-     "h": "What does DFox Pro unlock?",
+     "h": "What does Onion Pro unlock?",
      "p": [
       "You can try everything for free. Pro adds unlimited beats and voice layers (free is 1 beat + 1 voice), 4 extra effects in every FX category, Auto Clean on the Effects page, and Denoise Voice and Auto Key Corrector in the clip menu. Exporting or sharing a mix that uses Pro features needs Pro; a card shows exactly which ones and all plan prices."
      ]
@@ -103,7 +103,7 @@
   {
    "id": "privacy",
    "title": "Privacy Policy",
-   "summary": "What DFox collects, why, and your choices.",
+   "summary": "What Onion collects, why, and your choices.",
    "sections": [
     {
      "h": "Who we are",
@@ -117,7 +117,7 @@
      "ul": [
       "Your recordings, beats and projects are created and stored on your device. We do not upload them to our servers.",
       "The microphone is used only to record, monitor and calibrate. Audio is processed on your device.",
-      "Signing in with Google is optional. It is needed only to buy and verify DFox Pro.",
+      "Signing in with Google is optional. It is needed only to buy and verify Onion Pro.",
       "We do not show ads, do not sell your personal information and do not share it for advertising."
      ]
     },
@@ -130,13 +130,13 @@
     {
      "h": "Information we receive when you sign in",
      "p": [
-      "If you choose \"Sign in with Google\", Google and Firebase Authentication give us your name, email address, profile photo link and a unique account ID. We use them to show who is signed in and to link a DFox Pro purchase to your account."
+      "If you choose \"Sign in with Google\", Google and Firebase Authentication give us your name, email address, profile photo link and a unique account ID. We use them to show who is signed in and to link an Onion Pro purchase to your account."
      ]
     },
     {
      "h": "Purchase and entitlement records",
      "p": [
-      "When you buy DFox Pro our payment provider (Flutterwave) processes your payment. We receive the plan, amount, currency, transaction reference, status and time, and we store your account ID, plan and expiry date so Pro can be unlocked and checked. We do not receive or store your full card number or bank login details."
+      "When you buy Onion Pro our payment provider (Flutterwave) processes your payment. We receive the plan, amount, currency, transaction reference, status and time, and we store your account ID, plan and expiry date so Pro can be unlocked and checked. We do not receive or store your full card number or bank login details."
      ]
     },
     {
@@ -156,7 +156,7 @@
      "p": [],
      "ul": [
       "To provide the studio features you use and to remember your settings on your device.",
-      "To sign you in, verify DFox Pro and prevent misuse or fraudulent payments.",
+      "To sign you in, verify Onion Pro and prevent misuse or fraudulent payments.",
       "To respond to support requests and to meet legal, tax and accounting obligations.",
       "To keep the service secure and fix technical problems."
      ]
@@ -220,7 +220,7 @@
   {
    "id": "terms",
    "title": "Terms of Service",
-   "summary": "The rules for using DFox.",
+   "summary": "The rules for using Onion.",
    "sections": [
     {
      "h": "Agreement",
@@ -231,7 +231,7 @@
     {
      "h": "The service",
      "p": [
-      "{app} lets you record, import, edit, process and export audio on your device. Some features require DFox Pro. We may change, suspend or discontinue features, and we aim to give notice of material changes."
+      "{app} lets you record, import, edit, process and export audio on your device. Some features require Onion Pro. We may change, suspend or discontinue features, and we aim to give notice of material changes."
      ]
     },
     {
@@ -257,7 +257,7 @@
      ]
     },
     {
-     "h": "DFox Pro and payments",
+     "h": "Onion Pro and payments",
      "p": [
       "Pro is optional paid access to premium features for the period you buy. Prices, billing and refunds are described in the Subscriptions, Payments & Refunds page, which forms part of these Terms."
      ]
@@ -332,7 +332,7 @@
     {
      "h": "What you are buying",
      "p": [
-      "DFox Pro unlocks premium features for a fixed period: Daily (24 hours), Weekly (7 days), Monthly (30 days) or Yearly (365 days). Prices are shown in US dollars with the equivalent in Nigerian naira at the rate shown in the app, and the amount charged matches what the app shows before you pay."
+      "Onion Pro unlocks premium features for a fixed period: Daily (24 hours), Weekly (7 days), Monthly (30 days) or Yearly (365 days). Prices are shown in US dollars with the equivalent in Nigerian naira at the rate shown in the app, and the amount charged matches what the app shows before you pay."
      ]
     },
     {
@@ -382,7 +382,7 @@
   {
    "id": "deletion",
    "title": "Data & Account Deletion",
-   "summary": "Delete your account and the data DFox holds.",
+   "summary": "Delete your account and the data Onion holds.",
    "sections": [
     {
      "h": "Delete inside the app",
@@ -391,13 +391,13 @@
      ],
      "ul": [
       "Delete data on this device: removes every project, recording, setting and cached Pro status stored by {app} on this device. This cannot be undone.",
-      "Delete my account and data: permanently deletes your DFox sign-in (Firebase account) and asks our server to erase your Pro entitlement record, and also clears the data on this device."
+      "Delete my account and data: permanently deletes your Onion sign-in (Firebase account) and asks our server to erase your Pro entitlement record, and also clears the data on this device."
      ]
     },
     {
      "h": "Delete without the app",
      "p": [
-      "You can also email {email} from the address linked to your account with the subject \"Delete my DFox account\". We verify the request and complete it within 30 days (normally much sooner), and confirm by email."
+      "You can also email {email} from the address linked to your account with the subject \"Delete my Onion account\". We verify the request and complete it within 30 days (normally much sooner), and confirm by email."
      ]
     },
     {
@@ -500,7 +500,7 @@
   {
    "id": "licenses",
    "title": "Open-source Licenses & Notices",
-   "summary": "Third-party software that makes DFox possible.",
+   "summary": "Third-party software that makes Onion possible.",
    "sections": [
     {
      "h": "Notices",

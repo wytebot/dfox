@@ -9,7 +9,7 @@ export type TrackSettings={id:string;trackId:string;trackName:string;savedAt:num
 export type Project={id:string;name:string;updated:number;tracks:Track[];savedSettings:TrackSettings[];musicalKey?:string;musicalScale?:'Major'|'Minor'|'Harmonic Minor'|'Pentatonic Major'|'Pentatonic Minor';lyricsSheets?:{id:string;name:string;content:string}[];selectedLyricsSheetId?:string;coverArt?:string;/** True once exported; the studio Save button makes it unfinished again. */finished?:boolean;/** The exported song, kept so a finished project plays without opening the studio. */mix?:{blob:Blob;ext:string};/** Set while the audio is still on disk (library entries): `tracks` is empty until the project is opened. */stored?:import('./storage').StoredRow};
 export type Screen='library'|'studio'|'presets'|'beats'|'settings'|'help'|'project-settings'|'preview'|'pro'|'fx';
 
-export const TRACK_COLORS=['#8b7bff','#38b6ff','#f5a742','#3ecf8e','#f2709c','#a9b4c7'];
+export const TRACK_COLORS=['#e595c3','#af60d7','#f5a742','#3ecf8e','#f2709c','#a9b4c7'];
 
 export const uid=()=>crypto.randomUUID?.()||`${Date.now().toString(36)}-${Math.random().toString(36).slice(2,10)}`;
 export const safeName=(s:string)=>s.replace(/[^a-z0-9-_]+/gi,'-').replace(/^-|-$/g,'')||'dfox-project';
