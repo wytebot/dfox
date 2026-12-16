@@ -1,4 +1,4 @@
-/* DFox voice noise gate. Learns the noise floor of the input by itself (lowest level of the last ~3 s), so it works at any mic gain:
+/* Onion voice noise gate. Learns the noise floor of the input by itself (lowest level of the last ~3 s), so it works at any mic gain:
  * the gate opens ~12 dB above the floor and closes to -30 dB between words, which removes hiss ("sss"), breath and room "ahhh" noise.
  * Keep in sync with src/voiceGate.ts (same algorithm, used offline for finished takes). */
 class DfoxVoiceGate extends AudioWorkletProcessor{

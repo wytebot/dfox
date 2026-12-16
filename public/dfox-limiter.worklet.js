@@ -1,5 +1,5 @@
 /**
- * DFox master limiter: brickwall look-ahead limiter with 4x inter-sample (true-peak) detection.
+ * Onion master limiter: brickwall look-ahead limiter with 4x inter-sample (true-peak) detection.
  *
  * One file, two uses:
  *   - registered as the AudioWorkletProcessor 'dfox-limiter' (live master bus AND the offline export pass);

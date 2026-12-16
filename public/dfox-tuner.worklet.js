@@ -1,5 +1,5 @@
 /**
- * DFox live Auto Tune: streaming pitch correction for the input monitor.
+ * Onion live Auto Tune: streaming pitch correction for the input monitor.
  *
  * One file, two uses (same pattern as dfox-limiter.worklet.js):
  *   - registered as the AudioWorkletProcessor 'dfox-tuner' (live microphone monitoring);

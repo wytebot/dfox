@@ -1,4 +1,4 @@
-// DFox native mixing core: no JNI, no Oboe, so it can be unit-tested on a laptop (tests/test-native-mix.cpp).
+// Onion native mixing core: no JNI, no Oboe, so it can be unit-tested on a laptop (tests/test-native-mix.cpp).
 // Everything here runs on the realtime audio thread: no locks, no allocation, no logging.
 #pragma once
 #include <algorithm>

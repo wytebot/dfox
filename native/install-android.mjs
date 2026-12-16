@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * One-time (and safe to re-run) installer for the DFox native audio engine (Oboe + DfoxAudioPlugin).
+ * One-time (and safe to re-run) installer for the Onion native audio engine (Oboe + DfoxAudioPlugin).
  * It performs every step of native/README-ANDROID-INSTALL.md against a Capacitor Android project:
  *
  *   npx cap add android           # once
@@ -105,7 +105,7 @@ if (fs.existsSync(gp) && !/kotlin\.jvm\.target\.validation\.mode/.test(read(gp))
 
 // 3) Keep rules so R8/ProGuard never strips the JNI entry points -------------------------------------------------------
 const pro = path.join(android, 'app/proguard-rules.pro');
-const keep = `\n# DFox native audio engine (JNI): never rename or remove\n-keep class ${PLUGIN_PKG}.DfoxNative { native <methods>; }\n-keep class ${PLUGIN_PKG}.${PLUGIN_CLASS} { *; }\n`;
+const keep = `\n# Onion native audio engine (JNI): never rename or remove\n-keep class ${PLUGIN_PKG}.DfoxNative { native <methods>; }\n-keep class ${PLUGIN_PKG}.${PLUGIN_CLASS} { *; }\n`;
 if (!fs.existsSync(pro) || !read(pro).includes(`${PLUGIN_PKG}.DfoxNative`)) write(pro, (fs.existsSync(pro) ? read(pro) : '') + keep, 'proguard-rules.pro');
 
 // 4) Register the plugin in MainActivity (BEFORE super.onCreate) -----------------------------------------------------
