@@ -170,11 +170,21 @@ export default function Studio({s}:{s:StudioState}){
  const [cropDrag,setCropDrag]=useState<{clipId:string;edge:'start'|'end';v:number}|null>(null);
  const cropGesture=useRef<{edge:'start'|'end';x:number;sx:number;v0:number;min:number;max:number;v:number;px:number}|null>(null);
  const cropRaf=useRef(0);
+ const cropPreviewRaf=useRef(0);
+ const cropPreviewPending=useRef<{clipId:string;edge:'start'|'end';v:number}|null>(null);
  const stopCropScroll=()=>{if(cropRaf.current)cancelAnimationFrame(cropRaf.current);cropRaf.current=0};
  const applyCrop=(clipId:string)=>{
   const g=cropGesture.current;if(!g)return;
   const dx=(g.px-g.x)+((timelineScrollRef.current?.scrollLeft||0)-g.sx);
-  g.v=Math.max(g.min,Math.min(g.max,g.v0+dx/pxPerSecond));setCropDrag({clipId,edge:g.edge,v:g.v});
+  g.v=Math.max(g.min,Math.min(g.max,g.v0+dx/pxPerSecond));
+  cropPreviewPending.current={clipId,edge:g.edge,v:g.v};
+  // Pointer events can arrive faster than React can paint. Coalesce previews to one
+  // state update per animation frame so the waveform/timeline never rerenders per event.
+  if(!cropPreviewRaf.current)cropPreviewRaf.current=requestAnimationFrame(()=>{
+   cropPreviewRaf.current=0;
+   const pending=cropPreviewPending.current;
+   if(pending&&cropGesture.current)setCropDrag(pending);
+  });
  };
  // Holding a crop handle near a screen edge scrolls the timeline, faster the closer the finger is to the edge.
  const startCropScroll=(clipId:string)=>{
@@ -198,7 +208,7 @@ export default function Studio({s}:{s:StudioState}){
   };
   cropRaf.current=requestAnimationFrame(step);
  };
- useEffect(()=>stopCropScroll,[]);
+ useEffect(()=>()=>{stopCropScroll();if(cropPreviewRaf.current)cancelAnimationFrame(cropPreviewRaf.current)},[]);
  const cropDown=(e:ReactPointerEvent<HTMLDivElement>,edge:'start'|'end',trackId:string,clipId:string,v0:number,min:number,max:number)=>{
   e.preventDefault();e.stopPropagation();
   if(s.engine.playing||s.engine.recording){s.notify('Pause to crop clips');return}
@@ -212,7 +222,7 @@ export default function Studio({s}:{s:StudioState}){
   g.px=e.clientX;applyCrop(clipId);
  };
  const cropUp=(e:ReactPointerEvent<HTMLDivElement>,trackId:string,clipId:string)=>{
-  e.stopPropagation();stopCropScroll();const g=cropGesture.current;cropGesture.current=null;setCropDrag(null);
+  e.stopPropagation();stopCropScroll();if(cropPreviewRaf.current){cancelAnimationFrame(cropPreviewRaf.current);cropPreviewRaf.current=0}cropPreviewPending.current=null;const g=cropGesture.current;cropGesture.current=null;setCropDrag(null);
   if(!g||Math.abs(g.v-g.v0)<=.01)return;
   if(g.edge==='end')s.cropClipEnd(trackId,clipId,g.v);else s.cropClipStart(trackId,clipId,g.v);
  };
@@ -385,11 +395,11 @@ export default function Studio({s}:{s:StudioState}){
          {len<curT-.001&&<div className="clip-crop-mask" aria-hidden="true" style={{left:`calc(${lead} + ${hx}px)`,width:`${(curT-len)*pxPerSecond}px`}}/>}
          {st>clipStart+.001&&<div className="clip-crop-mask" aria-hidden="true" style={{left:`calc(${lead} + ${clipStart*pxPerSecond}px)`,width:`${(st-clipStart)*pxPerSecond}px`}}/>}
          <div className={`clip-crop-handle clip-crop-left ${dStart?'dragging':''}`} role="slider" tabIndex={0} aria-label={`Crop start of clip in ${t.name}`} aria-valuemin={0} aria-valuemax={Math.round((clipStart+curT)*10)/10} aria-valuenow={Math.round(st*10)/10} style={{left:`calc(${lead} + ${hl}px)`}}
-          onPointerDown={e=>cropDown(e,'start',t.id,c.id,clipStart,clipStart-startT,clipStart+Math.max(0,curT-.05))} onPointerMove={e=>cropMove(e,c.id)} onPointerUp={e=>cropUp(e,t.id,c.id)} onPointerCancel={()=>{stopCropScroll();cropGesture.current=null;setCropDrag(null)}} onClick={e=>e.stopPropagation()}>
+          onPointerDown={e=>cropDown(e,'start',t.id,c.id,clipStart,clipStart-startT,clipStart+Math.max(0,curT-.05))} onPointerMove={e=>cropMove(e,c.id)} onPointerUp={e=>cropUp(e,t.id,c.id)} onPointerCancel={()=>{stopCropScroll();if(cropPreviewRaf.current)cancelAnimationFrame(cropPreviewRaf.current);cropPreviewRaf.current=0;cropPreviewPending.current=null;cropGesture.current=null;setCropDrag(null)}} onClick={e=>e.stopPropagation()}>
           <span className="clip-crop-time">{fmtTime(st,true).replace(/^0/,'')}</span>
          </div>
          <div className={`clip-crop-handle ${dEnd?'dragging':''}`} role="slider" tabIndex={0} aria-label={`Crop end of clip in ${t.name}`} aria-valuemin={0} aria-valuemax={Math.round(maxLen*10)/10} aria-valuenow={Math.round(len*10)/10} style={{left:`calc(${lead} + ${hx}px)`}}
-          onPointerDown={e=>cropDown(e,'end',t.id,c.id,curT,Math.min(.05,curT),maxLen)} onPointerMove={e=>cropMove(e,c.id)} onPointerUp={e=>cropUp(e,t.id,c.id)} onPointerCancel={()=>{stopCropScroll();cropGesture.current=null;setCropDrag(null)}} onClick={e=>e.stopPropagation()}>
+          onPointerDown={e=>cropDown(e,'end',t.id,c.id,curT,Math.min(.05,curT),maxLen)} onPointerMove={e=>cropMove(e,c.id)} onPointerUp={e=>cropUp(e,t.id,c.id)} onPointerCancel={()=>{stopCropScroll();if(cropPreviewRaf.current)cancelAnimationFrame(cropPreviewRaf.current);cropPreviewRaf.current=0;cropPreviewPending.current=null;cropGesture.current=null;setCropDrag(null)}} onClick={e=>e.stopPropagation()}>
           <span className="clip-crop-time">{fmtTime(clipStart+len,true).replace(/^0/,'')}</span>
          </div>
         </>;
