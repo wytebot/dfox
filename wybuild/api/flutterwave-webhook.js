@@ -3,7 +3,7 @@
  * It is the only webhook registered in Flutterwave. Flow:
  *   1. verify flutterwave-signature with FLW_SECRET_HASH (raw body, before any JSON parsing)
  *   2. re-fetch the charge from the v4 API with FLW_CLIENT_ID / FLW_CLIENT_SECRET (the body is not trusted)
- *   3. for dfox_ references, forward the authoritative result to DFox, which applies the rules and grants Pro
+ *   3. for dfox_ references, forward the authoritative result to Onion, which applies the rules and grants Pro
  * Copy server/flutterwave-v4.js into WyBuild as lib/flutterwave-v4.js (import path below).
  * Vercel setting: bodyParser off, so the signature is computed over the exact bytes Flutterwave sent.
  */
@@ -45,8 +45,8 @@ export function createFlutterwaveWebhook({ env = process.env, fetchImpl = global
     const dfoxUrl = env.DFOX_PAYMENT_CONFIRM_URL;
     const secret = env.DFOX_WEBHOOK_SHARED_SECRET;
     if (!dfoxUrl || String(secret || '').length < 32) {
-      console.error('WyBuild cannot reach DFox: DFOX_PAYMENT_CONFIRM_URL or DFOX_WEBHOOK_SHARED_SECRET missing');
-      return { status: 500, body: { message: 'DFox is not configured.' } };
+      console.error('WyBuild cannot reach Onion: DFOX_PAYMENT_CONFIRM_URL or DFOX_WEBHOOK_SHARED_SECRET missing');
+      return { status: 500, body: { message: 'Onion is not configured.' } };
     }
 
     let r;
@@ -62,12 +62,12 @@ export function createFlutterwaveWebhook({ env = process.env, fetchImpl = global
         signal: AbortSignal.timeout(15_000),
       });
     } catch (e) {
-      console.error('WyBuild could not reach DFox for', charge.reference, e?.message || e);
-      return { status: 500, body: { message: 'DFox unreachable; will retry.' } };
+      console.error('WyBuild could not reach Onion for', charge.reference, e?.message || e);
+      return { status: 500, body: { message: 'Onion unreachable; will retry.' } };
     }
     if (!r.ok) {
-      console.error('DFox confirmation failed', charge.reference, r.status);
-      return { status: 500, body: { message: 'DFox confirmation failed; will retry.' } };
+      console.error('Onion confirmation failed', charge.reference, r.status);
+      return { status: 500, body: { message: 'Onion confirmation failed; will retry.' } };
     }
     const result = await r.json().catch(() => ({}));
     return { status: 200, body: { forwarded: true, granted: !!result.granted, reason: result.reason || null } };
