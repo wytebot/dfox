@@ -10,7 +10,7 @@
  *                                      live:    https://f4bexperience.flutterwave.com   (no default; set explicitly)
  *   FLW_TOKEN_URL                      optional; defaults to Flutterwave's identity endpoint
  *
- * Card data is encrypted here, on DFox's server, and never stored or logged. It is still PCI scope for the server.
+ * Card data is encrypted here, on Onion's server, and never stored or logged. It is still PCI scope for the server.
  */
 import { createCipheriv, createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 
@@ -107,12 +107,12 @@ export function createFlutterwaveV4(env = process.env, fetchImpl = globalThis.fe
   return {
     get configured() { return !!(env.FLW_CLIENT_ID && env.FLW_CLIENT_SECRET && env.FLW_V4_BASE_URL && env.FLW_ENCRYPTION_KEY); },
 
-    /** Customer for this payment. Idempotent per DFox reference. */
+    /** Customer for this payment. Idempotent per Onion reference. */
     async createCustomer({ email, name, reference }) {
       const parts = String(name || '').trim().split(/\s+/);
       const d = await call('/customers', {
         method: 'POST', idempotencyKey: `${reference}-customer`,
-        body: { email, name: { first: parts[0] || 'DFox', last: parts.slice(1).join(' ') || 'Customer' } },
+        body: { email, name: { first: parts[0] || 'Onion', last: parts.slice(1).join(' ') || 'Customer' } },
       });
       if (!d?.id) throw new FlwError(502, 'Flutterwave did not return a customer id');
       return String(d.id);
