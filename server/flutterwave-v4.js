@@ -114,12 +114,45 @@ export function createFlutterwaveV4(env = process.env, fetchImpl = globalThis.fe
   return {
     get configured() { return !!(env.FLW_CLIENT_ID && env.FLW_CLIENT_SECRET && env.FLW_V4_BASE_URL && env.FLW_ENCRYPTION_KEY); },
 
-    /** Customer for this payment. Idempotent per DFox reference. */
-    async createCustomer({ email, name, reference }) {
+    /** Find an existing Flutterwave customer by email (v4 search endpoint). */
+    async findCustomerByEmail(email) {
+      const d = await call('/customers/search?page=1&size=10', {
+        method: 'POST', body: { email: String(email || '').trim().toLowerCase() },
+      });
+      const rows = Array.isArray(d) ? d : (Array.isArray(d?.data) ? d.data : []);
+      const normalized = String(email || '').trim().toLowerCase();
+      const match = rows.find((row) => String(row?.email || '').trim().toLowerCase() === normalized && row?.id);
+      return match ? String(match.id) : null;
+    },
+
+    /** Reuse a customer by email; tolerate a concurrent create by searching again after 409. */
+    async getOrCreateCustomer({ email, name }) {
+      const normalizedEmail = String(email || '').trim().toLowerCase();
+      if (!normalizedEmail) throw new FlwError(400, 'Customer email is required');
+      const existing = await this.findCustomerByEmail(normalizedEmail);
+      if (existing) return existing;
+      const parts = String(name || '').trim().split(/\s+/);
+      try {
+        const d = await call('/customers', {
+          method: 'POST', idempotencyKey: idempotencyKey(),
+          body: { email: normalizedEmail, name: { first: parts[0] || 'DFox', last: parts.slice(1).join(' ') || 'Customer' } },
+        });
+        if (!d?.id) throw new FlwError(502, 'Flutterwave did not return a customer id');
+        return String(d.id);
+      } catch (error) {
+        if (error?.status !== 409) throw error;
+        const raced = await this.findCustomerByEmail(normalizedEmail).catch(() => null);
+        if (raced) return raced;
+        throw error;
+      }
+    },
+
+    /** Backwards-compatible create method for callers that explicitly need creation. */
+    async createCustomer({ email, name }) {
       const parts = String(name || '').trim().split(/\s+/);
       const d = await call('/customers', {
         method: 'POST', idempotencyKey: idempotencyKey(),
-        body: { email, name: { first: parts[0] || 'DFox', last: parts.slice(1).join(' ') || 'Customer' } },
+        body: { email: String(email || '').trim().toLowerCase(), name: { first: parts[0] || 'DFox', last: parts.slice(1).join(' ') || 'Customer' } },
       });
       if (!d?.id) throw new FlwError(502, 'Flutterwave did not return a customer id');
       return String(d.id);

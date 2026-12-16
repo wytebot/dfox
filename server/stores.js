@@ -38,7 +38,7 @@ export function firestoreStore(db) {
       const snap = await orders.where('uid', '==', uid).where('status', '==', 'pending').limit(n).get();
       return snap.docs.map((d) => d.data());
     },
-    getCustomerId: async (uid) => data(await customers.doc(uid).get())?.customerId || null,
+    getCustomerId: async (uid, email) => { const c = data(await customers.doc(uid).get()); return c && (!email || String(c.email || '').trim().toLowerCase() === String(email).trim().toLowerCase()) ? c.customerId || null : null; },
     setCustomerId: async (uid, customerId, email) => { await customers.doc(uid).set({ customerId, email }); },
     /** Fixed-window counter. Returns false once `limit` hits have landed inside the window. */
     hit: (key, limit, windowMs, t0) => db.runTransaction(async (txn) => {
@@ -89,7 +89,7 @@ export function memoryStore() {
     patchOpen: (s, p) => tx(async (t) => { const cur = (await t.getOpen(s)) || {}; t.setOpen(s, { ...cur, ...p }); }),
     releaseOpen: (s, ref) => { const cur = col.open.get(s); if (cur && cur.reference === ref) col.open.delete(s); return Promise.resolve(); },
     listPendingOrders: async (uid, n) => [...col.orders.values()].filter((o) => o.uid === uid && o.status === 'pending').slice(0, n).map(clone),
-    getCustomerId: async (u) => col.customers.get(u)?.customerId || null,
+    getCustomerId: async (u, email) => { const c = col.customers.get(u); return c && (!email || String(c.email || '').trim().toLowerCase() === String(email).trim().toLowerCase()) ? c.customerId || null : null; },
     setCustomerId: async (u, customerId, email) => { col.customers.set(u, { customerId, email }); },
     hit: async (key, limit, windowMs, t0) => {
       const cur = col.limits.get(key);

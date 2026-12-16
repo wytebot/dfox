@@ -166,7 +166,13 @@ export function createBilling({ store, flw, env = process.env, now = Date.now })
     let charge;
     let providerStep = 'customer creation';
     try {
-      const customerId = await flw.createCustomer({ email, name, reference });
+      let customerId = await store.getCustomerId(uid, email);
+      if (!customerId) {
+        customerId = flw.getOrCreateCustomer
+          ? await flw.getOrCreateCustomer({ email, name })
+          : await flw.createCustomer({ email, name, reference });
+        await store.setCustomerId(uid, customerId, email);
+      }
       providerStep = 'card tokenization';
       const paymentMethodId = await flw.createCardPaymentMethod({ card: c, reference });
       providerStep = 'charge creation';

@@ -133,3 +133,48 @@ test('v4 provider error reads nested Flutterwave error.message and code', async 
     return true;
   });
 });
+
+test('getOrCreateCustomer reuses an existing customer found by normalized email', async () => {
+  const calls = [];
+  const fetchImpl = async (url, init = {}) => {
+    if (url.startsWith('https://idp.example')) return new Response(JSON.stringify({ access_token: 'tok', expires_in: 600 }), { status: 200 });
+    calls.push({ url, init });
+    return new Response(JSON.stringify({ data: [{ id: 'cus_existing', email: 'payer@example.com' }] }), { status: 200 });
+  };
+  const flw = createFlutterwaveV4(ENV, fetchImpl);
+  assert.equal(await flw.getOrCreateCustomer({ email: ' PAYER@example.com ', name: 'Test User' }), 'cus_existing');
+  assert.equal(calls.length, 1);
+  assert.ok(calls[0].url.includes('/customers/search?page=1&size=10'));
+  assert.deepEqual(JSON.parse(calls[0].init.body), { email: 'payer@example.com' });
+});
+
+test('getOrCreateCustomer creates only when email search returns no customer', async () => {
+  const calls = [];
+  const fetchImpl = async (url, init = {}) => {
+    if (url.startsWith('https://idp.example')) return new Response(JSON.stringify({ access_token: 'tok', expires_in: 600 }), { status: 200 });
+    calls.push({ url, init });
+    if (url.includes('/customers/search')) return new Response(JSON.stringify({ data: [] }), { status: 200 });
+    return new Response(JSON.stringify({ data: { id: 'cus_new' } }), { status: 201 });
+  };
+  const flw = createFlutterwaveV4(ENV, fetchImpl);
+  assert.equal(await flw.getOrCreateCustomer({ email: 'payer@example.com', name: 'Test User' }), 'cus_new');
+  assert.equal(calls.length, 2);
+  assert.ok(calls[1].url.endsWith('/customers'));
+});
+
+test('getOrCreateCustomer recovers a concurrent customer-create conflict by searching again', async () => {
+  const calls = [];
+  let searches = 0;
+  const fetchImpl = async (url, init = {}) => {
+    if (url.startsWith('https://idp.example')) return new Response(JSON.stringify({ access_token: 'tok', expires_in: 600 }), { status: 200 });
+    calls.push({ url, init });
+    if (url.includes('/customers/search')) {
+      searches++;
+      return new Response(JSON.stringify({ data: searches === 1 ? [] : [{ id: 'cus_race', email: 'payer@example.com' }] }), { status: 200 });
+    }
+    return new Response(JSON.stringify({ error: { code: '40901', message: 'Customer already exists' } }), { status: 409 });
+  };
+  const flw = createFlutterwaveV4(ENV, fetchImpl);
+  assert.equal(await flw.getOrCreateCustomer({ email: 'payer@example.com', name: 'Test User' }), 'cus_race');
+  assert.equal(searches, 2);
+});
