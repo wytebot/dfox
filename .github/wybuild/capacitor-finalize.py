@@ -1249,7 +1249,7 @@ for main_activity in (project / 'app/src/main/java').rglob('MainActivity.kt'):
         print(f'Registered WyBuild-generated plugins in Kotlin {main_activity.relative_to(project)}')
 
 # ---------------------------------------------------------------------------------------------------------------
-# Projects that ship their own native (NDK/CMake) code, for example Onion's Oboe audio engine. The committed android/
+# Projects that ship their own native (NDK/CMake) code, for example DFox's Oboe audio engine. The committed android/
 # project is used as-is; this block only checks that the native build is really wired and fills small, safe gaps so a
 # missing piece fails the build here instead of producing an APK that silently falls back to browser audio.
 # ---------------------------------------------------------------------------------------------------------------
