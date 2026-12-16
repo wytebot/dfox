@@ -3,9 +3,20 @@ import { getAuth, GoogleAuthProvider, signInWithRedirect, getRedirectResult, sig
 import { Capacitor } from '@capacitor/core';
 import { FirebaseAuthentication } from '@capacitor-firebase/authentication';
 
+/**
+ * Browser redirect sign-in must run on the same site as the app. Browsers block the cross-site storage Firebase otherwise
+ * uses to return the result, so the browser uses this site's host and vercel.json proxies /__/auth/* to Firebase.
+ * Localhost and the native app keep the Firebase domain.
+ */
+function authDomainFor(): string {
+  if (typeof window === 'undefined' || Capacitor.isNativePlatform()) return 'dfox-61.firebaseapp.com';
+  const host = window.location.hostname;
+  return /^(localhost|127\.0\.0\.1)$/.test(host) ? 'dfox-61.firebaseapp.com' : host;
+}
+
 const config = {
   apiKey: 'AIzaSyCKNO8zgg0SCjjlTwtWfIohx3Aa9Otc1EM',
-  authDomain: 'dfox-61.firebaseapp.com',
+  authDomain: authDomainFor(),
   projectId: 'dfox-61',
   storageBucket: 'dfox-61.firebasestorage.app',
   messagingSenderId: '918644565270',
