@@ -9,7 +9,7 @@ export default function EngineStatus({engine}:{engine:AudioStudio}){
   let live=true;const m=engine.native;
   const tick=()=>{if(live)setSt(nativeEngineStatus(m))};
   // Starting is idempotent and is what the first play/record does anyway; doing it here makes the line a real confirmation.
-  if(m&&!m.failed)void m.ensureStarted().then(tick);
+  if(m&&!m.failed)void m.ensureStarted().then(tick).catch(()=>{});
   tick();
   const id=window.setInterval(tick,1500);
   return()=>{live=false;window.clearInterval(id)};

@@ -1,5 +1,5 @@
 import {memo,useEffect,useRef,useState} from 'react';
-import type {CSSProperties,ReactNode} from 'react';
+import type {CSSProperties,PointerEvent as ReactPointerEvent,ReactNode} from 'react';
 import {X,Check} from 'lucide-react';
 import {getPeaks} from '../audio';
 import {maxDpr} from '../perf';
@@ -13,8 +13,18 @@ export function useEscape(onEscape:()=>void,active=true){
  },[onEscape,active]);
 }
 
-export function IconButton({label,onClick,children,className='',pressed}:{label:string;onClick:()=>void;children:ReactNode;className?:string;pressed?:boolean}){
- return <button type="button" className={`icon-btn ${className}`} aria-label={label} title={label} aria-pressed={pressed} onClick={onClick}>{children}</button>;
+/** Touch/pen taps run on finger-down instead of waiting for finger-up, so the button reacts at once. Mouse and keyboard still use click.
+ *  Only for buttons that stay on screen after they run (a button that vanishes would let the follow-up click hit what is underneath). */
+export function fastTap(run:()=>void){
+ let at=0;
+ return{
+  onPointerDown:(e:ReactPointerEvent<HTMLElement>)=>{if(e.pointerType==='mouse'||!e.isPrimary||e.button>0)return;at=performance.now();run()},
+  onClick:()=>{if(performance.now()-at<900){at=0;return}run()},
+ };
+}
+
+export function IconButton({label,onClick,children,className='',pressed,fast=false}:{label:string;onClick:()=>void;children:ReactNode;className?:string;pressed?:boolean;fast?:boolean}){
+ return <button type="button" className={`icon-btn ${className}`} aria-label={label} title={label} aria-pressed={pressed} {...(fast?fastTap(onClick):{onClick})}>{children}</button>;
 }
 
 export function Toggle({on,onChange,label}:{on:boolean;onChange:(v:boolean)=>void;label:string}){
@@ -91,7 +101,9 @@ export function Toast({text}:{text:string}){
  return <div className="toast" role="status" aria-live="polite"><Check size={16}/><span>{text}</span></div>;
 }
 
-export const Waveform=memo(function Waveform({buffer,color}:{buffer:AudioBuffer;color:string}){
+/** A view of part of a buffer (no copy). Used so a cropped clip draws only the part that plays. */
+const windowOf=(buffer:AudioBuffer,from?:number,to?:number):AudioBuffer=>{const a=from??0,b=Math.max(a,to??buffer.length);if(a===0&&b===buffer.length)return buffer;return{length:b-a,duration:(b-a)/buffer.sampleRate,sampleRate:buffer.sampleRate,numberOfChannels:buffer.numberOfChannels,getChannelData:(ch:number)=>buffer.getChannelData(ch).subarray(a,b)} as unknown as AudioBuffer};
+export const Waveform=memo(function Waveform({buffer,color,from,to}:{buffer:AudioBuffer;color:string;from?:number;to?:number}){
  const ref=useRef<HTMLCanvasElement>(null);
  useEffect(()=>{
   const c=ref.current;if(!c)return;
@@ -103,7 +115,7 @@ export const Waveform=memo(function Waveform({buffer,color}:{buffer:AudioBuffer;
    const sc=Math.max(.25,Math.min(dpr,maxDpr(),4096/w));c.width=Math.max(1,Math.round(w*sc));c.height=Math.max(1,Math.round(h*sc));
    const g=c.getContext('2d');if(!g)return;
    g.setTransform(c.width/w,0,0,c.height/h,0,0);g.clearRect(0,0,w,h);
-   const bars=Math.max(8,Math.min(1400,Math.floor(w/3))),peaks=getPeaks(buffer,bars);
+   const view=windowOf(buffer,from,to),bars=Math.max(8,Math.min(1400,Math.floor(w/3))),peaks=getPeaks(view,bars);
    let max=.05;for(const p of peaks)if(p>max)max=p;
    g.fillStyle=color;const mid=h/2;
    for(let i=0;i<bars;i++){const a=Math.max(1,(peaks[i]/max)*(h-6)/2);g.fillRect(i*(w/bars),mid-a,Math.max(1.5,w/bars-1.2),a*2)}
@@ -112,7 +124,7 @@ export const Waveform=memo(function Waveform({buffer,color}:{buffer:AudioBuffer;
   // Pinch-zoom resizes every clip many times a second: coalesce to one repaint per frame, and skip no-op resizes.
   const ro=new ResizeObserver(()=>{if(!raf)raf=requestAnimationFrame(draw)});ro.observe(c);
   return()=>{ro.disconnect();if(raf)cancelAnimationFrame(raf)};
- },[buffer,color]);
+ },[buffer,color,from,to]);
  return <canvas ref={ref} className="wave-canvas" aria-hidden="true"/>;
 });
 

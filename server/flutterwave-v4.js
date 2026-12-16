@@ -130,7 +130,7 @@ export function createFlutterwaveV4(env = process.env, fetchImpl = globalThis.fe
             nonce,
             encrypted_card_number: encryptField(card.number, k, nonce),
             encrypted_expiry_month: encryptField(card.month, k, nonce),
-            encrypted_expiry_year: encryptField(card.year, k, nonce),
+            encrypted_expiry_year: encryptField(String(card.year).slice(-2), k, nonce), // Flutterwave v4 expects a 2-digit year (e.g. 32 for 2032)
             encrypted_cvv: encryptField(card.cvv, k, nonce),
           },
         },

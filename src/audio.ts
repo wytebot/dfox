@@ -42,9 +42,11 @@ export type EqBand={type:'lowshelf'|'peaking'|'highshelf';freq:number;q:number;g
 export const DEFAULT_EQ_BANDS:EqBand[]=[{type:'lowshelf',freq:100,q:.7,gain:0},{type:'peaking',freq:400,q:1,gain:0},{type:'peaking',freq:3000,q:1,gain:0},{type:'highshelf',freq:10000,q:.7,gain:0}];
 /** `bands` drives the parametric EQ; `decayS`/`preDelayMs`/`damping` (0..100) override the reverb room preset (unset = preset). */
 export type EffectState = {enabled:boolean;/** Echo only: beat division the delay time follows ('1/4','1/8','1/8d','1/16','1/8t'); `timeMs` is kept in step with the project tempo. */sync?:string; amount:number; mix:number; preset:string; timeMs?:number; feedback?:number; strength?:number;retuneSpeedMs?:number;bands?:EqBand[];/** De-esser: explicit listening frequency (Hz), threshold (dB) and maximum gain reduction (dB at amount 50; the amount slider scales it). When freqHz is set the de-esser uses these instead of its preset. */freqHz?:number;thresholdDb?:number;reductionDb?:number;/** Auto-pan speed in cycles per second (set by the Panning card). */rateHz?:number;decayS?:number;preDelayMs?:number;damping?:number};
-export type AudioClip = {id:string;buffer:AudioBuffer;offsetMs:number;/** Non-destructive fade lengths in milliseconds, applied during live playback and every render path. */fadeInMs?:number;fadeOutMs?:number;effects?:Record<EffectKey,EffectState>;volume?:number;pan?:number;pitchSemitones?:number;dry?:AudioBuffer;/** Set by Auto Clean (session only): the take is already repaired, steadied and levelled. */cleaned?:boolean;/** Vocal polish: settings used (saved), level name (saved) and the pre-polish buffer for Undo (session only, like `dry`). */polish?:{clean:number;power:number;width:number};polishLevel?:'light'|'balanced'|'strong';unpolished?:AudioBuffer;/** Crop (session only): the full take, where the kept part starts inside it, and the kept buffer itself. The tail can be dragged back only while `cur` is still the clip's buffer. */trimFull?:{buffer:AudioBuffer;startSec:number;cur:AudioBuffer}};
+export type AudioClip = {id:string;buffer:AudioBuffer;offsetMs:number;/** Crop window in frames of `buffer`. The whole take stays in memory; playback and export only read this part. */crop?:{from:number;to:number};/** Non-destructive fade lengths in milliseconds, applied during live playback and every render path. */fadeInMs?:number;fadeOutMs?:number;effects?:Record<EffectKey,EffectState>;volume?:number;pan?:number;pitchSemitones?:number;dry?:AudioBuffer;/** Set by Auto Clean (session only): the take is already repaired, steadied and levelled. */cleaned?:boolean;/** Vocal polish: settings used (saved), level name (saved) and the pre-polish buffer for Undo (session only, like `dry`). */polish?:{clean:number;power:number;width:number};polishLevel?:'light'|'balanced'|'strong';unpolished?:AudioBuffer;/** Crop (session only): the full take, where the kept part starts inside it, and the kept buffer itself. The tail can be dragged back only while `cur` is still the clip's buffer. */trimFull?:{buffer:AudioBuffer;startSec:number;cur:AudioBuffer}};
 export type Track = {id:string;name:string;kind:'vocal'|'beat'|'choir';color:string;buffer:AudioBuffer;clips?:AudioClip[];volume:number;pan:number;muted:boolean;solo:boolean;pitchSemitones?:number;voiceShift?:number;proTools?:string[];fxCards?:FxCard[];offsetMs?:number;effects:Record<EffectKey,EffectState>;/** Vocal tone plugins (Mud cut / Presence / Air), amounts 0..1, applied before the effects chain. */plugins?:PluginSettings;fxPresets?:string[];fxBase?:Record<EffectKey,EffectState>;manualFx?:EffectKey[];createdAt:number;/** Input trim in dB, applied before the effects chain (-24..+12). */trimDb?:number;/** Post-fader sends (0..100) to the shared reverb and echo buses. */sendReverb?:number;sendEcho?:number;/** Volume / pan lanes (time/value points). A lane with points replaces the static fader for that parameter. */automation?:TrackAutomation};
 export const hasSend=(t:Pick<Track,'sendReverb'|'sendEcho'>)=>(t.sendReverb||0)>0||(t.sendEcho||0)>0;
+/** The part of a clip that plays: its crop window (frames of `buffer`), or the whole buffer. Cheap: no audio is copied. */
+export function clipWindow(c:AudioClip){const sr=c.buffer.sampleRate,len=c.buffer.length;const from=Math.min(Math.max(0,Math.floor(c.crop?.from??0)),Math.max(0,len-1));const to=Math.max(from+1,Math.min(len,Math.floor(c.crop?.to??len)));return{from,to,sr,seconds:(to-from)/sr}}
 export function trackClips(t:Track):AudioClip[]{return t.clips?.length?t.clips:[{id:`${t.id}:main`,buffer:t.buffer,offsetMs:t.offsetMs||0}]};
 export const defaultEffects = ():Record<EffectKey,EffectState> => ({
  pitch:{enabled:false,amount:50,mix:100,preset:'Natural',strength:95,retuneSpeedMs:retuneForStrength(95)},
@@ -104,7 +106,7 @@ export function trackRate(t:Pick<Track,'pitchSemitones'|'effects'>){
   +(fx?.voiceBaby?.enabled?voiceSemitones('Baby voice',fx.voiceBaby.amount):0);
  return Math.pow(2,semis/12);
 }
-export function trackSpan(t:Track){const clips=trackClips(t);const rates=clips.map(c=>trackRate({...t,pitchSemitones:c.pitchSemitones??t.pitchSemitones,effects:c.effects||t.effects}));const offset=Math.min(...clips.map(c=>c.offsetMs/1000));const end=Math.max(0,...clips.map((c,i)=>c.offsetMs/1000+c.buffer.duration/rates[i]));return{rate:rates[0]||1,offset,end}}
+export function trackSpan(t:Track){const clips=trackClips(t);const rates=clips.map(c=>trackRate({...t,pitchSemitones:c.pitchSemitones??t.pitchSemitones,effects:c.effects||t.effects}));const offset=Math.min(...clips.map(c=>c.offsetMs/1000));const end=Math.max(0,...clips.map((c,i)=>c.offsetMs/1000+clipWindow(c).seconds/rates[i]));return{rate:rates[0]||1,offset,end}}
 export type PresetDef={name:string;genre:string;desc:string;values:Record<string,number>};
 export const presets:PresetDef[] = [
  {name:'Afrobeats Lead',genre:'Afrobeats',desc:'Forward, warm lead with controlled ambience',values:{compressor:48,eq:55,reverb:18,echo:14,bass:28}},
@@ -661,11 +663,12 @@ if(fx.gate.enabled&&fx.gate.amount>0){
 type Live={clipId?:string;mixes?:Map<string,{wet:GainNode;dry:GainNode}>;gain:GainNode;pan:StereoPannerNode;clipVolume:number;clipPan:number;trim:GainNode;revFader?:GainNode;springFader?:GainNode;sendRev?:GainNode;sendEcho?:GainNode}[];
 /** Start a source so that timeline position `seek` (seconds) plays at `when`. Handles positive and negative nudge. */
 /** Starts a clip source; returns when it will start and end on the context clock, or false when the seek point is past its end. */
-function startSource(src:AudioBufferSourceNode,when:number,offsetMs:number,rate:number,seek=0):{t0:number;t1:number}|false{
- const bufferStart=(seek-offsetMs/1000)*rate,dur=src.buffer!.duration;
+function startSource(src:AudioBufferSourceNode,when:number,offsetMs:number,rate:number,seek=0,win?:{from:number;to:number}):{t0:number;t1:number}|false{
+ const sr=src.buffer!.sampleRate,a=win?.from??0,b=win?.to??src.buffer!.length,dur=(b-a)/sr;
+ const bufferStart=(seek-offsetMs/1000)*rate;
  if(bufferStart>=dur)return false;
- const t0=bufferStart>=0?when:when+(-bufferStart/rate),from=Math.max(0,bufferStart);
- src.start(t0,from);
+ const t0=bufferStart>=0?when:when+(-bufferStart/rate), from=Math.max(0,bufferStart);
+ src.start(t0,a/sr+from,dur-from);
  return{t0,t1:t0+(dur-from)/rate};
 }
 /** Every clip edge (start, end and any seek point) gets a few-millisecond ramp so it can never click. The ramp sits before the
@@ -678,7 +681,7 @@ function edgeFades(gain:GainNode,t0:number,t1:number){
 }
 /** Non-destructive clip fades. Times are stored in source milliseconds, so playback-rate changes preserve their musical duration. */
 export function scheduleClipFade(gain:GainNode,clip:AudioClip,t0:number,t1:number,rate:number,sourceOffsetSec=0){
- const duration=clip.buffer.duration,fi=Math.max(0,Math.min(duration,(clip.fadeInMs||0)/1000)),fo=Math.max(0,Math.min(duration,(clip.fadeOutMs||0)/1000));
+ const duration=clipWindow(clip).seconds,fi=Math.max(0,Math.min(duration,(clip.fadeInMs||0)/1000)),fo=Math.max(0,Math.min(duration,(clip.fadeOutMs||0)/1000));
  if(fi<=0&&fo<=0)return;
  const g=gain.gain,local=Math.max(0,sourceOffsetSec),at=t0,fadeOutStart=duration-fo;
  const fadeInValue=fi>0?Math.min(1,local/fi):1,fadeOutValue=fo>0?Math.min(1,Math.max(0,(duration-local)/fo)):1;
@@ -1059,10 +1062,10 @@ export class AudioStudio{
  /** Offline-render one clip through its effect chain (same graph as live playback and export) into a stem for the native mixer. */
  async renderClipStem(clip:AudioClip,track:Track,signal?:AbortSignal){
   const rate=trackRate({...track,pitchSemitones:clip.pitchSemitones??track.pitchSemitones,effects:clip.effects||track.effects});
-  const sr=clip.buffer.sampleRate||this.ctx.sampleRate,frames=Math.ceil((clip.buffer.duration/rate+Math.max(2.5,reverbTail([{...track,buffer:clip.buffer,clips:[clip]}])))*sr);
+  const sr=clip.buffer.sampleRate||this.ctx.sampleRate,frames=Math.ceil((clipWindow(clip).seconds/rate+Math.max(2.5,reverbTail([{...track,buffer:clip.buffer,clips:[clip]}])))*sr);
   if(!Number.isSafeInteger(frames)||frames>sr*8*60+sr*12)throw new Error('Layer too long to prepare');
   const off=new OfflineAudioContext(2,frames,sr),src=off.createBufferSource();src.buffer=clip.buffer;src.playbackRate.value=rate;
-  const edge=off.createGain(),clipFade=off.createGain(),trim=trimNode(off,track);src.connect(edge);edge.connect(clipFade);clipFade.connect(trim);let chain:AudioNode;stemRender=true;try{chain=connectTrackEffects(off,trim,clip.effects||track.effects,0,[],track.plugins)}finally{stemRender=false}chain.connect(off.destination);src.start(0);edgeFades(edge,0,clip.buffer.duration/rate);scheduleClipFade(clipFade,clip,0,clip.buffer.duration/rate,rate);
+  const edge=off.createGain(),clipFade=off.createGain(),trim=trimNode(off,track);src.connect(edge);edge.connect(clipFade);clipFade.connect(trim);let chain:AudioNode;stemRender=true;try{chain=connectTrackEffects(off,trim,clip.effects||track.effects,0,[],track.plugins)}finally{stemRender=false}chain.connect(off.destination);src.start(0,clipWindow(clip).from/clipWindow(clip).sr,clipWindow(clip).seconds);edgeFades(edge,0,clip.buffer.duration/rate);scheduleClipFade(clipFade,clip,0,clip.buffer.duration/rate,rate);
   // A stem is re-rendered in the background whenever an effect changes. If that render runs flat out while the song is playing, it starves the
   // audio thread on a weak phone and the song stutters. While anything is playing or recording, render in short slices and rest between them
   // (the render takes longer, playback stays smooth). With nothing playing it runs at full speed.
@@ -1169,7 +1172,7 @@ export class AudioStudio{
    if(panLane){const cp=clip.pan??0;pan.pan.value=Math.max(-1,Math.min(1,cp+valueAt(panLane,seek,0)));scheduleLane(pan.pan,panLane,v=>Math.max(-1,Math.min(1,cp+v)),seek,when,ctxOf)}
    processed.connect(gain);gain.connect(pan);pan.connect(this.bus||this.master);
    const tap=this.sends?tapSends(this.ctx,pan,track,this.sends):undefined;
-   const span=startSource(src,when,clip.offsetMs,rate,seek);
+   const span=startSource(src,when,clip.offsetMs,rate,seek,clipWindow(clip));
    if(!span){src.disconnect();continue}
    edgeFades(edge,span.t0,span.t1);scheduleClipFade(clipFade,clip,span.t0,span.t1,rate,Math.max(0,seek-clip.offsetMs/1000));
    this.sources.push(src);liveNodes.push({clipId:clip.id,mixes,gain,pan,clipVolume:clip.volume??1,clipPan:clip.pan??0,trim,revFader,springFader,sendRev:tap?.sr,sendEcho:tap?.se});
@@ -1353,7 +1356,7 @@ export class AudioStudio{
    if(panLane){const cp=clip.pan??0;scheduleLane(pan.pan,panLane,v=>Math.max(-1,Math.min(1,cp+v)),0,0,ident)}
    processed.connect(gain);gain.connect(pan);pan.connect(dest);
    if(sends)tapSends(off,pan,t,sends);
-   const span=startSource(src,0,clip.offsetMs,r,0);if(span){edgeFades(edge,span.t0,span.t1);scheduleClipFade(clipFade,clip,span.t0,span.t1,r,Math.max(0,-clip.offsetMs/1000));}
+   const span=startSource(src,0,clip.offsetMs,r,0,clipWindow(clip));if(span){edgeFades(edge,span.t0,span.t1);scheduleClipFade(clipFade,clip,span.t0,span.t1,r,Math.max(0,-clip.offsetMs/1000));}
   }
  }
  /** Render each track on its own, all the same length so they line up in a DAW. Stems are post-fader and post-layer-trim
@@ -1370,7 +1373,7 @@ export class AudioStudio{
    await onStem(t,rendered,i);
   }
  }
- async renderMix(tracks:Track[],sampleRate:44100|48000=48000,mastering?:{targetLufs?:number;truePeakCeilingDbTP?:number},opts?:RenderOptions){
+ async renderMix(tracks:Track[],sampleRate:44100|48000=48000,mastering?:{targetLufs?:number;truePeakCeilingDbTP?:number;bypass?:boolean},opts?:RenderOptions){
   const rate=sampleRate;
   const frameCount=this.sessionFrames(tracks,rate);
   const off=new OfflineAudioContext(2,frameCount,rate);
@@ -1383,6 +1386,8 @@ export class AudioStudio{
   const sends=tracks.some(t=>hasSend(t)&&!t.muted)?buildSendBuses(off,master):undefined;
   for(const t of tracks)this.wireTrack(off,t,master,sends);
   const pre=await renderInChunks(off,opts,0,.85);
+  // Review/preview/export without mastering: the mix is passed through untouched (no loudness target, no limiter).
+  if(mastering?.bypass){fadeEnds(pre,.002,.02);opts?.onProgress?.(1);this.lastMaster=undefined;return pre}
   const ceilingDb=Math.min(0,mastering?.truePeakCeilingDbTP??this.masterBus.limiter.ceilingDb);
   const cfg={...this.masterBus.limiter,ceilingDb};
   let engine:'worklet'|'js'='worklet';

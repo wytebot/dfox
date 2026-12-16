@@ -170,7 +170,7 @@ export function useBilling(user:DfoxUser|null,onChange:(msg:string)=>void){
  const offset=useRef(0),high=useRef(0),uidRef=useRef<string|null>(null),notify=useRef(onChange),wasPro=useRef(false);
  const [pending,setPending]=useState<PendingPay|null>(null);
  const [checking,setChecking]=useState(false);
- const inflight=useRef<Promise<boolean>|null>(null),serverEnt=useRef<Entitlement|null>(null),waiting=useRef(false),confirmRef=useRef<(ms?:number)=>Promise<boolean>>(async()=>false);
+ const inflight=useRef<Promise<boolean>|null>(null),serverEnt=useRef<Entitlement|null>(null),serverOk=useRef(false),waiting=useRef(false),confirmRef=useRef<(ms?:number)=>Promise<boolean>>(async()=>false);
  notify.current=onChange;
 
  const now=()=>{const t=Date.now()+offset.current;if(t<high.current-60_000)return high.current;if(t>high.current)high.current=t;return t};
@@ -196,9 +196,10 @@ export function useBilling(user:DfoxUser|null,onChange:(msg:string)=>void){
    if(Number.isFinite(d.serverTime))offset.current=Number(d.serverTime)-Date.now();
    const r=Number(d.usdNgnRate)>0?Number(d.usdNgnRate):rate;setRate(r);
    const next=d.active&&isPlan(d.plan)&&Number.isFinite(d.expiresAt)&&Number(d.expiresAt)>Date.now()+offset.current?{plan:d.plan,expiresAt:Number(d.expiresAt)}:null;
-   serverEnt.current=next;setEnt(next);persist(u.uid,next,r);return !!next;
+   serverEnt.current=next;serverOk.current=true;setEnt(next);persist(u.uid,next,r);return !!next;
   }catch{
-   // Offline / server unreachable: fall back to the cached grant, but only inside its paid period.
+   serverOk.current=false;serverEnt.current=null;
+   // Offline / server unreachable: the cached grant only keeps the screen showing Pro. It never unlocks exports (see verifyPro).
    const c=readCache(u.uid);return !!c?.ent&&c.ent.expiresAt>now();
   }
  // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -277,8 +278,8 @@ export function useBilling(user:DfoxUser|null,onChange:(msg:string)=>void){
   wasPro.current=active;
  },[active]);
 
- /** Authoritative check used before exports. */
- const verifyPro=useCallback(async()=>{const ok=await refresh();return ok},[refresh]);
+ /** Authoritative check used before exports: the server must answer now and report an unexpired grant. A cached grant is never enough. */
+ const verifyPro=useCallback(async()=>{await refresh();const e=serverEnt.current;return serverOk.current&&!!e&&e.expiresAt>now()},[refresh]);
 
  return{isPro:active,plan:active?ent!.plan:null,expiresAt:active?ent!.expiresAt:0,msLeft,rate,refresh,verifyPro,pending,checking,confirmPayment,dismissPending,checkout};
 }
