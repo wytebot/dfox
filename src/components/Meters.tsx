@@ -15,7 +15,7 @@ type Palette={ok:string;warn:string;rec:string;accent:string;text:string;dim:str
 
 function readPalette():Palette{
  const cs=getComputedStyle(document.documentElement),v=(n:string,f:string)=>cs.getPropertyValue(n).trim()||f;
- return{ok:v('--ok','#3ecf8e'),warn:'#f5c542',rec:v('--rec','#ff1a00'),accent:v('--accent','#2f7bff'),text:v('--text','#eceef4'),dim:v('--text-2','#a0a7b6'),faint:v('--text-3','#6b7280'),track:v('--surface-3','#202024')};
+ return{ok:v('--ok','#3ecf8e'),warn:'#f5c542',rec:v('--rec','#ff1a00'),accent:v('--accent','#cd59d5'),text:v('--text','#f2eef2'),dim:v('--text-2','#a0a7b6'),faint:v('--text-3','#6b7280'),track:v('--surface-3','#202024')};
 }
 const fmtDb=(db:number)=>db<=-100?'-∞':db.toFixed(1);
 const fmtLufs=(l:number)=>Number.isFinite(l)?l.toFixed(1):'-∞';

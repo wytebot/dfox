@@ -1,8 +1,8 @@
 /**
- * Minimal Flutterwave client for DFox: hosted checkout link + lookup by reference.
+ * Minimal Flutterwave client for Onion: hosted checkout link + lookup by reference.
  *
  * Flutterwave's hosted checkout page exists on the v3 API (POST /v3/payments, secret key). The payer enters the card
- * and does the PIN / OTP / 3-D Secure step on Flutterwave's own page, so DFox never sees card or PIN data. It takes
+ * and does the PIN / OTP / 3-D Secure step on Flutterwave's own page, so Onion never sees card or PIN data. It takes
  * dollar and naira cards. Nothing here decides that a payment succeeded: callers read the authoritative transaction
  * from verifyByReference().
  */
@@ -38,7 +38,7 @@ export function createFlutterwave(env = process.env, fetchImpl = globalThis.fetc
           tx_ref: reference, amount, currency, redirect_url: redirectUrl,
           payment_options: 'card',
           customer: { email, name: name || undefined },
-          customizations: { title: 'DFox Pro' },
+          customizations: { title: 'Onion Pro' },
           configuration: { session_duration: sessionMinutes, max_retry_attempt: 5 },
           meta,
         },

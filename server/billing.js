@@ -35,7 +35,7 @@ const newReference = (t) => `dfox-${t.toString(36).padStart(8, '0').slice(-8)}-$
 /**
  * Billing rules. Pro is only ever written by settle(), which is reached from exactly two places:
  * the WyBuild-forwarded webhook (authoritative charge fetched by WyBuild) and status-time reconciliation
- * (authoritative charge fetched by DFox itself). Nothing the client sends can grant time.
+ * (authoritative charge fetched by Onion itself). Nothing the client sends can grant time.
  */
 export function createBilling({ store, flw, env = process.env, now = Date.now }) {
   const rate = () => usdNgnRate(env);
@@ -89,7 +89,7 @@ export function createBilling({ store, flw, env = process.env, now = Date.now })
       await store.patchOpen(slot, { checkoutUrl: link });
       return { checkoutUrl: link, txRef: reference };
     } catch (e) {
-      console.error('DFox checkout failed', reference, e?.message || e);
+      console.error('Onion checkout failed', reference, e?.message || e);
       await store.patchOrder(reference, { status: 'failed_to_start', failedAt: now() }).catch(() => {});
       await store.releaseOpen(slot, reference).catch(() => {});
       throw new BillingError(502, 'Could not start the payment. Please try again in a moment.', 'PROVIDER');
@@ -183,7 +183,7 @@ export function createBilling({ store, flw, env = process.env, now = Date.now })
       if (!charge?.id) throw new Error('charge came back without an id');
     } catch (e) {
       // Log the provider's message only. Never the card.
-      console.error('DFox card start failed', reference, providerStep, e?.status || '', e?.code || '', e?.message || e);
+      console.error('Onion card start failed', reference, providerStep, e?.status || '', e?.code || '', e?.message || e);
       await store.patchOrder(reference, { status: 'failed_to_start', failedAt: now() }).catch(() => {});
       await store.releaseOpen(slot, reference).catch(() => {});
       const declined = e?.status >= 400 && e?.status < 500;
@@ -215,7 +215,7 @@ export function createBilling({ store, flw, env = process.env, now = Date.now })
     let charge;
     try { charge = await flw.authorizeCharge(order.providerChargeId, { type, value: v }); }
     catch (e) {
-      console.error('DFox authorize failed', ref, type, e?.status || '', e?.message || e);
+      console.error('Onion authorize failed', ref, type, e?.status || '', e?.message || e);
       if (e?.status >= 500) throw new BillingError(502, 'Could not confirm that just now. Please try again.', 'PROVIDER');
       throw new BillingError(400, type === 'pin' ? 'That PIN was not accepted. Check it and try again.' : 'That code was not accepted. Check it and try again.', 'AUTH_REJECTED');
     }
@@ -249,7 +249,7 @@ export function createBilling({ store, flw, env = process.env, now = Date.now })
     return store.tx(async (t) => {
       const order = await t.getOrder(reference);
       if (!order) {
-        console.error('DFox settle: unknown reference', reference, st);
+        console.error('Onion settle: unknown reference', reference, st);
         return { ok: true, granted: false, reason: 'unknown_reference' };
       }
       if (order.status === 'paid') return { ok: true, granted: false, duplicate: true, expiresAt: order.grantedUntil || null };
@@ -263,7 +263,7 @@ export function createBilling({ store, flw, env = process.env, now = Date.now })
       const ent = await t.getEnt(order.uid);
       const bad = mismatch(order, input);
       if (bad) {
-        console.error('DFox settle: paid charge does not match its order, needs manual review', reference, bad);
+        console.error('Onion settle: paid charge does not match its order, needs manual review', reference, bad);
         t.patchOrder(reference, { status: 'needs_review', reviewReason: bad, providerStatus: st, reviewedAt: t0 });
         return { ok: true, granted: false, reason: bad };
       }
@@ -306,14 +306,14 @@ export function createBilling({ store, flw, env = process.env, now = Date.now })
       // Card orders: re-read the charge by its chg_ id. Hosted orders (legacy): by reference.
       const c = viaCharge ? await flw.getCharge(o.providerChargeId) : await flw.verifyByReference(o.reference);
       if (!c) continue;
-      if (c.reference !== o.reference) { console.error('DFox reconcile: transaction/reference mismatch', o.reference); continue; }
+      if (c.reference !== o.reference) { console.error('Onion reconcile: transaction/reference mismatch', o.reference); continue; }
       if (!['successful', 'succeeded'].includes(String(c.status).toLowerCase())) continue;
       await settle({ id: c.id, reference: c.reference, status: c.status, amount: Number(c.amount), currency: c.currency, customerEmail: c.customerEmail || '' });
     }
   }
 
   async function status(uid) {
-    await reconcile(uid).catch((e) => console.error('DFox reconcile failed', e?.message || e));
+    await reconcile(uid).catch((e) => console.error('Onion reconcile failed', e?.message || e));
     const ent = await store.getEnt(uid);
     const t0 = now();
     const expiresAt = Number(ent?.expiresAt) || 0;

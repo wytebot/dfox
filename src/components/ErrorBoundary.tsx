@@ -20,7 +20,7 @@ export class ErrorBoundary extends React.Component<{ children: React.ReactNode }
   }
 
   componentDidCatch(error: Error, info: React.ErrorInfo): void {
-    console.error('DFox screen error', error, info.componentStack);
+    console.error('Onion screen error', error, info.componentStack);
   }
 
   render(): React.ReactNode {
@@ -46,10 +46,10 @@ export class ErrorBoundary extends React.Component<{ children: React.ReactNode }
       <div role="alert" style={{ minHeight: '100dvh', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 14, padding: 24, textAlign: 'center', background: '#0b0d12', color: '#e6e9ef', fontFamily: 'system-ui, sans-serif' }}>
         <b style={{ fontSize: 18 }}>Something went wrong</b>
         <p style={{ maxWidth: 340, margin: 0, fontSize: 14, lineHeight: 1.5, color: '#9aa3b2' }}>
-          DFox hit an unexpected problem. Projects you saved stay on this device. Changes made since your last save may be lost.
+          Onion hit an unexpected problem. Projects you saved stay on this device. Changes made since your last save may be lost.
         </p>
         <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', justifyContent: 'center' }}>
-          <button type="button" onClick={() => this.setState({ error: null })} style={{ padding: '10px 18px', borderRadius: 10, border: '1px solid #292e38', background: '#10233b', color: '#fff', fontSize: 14 }}>Try again</button>
+          <button type="button" onClick={() => this.setState({ error: null })} style={{ padding: '10px 18px', borderRadius: 10, border: '1px solid #292e38', background: '#2f1932', color: '#fff', fontSize: 14 }}>Try again</button>
           <button type="button" onClick={() => window.location.reload()} style={{ padding: '10px 18px', borderRadius: 10, border: '1px solid #292e38', background: '#090a0d', color: '#d7dce5', fontSize: 14 }}>Reload app</button>
         </div>
       </div>
