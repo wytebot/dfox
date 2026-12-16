@@ -25,15 +25,15 @@
     if (!document.body || document.getElementById(panelId)) return;
     var old = document.getElementById(panelId); if (old) old.remove();
     var panel = document.createElement('main'); panel.id = panelId;
-    panel.style.cssText = 'position:fixed;inset:0;z-index:2147483647;overflow:auto;box-sizing:border-box;padding:24px;background:#130611;color:#ece5ed;font:14px system-ui,sans-serif';
-    var card = document.createElement('section'); card.style.cssText = 'max-width:620px;margin:4vh auto;padding:22px;border:1px solid #475569;border-radius:16px;background:#251425';
+    panel.style.cssText = 'position:fixed;inset:0;z-index:2147483647;overflow:auto;box-sizing:border-box;padding:24px;background:#020617;color:#e2e8f0;font:14px system-ui,sans-serif';
+    var card = document.createElement('section'); card.style.cssText = 'max-width:620px;margin:4vh auto;padding:22px;border:1px solid #475569;border-radius:16px;background:#0f172a';
     var title = document.createElement('h1'); title.textContent = 'WyBuild could not start'; title.style.cssText = 'font-size:22px;margin:0 0 12px';
-    var intro = document.createElement('p'); intro.textContent = 'Android detected that the app interface did not finish loading. This diagnostic is local to the app and does not clear your data.'; intro.style.cssText = 'line-height:1.5;color:#dbcfdd';
+    var intro = document.createElement('p'); intro.textContent = 'Android detected that the app interface did not finish loading. This diagnostic is local to the app and does not clear your data.'; intro.style.cssText = 'line-height:1.5;color:#cbd5e1';
     var details = document.createElement('pre'); details.textContent = String(reason || 'No visible app content was detected.') + '\n\nPage: ' + location.origin + location.pathname + '\nElapsed: ' + (Date.now() - startedAt) + ' ms\nUser agent: ' + navigator.userAgent + '\n\nRecent errors:\n' + entries.map(function (e) { return e.time + ' [' + e.kind + '] ' + e.detail; }).join('\n');
-    details.style.cssText = 'white-space:pre-wrap;overflow-wrap:anywhere;max-height:42vh;overflow:auto;padding:12px;border-radius:8px;background:#130611;color:#fca5a5;font-size:11px';
+    details.style.cssText = 'white-space:pre-wrap;overflow-wrap:anywhere;max-height:42vh;overflow:auto;padding:12px;border-radius:8px;background:#020617;color:#fca5a5;font-size:11px';
     var row = document.createElement('div'); row.style.cssText = 'display:flex;flex-wrap:wrap;gap:10px;margin-top:14px';
     function button(label, action, bg) { var b = document.createElement('button'); b.textContent = label; b.onclick = action; b.style.cssText = 'padding:11px 14px;border:0;border-radius:9px;background:' + bg + ';color:#fff;font-weight:700'; return b; }
-    row.appendChild(button('Copy diagnostics', function () { var text = details.textContent || ''; if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).catch(function () {}); try { var ta = document.createElement('textarea'); ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0'; document.body.appendChild(ta); ta.select(); document.execCommand('copy'); ta.remove(); } catch (_) {} }, '#c566a3'));
+    row.appendChild(button('Copy diagnostics', function () { var text = details.textContent || ''; if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).catch(function () {}); try { var ta = document.createElement('textarea'); ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0'; document.body.appendChild(ta); ta.select(); document.execCommand('copy'); ta.remove(); } catch (_) {} }, '#4f46e5'));
     row.appendChild(button('Reload app', function () { location.reload(); }, '#047857'));
     row.appendChild(button('Dismiss', function () { panel.remove(); }, '#334155'));
     card.append(title, intro, details, row); panel.appendChild(card); document.body.appendChild(panel);
