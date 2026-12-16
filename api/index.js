@@ -1,9 +1,9 @@
 /**
- * DFox billing server: one Vercel function, routed by vercel.json (/api/* -> this file).
+ * Onion billing server: one Vercel function, routed by vercel.json (/api/* -> this file).
  *   POST /api/billing/checkout              app -> creates a dfox-… order + Flutterwave hosted checkout link (NGN or USD cards), returns { checkoutUrl, txRef }
  *   POST /api/billing/wybuild-confirmation  WyBuild -> { action: 'lookup' | 'settle' } for payments on the shared webhook
  *   GET  /api/billing/status                app -> { active, plan, expiresAt, serverTime, usdNgnRate }
- * Contract: BILLING-SERVER.md and the DFox section of WyBuild's FLUTTERWAVE-WEBHOOK-SETUP.md.
+ * Contract: BILLING-SERVER.md and the Onion section of WyBuild's FLUTTERWAVE-WEBHOOK-SETUP.md.
  */
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { createBilling, BillingError } from '../server/billing.js';
@@ -69,7 +69,7 @@ export function createHandler({ getBilling, verifyIdToken, env = process.env }) 
       // A rejected token is a 401 (the app retries once with a fresh one); an outage on our side must not look like one.
       if (code.startsWith('auth/') && !TRANSIENT_AUTH.has(code)) throw new BillingError(401, 'Please sign in again to continue.', 'BAD_TOKEN');
       if (!code) throw new BillingError(401, 'Please sign in again to continue.', 'BAD_TOKEN');
-      console.error('DFox token verification unavailable', code);
+      console.error('Onion token verification unavailable', code);
       throw new BillingError(503, 'Sign-in check is unavailable. Please try again.', 'AUTH_DOWN');
     }
   }
@@ -134,7 +134,7 @@ export function createHandler({ getBilling, verifyIdToken, env = process.env }) 
       return send(res, 404, { message: 'Not found.' });
     } catch (e) {
       if (e instanceof BillingError) return send(res, e.status, { message: e.message, code: e.code });
-      console.error('DFox billing error', e);
+      console.error('Onion billing error', e);
       return send(res, 500, { message: 'Something went wrong. Please try again.' });
     }
   };
@@ -173,7 +173,7 @@ export default async function handler(req, res) {
     cached ||= createHandler(await realDeps());
   } catch (e) {
     cached = null; // retry the setup on the next request instead of caching a broken one
-    console.error('DFox billing could not start', e);
+    console.error('Onion billing could not start', e);
     return send(res, 503, { message: 'Billing is not set up on the server yet.' });
   }
   return cached(req, res);

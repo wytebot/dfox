@@ -1,5 +1,5 @@
 rules_version = '2';
-// Every DFox billing collection is written and read by the server (Admin SDK bypasses these rules).
+// Every Onion billing collection is written and read by the server (Admin SDK bypasses these rules).
 // Clients get nothing: Pro is never granted or even readable from the app side.
 service cloud.firestore {
   match /databases/{database}/documents {

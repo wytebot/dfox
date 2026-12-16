@@ -1,4 +1,4 @@
-// DFox native audio engine (Oboe): low-latency stem mixer + sample-aligned microphone capture on ONE clock.
+// Onion native audio engine (Oboe): low-latency stem mixer + sample-aligned microphone capture on ONE clock.
 // Playback = lock-free mix of pre-rendered stems (effects are rendered offline by the JS engine, so no DSP runs here).
 #include <jni.h>
 #include <oboe/Oboe.h>

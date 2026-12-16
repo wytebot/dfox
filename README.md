@@ -1,8 +1,8 @@
-# DFox — Music Studio (starter build)
+# Onion — Music Studio (starter build)
 
 See `DEBUG-REPORT.md` for the latest bug-fix and UI overhaul notes.
 
-DFox is a local-first React + TypeScript + Vite music-studio starter intended for Android through Capacitor and as a PWA companion.
+Onion is a local-first React + TypeScript + Vite music-studio starter intended for Android through Capacitor and as a PWA companion.
 
 ## Included in this source package
 - Project library with locally persisted project metadata and audio assets (IndexedDB)
@@ -51,7 +51,7 @@ Legal pages are placeholders and must be reviewed for the final company, privacy
 
 This package is the first source-code foundation and UI/interaction prototype. It has not been built into an APK in this environment because npm registry access was unavailable during dependency installation. TypeScript/JSX source transpilation checks passed, but a complete dependency-backed build and device test have not been run.
 
-Before calling DFox production-ready, complete these items:
+Before calling Onion production-ready, complete these items:
 1. Replace the browser capture/playback path with a native Oboe/AAudio engine for Android low-latency capture, monitoring, route changes, and glitch recovery.
 2. Add proper pitch detection + scale-aware pitch correction (the current Pitch Shift control is an audible semitone shift, not Auto-Tune).
 3. Implement high-quality formant-preserving choir synthesis/time-stretching. The current Choir Studio creates independently adjustable pitch-shifted voice layers, not synthetic independent singers.
