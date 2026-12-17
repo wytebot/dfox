@@ -82,12 +82,12 @@ let backendPanelShown = false;
 function showBackendUnavailable() {
   if (backendPanelShown || !document.body) return; backendPanelShown = true;
   const panel = document.createElement('section'); panel.id = 'wybuild-backend-unreachable';
-  panel.style.cssText = 'position:fixed;inset:0;z-index:2147483646;background:#020617;color:#e2e8f0;display:flex;align-items:center;justify-content:center;padding:24px;font:14px system-ui';
-  const card = document.createElement('div'); card.style.cssText='max-width:420px;width:100%;border:1px solid #334155;border-radius:16px;padding:24px;background:#0f172a';
+  panel.style.cssText = 'position:fixed;inset:0;z-index:2147483646;background:#130611;color:#ece5ed;display:flex;align-items:center;justify-content:center;padding:24px;font:14px system-ui';
+  const card = document.createElement('div'); card.style.cssText='max-width:420px;width:100%;border:1px solid #334155;border-radius:16px;padding:24px;background:#251425';
   const title=document.createElement('h1'); title.textContent='Can’t reach the app server'; title.style.cssText='font-size:22px;font-weight:700;margin:0 0 10px';
-  const desc=document.createElement('p'); desc.textContent='The app interface is installed, but its backend is not responding. Check your connection or open the web version.'; desc.style.cssText='line-height:1.5;color:#cbd5e1';
+  const desc=document.createElement('p'); desc.textContent='The app interface is installed, but its backend is not responding. Check your connection or open the web version.'; desc.style.cssText='line-height:1.5;color:#dbcfdd';
   const retry=document.createElement('button'); retry.textContent='Retry'; retry.style.cssText='margin-top:16px;width:100%;padding:12px;border-radius:8px;background:#34d399;color:#022c22;font-weight:700'; retry.onclick=()=>location.reload();
-  const web=document.createElement('button'); web.textContent='Open web version'; web.style.cssText='margin-top:8px;width:100%;padding:12px;border:1px solid #334155;border-radius:8px;color:#e2e8f0'; web.onclick=()=>Browser.open({url:String(runtimeConfig.webFallbackUrl||location.href)});
+  const web=document.createElement('button'); web.textContent='Open web version'; web.style.cssText='margin-top:8px;width:100%;padding:12px;border:1px solid #334155;border-radius:8px;color:#ece5ed'; web.onclick=()=>Browser.open({url:String(runtimeConfig.webFallbackUrl||location.href)});
   card.append(title,desc,retry,web); panel.append(card); document.body.append(panel);
 }
 const openExternal = async (url) => { const parsed = new URL(String(url), location.href); if (!['https:','http:','mailto:','tel:'].includes(parsed.protocol)) throw new Error('Unsupported external link'); return Browser.open({ url: parsed.href }); };
@@ -307,7 +307,7 @@ const native = {
       const onRefresh = typeof options.onRefresh === 'function' ? options.onRefresh : () => location.reload();
       const bubble = document.createElement('div');
       bubble.setAttribute('aria-hidden', 'true');
-      bubble.style.cssText = 'position:fixed;left:50%;top:env(safe-area-inset-top,0px);width:40px;height:40px;margin-left:-20px;border-radius:50%;background:#fff;color:#0f172a;box-shadow:0 2px 10px rgba(0,0,0,.35);display:flex;align-items:center;justify-content:center;z-index:2147483647;pointer-events:none;opacity:0;transform:translateY(-48px);font:600 18px/1 system-ui,sans-serif;will-change:transform,opacity';
+      bubble.style.cssText = 'position:fixed;left:50%;top:env(safe-area-inset-top,0px);width:40px;height:40px;margin-left:-20px;border-radius:50%;background:#fff;color:#251425;box-shadow:0 2px 10px rgba(0,0,0,.35);display:flex;align-items:center;justify-content:center;z-index:2147483647;pointer-events:none;opacity:0;transform:translateY(-48px);font:600 18px/1 system-ui,sans-serif;will-change:transform,opacity';
       const arrow = '\u2193';
       let start = null, pulling = false, armed = false, refreshing = false;
       const hide = () => { bubble.style.transition = 'transform .2s ease, opacity .2s ease'; bubble.style.transform = 'translateY(-48px)'; bubble.style.opacity = '0'; setTimeout(() => { bubble.remove(); bubble.style.transition = ''; }, 220); };
@@ -339,7 +339,7 @@ const native = {
         reset();
         if (!go) { hide(); return; }
         refreshing = true;
-        bubble.innerHTML = '<span style="width:18px;height:18px;border:2px solid #cbd5e1;border-top-color:#0f172a;border-radius:50%;animation:wy-ptr-spin .7s linear infinite"></span>';
+        bubble.innerHTML = '<span style="width:18px;height:18px;border:2px solid #dbcfdd;border-top-color:#251425;border-radius:50%;animation:wy-ptr-spin .7s linear infinite"></span>';
         bubble.style.transform = 'translateY(' + (threshold * 0.6) + 'px)';
         Promise.resolve().then(() => onRefresh()).catch(() => {}).finally(() => { refreshing = false; hide(); });
       };
@@ -368,7 +368,7 @@ const native = {
       const hint = document.createElement('div');
       hint.setAttribute('aria-hidden', 'true');
       hint.textContent = rtl ? '\u203A' : '\u2039';
-      hint.style.cssText = 'position:fixed;top:50%;' + (rtl ? 'right' : 'left') + ':0;width:36px;height:36px;margin-top:-18px;border-radius:50%;background:rgba(15,23,42,.85);color:#fff;display:flex;align-items:center;justify-content:center;z-index:2147483647;pointer-events:none;opacity:0;font:600 22px/1 system-ui,sans-serif;will-change:transform,opacity';
+      hint.style.cssText = 'position:fixed;top:50%;' + (rtl ? 'right' : 'left') + ':0;width:36px;height:36px;margin-top:-18px;border-radius:50%;background:rgba(37,20,37,.85);color:#fff;display:flex;align-items:center;justify-content:center;z-index:2147483647;pointer-events:none;opacity:0;font:600 22px/1 system-ui,sans-serif;will-change:transform,opacity';
       let start = null, shown = false;
       const fromEdge = (x) => (rtl ? x >= window.innerWidth - edge : x <= edge);
       const hideHint = () => { shown = false; hint.remove(); };
