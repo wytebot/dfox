@@ -460,17 +460,18 @@ button,[role="button"],input[type="range"]{touch-action:manipulation}input,texta
 .studio .playhead{opacity:.78!important;background:#fff;z-index:8;box-shadow:0 0 3px rgba(255,255,255,.25)}
 .fx-card-list{max-height:min(48dvh,430px);overflow-y:auto;overscroll-behavior:contain;padding-bottom:18px;scrollbar-width:thin}
 .fx-dock-sheet{overflow-y:auto;overscroll-behavior:contain}
-.lyrics-dock-sheet{flex:none;min-height:120px;height:clamp(128px,24dvh,230px);max-height:30dvh;background:#050505;border-top:1px solid #202024;padding:10px 14px;display:flex;flex-direction:column;gap:8px;overflow:hidden}
+.lyrics-dock-sheet{flex:1 1 auto;min-height:120px;height:auto;max-height:none;background:#050505;border-top:1px solid #202024;padding:10px 14px;display:flex;flex-direction:column;gap:8px;overflow:hidden}
 .lyrics-head{display:flex;flex-direction:column;gap:2px;color:#fff;font-size:13px}
 .lyrics-head span{font-size:10px;color:#999}
 .lyrics-dock-sheet textarea{flex:1;min-height:0;resize:none;border:1px solid #303036;border-radius:14px;background:#111;color:#fff;padding:10px;font-family:inherit;font-size:14px;line-height:1.5;outline:none}
 .lyrics-dock-sheet textarea:focus{border-color:#c166ce}
+.lyrics-dock-sheet textarea{overflow-y:auto;-webkit-overflow-scrolling:touch}
 .studio .icon-btn{color:#fff}
 .studio .icon-btn:active,.studio .icon-btn[aria-pressed="true"]{color:#cd71db;background:#301c33}
 .studio .studio-toolbar .icon-btn{color:#fff}
 .studio .studio-toolbar .icon-btn:active{color:#cd71db}
 .studio .clip-selected{border-color:#cd71db}
-@media(max-height:700px){.lyrics-dock-sheet{height:20dvh;max-height:20dvh;min-height:100px}}
+@media(max-height:700px){.lyrics-dock-sheet{min-height:90px}}
 
 .studio button{border-radius:14px}
 .studio button:not(.fx-node):not(.fx-sheet-handle):not(.preset-heading):not(.clip):not(.record-btn):not(.add-beat-dock){color:#fff}
@@ -1156,8 +1157,9 @@ button,[role="button"],a,input,select,textarea{touch-action:manipulation}
 
 .clip-head{border-radius:8px 0 0 8px}
 
-/* ---- Card checkout sheet (CardCheckout.tsx) ---- */
-.cc{display:flex;flex-direction:column;gap:16px;padding:4px 20px 24px}
+
+/* Onion Pro checkout refresh */
+.cc{display:flex;flex-direction:column;gap:16px;padding:4px 0 24px;width:100%;max-width:100%;min-width:0;box-sizing:border-box;overflow-x:clip}
 .cc-summary{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:16px 18px;border-radius:var(--r-md);background:linear-gradient(135deg,var(--surface-2),var(--surface));border:1px solid var(--border)}
 .cc-summary>div{display:flex;flex-direction:column;gap:2px;min-width:0}
 .cc-summary b{font-size:26px;letter-spacing:-.01em;color:var(--text)}
@@ -1198,3 +1200,16 @@ button,[role="button"],a,input,select,textarea{touch-action:manipulation}
 .cc-busy,.cc-done{padding:28px 0 8px;gap:10px}
 .cc-busy svg{color:var(--accent)}
 .cc-done .cc-pay{margin-top:12px;max-width:320px}
+/* Checkout must never create horizontal scrolling on narrow mobile viewports. */
+.sheet{box-sizing:border-box;width:100%;max-width:720px;min-width:0;overflow-x:hidden;padding-left:20px;padding-right:20px;padding-bottom:calc(20px + env(safe-area-inset-bottom));}
+.sheet-head,.sheet-head>div,.cc,.cc-form,.cc-field,.cc-grid-2{min-width:0;max-width:100%;}
+.cc-grid-2{grid-template-columns:minmax(0,1fr) minmax(0,1fr);}
+.cc-field input{box-sizing:border-box;max-width:100%;}
+.cc-pay{width:100%;min-width:0;}
+@media(max-width:360px){.sheet{padding-left:16px;padding-right:16px}.cc-grid-2{gap:10px}.cc-field input{padding-left:11px;padding-right:11px;font-size:15px}}
+
+
+/* Effect tiles: icon above the effect name. */
+.preset-fx-icon:not(.preset-fx-add){width:60px;height:56px}
+.preset-fx-icon .preset-fx-art{position:absolute;top:8px;left:50%;transform:translateX(-50%);color:var(--accent)}
+.preset-fx-icon span{overflow:hidden;text-overflow:ellipsis;text-align:center;padding-inline:3px}
